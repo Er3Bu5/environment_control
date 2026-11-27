@@ -59,8 +59,6 @@ export interface Question {
   go: string;
 }
 
-/* Zone names joined as the panel joins them everywhere else. */
-export const andList = (names: string[]) => names.join(" and ");
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /* Only a suggestion. Names follow no rule Home Assistant enforces, and a dashboard can keep an alert named ..._day with
@@ -101,10 +99,10 @@ export function autoName(entity: string, st: HaState | undefined): string {
 }
 const STATE_WORDS: Record<AutoState, string> = { on: "On.", off: "Off.", unavailable: "Unavailable in Home Assistant.", gone: "Home Assistant doesn't have it any more." };
 
-/* Other zones that link the same automation, by name. An automation belongs to one zone, so Link automations names
-   the one that has it, and saving it here too is refused. */
-export function sharedWith(zones: Zone[], zoneId: string, entity: string): string[] {
-  return zones.filter((o) => o.id !== zoneId && o.automations.some((a) => a.entity === entity)).map((o) => o.name);
+/* The other zone that has an automation saved. An automation belongs to one zone, so there's at most one; a setup
+   stored before that rule could hold more, and then the first, in Overview's order, is named. */
+export function ownerOf(zones: Zone[], zoneId: string, entity: string): string | null {
+  return zones.find((o) => o.id !== zoneId && o.automations.some((a) => a.entity === entity))?.name ?? null;
 }
 
 /* A switch after a tap. Absent, the row shows what HA reports and says nothing more. A sent command waits for the
@@ -308,19 +306,23 @@ export const SAID = {
 } as const;
 
 /* Link automations: which of HA's automations a zone switches, and in which group. Only Environment Control's own
-   record changes, and a newly linked automation can be switched only once a person allows it in the host's dialog. */
+   record changes, and a newly linked automation can be switched only once a person allows it in the host's dialog.
+   An automation belongs to one zone, so one another zone has saved can't be ticked here; it's left out of the list
+   unless asked for, and then says where it is. */
 export interface LinkDraft {
   zoneId: string;
   /* By automation: what the zone links as saved, and the draft of it. */
   was: Record<string, AutomationGroup>;
   pick: Record<string, AutomationGroup>;
   q: string;
+  /* Whether automations other zones have are listed. */
+  others: boolean;
   /* The Automations page's chip it was opened from, to go back to; null when opened from Setup. */
   from: AutoChip | null;
 }
 export function openLinks(z: Zone, from: AutoChip | null): LinkDraft {
   const was = Object.fromEntries(z.automations.map((a) => [a.entity, a.group]));
-  return { zoneId: z.id, was, pick: { ...was }, q: "", from };
+  return { zoneId: z.id, was, pick: { ...was }, q: "", others: false, from };
 }
 /* Ticked again, one the zone had saved goes back to its own group; a new one starts in the group its name suggests. */
 export function toggleLink(d: LinkDraft, entity: string): void {
@@ -331,12 +333,21 @@ export function setLinkGroup(d: LinkDraft, entity: string, group: AutomationGrou
   if (d.pick[entity] !== undefined) d.pick[entity] = group;
 }
 
+/* What a tap on one another zone has says. Moving it is two saves: unlinked there, then linked here. */
+export function takenNotice(name: string, zone: string): { title: string; text: string } {
+  return { title: name, text: `This automation is already associated to Zone: ${zone}. Please remove it before associating it with a new zone.` };
+}
+export const SHOW_OTHERS = "Show automations in other zones";
+export const hiddenWords = (n: number) => (n === 1 ? "1 is hidden because another zone has it." : `${n} are hidden because another zone has them.`);
+
 export interface LinkRow {
   entity: string;
   name: string;
   sub: string;
   pill: string;
   group: AutomationGroup | null;
+  /* The zone that has it saved, when that's another zone: it can't be ticked here. */
+  owner: string | null;
 }
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
 const pillOf = (state: string | null | undefined) => (!state ? "Missing" : state === "on" ? "On" : state === "off" ? "Off" : cap(state));
@@ -348,8 +359,9 @@ export const LINK_FOUND_MAX = 10;
 /* With nothing typed: what the zone links or has ticked, and automations in its Home Assistant area or with its name as
    a word in their entity id. The rest, the house's included, come up only by searching, and are counted. Typing
    searches them all by name or entity id, and counts the matches past the first few. A linked automation HA no longer
-   lists is still there, so it can be unlinked. */
-export function linkList(d: LinkDraft, zones: Zone[], automations: CatalogAutomation[], states: Record<string, HaState>): { rows: LinkRow[]; more: number } {
+   lists is still there, so it can be unlinked. Those another zone has are counted, and listed only when asked for:
+   others says how many there are, hidden how many are left out now. Saved counts, not another zone's draft. */
+export function linkList(d: LinkDraft, zones: Zone[], automations: CatalogAutomation[], states: Record<string, HaState>): { rows: LinkRow[]; more: number; others: number; hidden: number } {
   const z = zones.find((x) => x.id === d.zoneId), zname = z?.name.trim().toLowerCase() ?? "", word = slug(z?.name ?? "");
   const listed = new Set(automations.map((a) => a.entity_id));
   const kept = [...new Set([...Object.keys(d.was), ...Object.keys(d.pick)])].filter((e) => !listed.has(e));
@@ -357,20 +369,22 @@ export function linkList(d: LinkDraft, zones: Zone[], automations: CatalogAutoma
     ...automations.map((a) => ({ entity: a.entity_id, name: states[a.entity_id] ? autoName(a.entity_id, states[a.entity_id]) : a.name, area: a.area, state: states[a.entity_id]?.state ?? a.state, listed: true })),
     ...kept.map((e) => ({ entity: e, name: autoName(e, states[e]), area: null, state: states[e]?.state ?? null, listed: false })),
   ].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) || a.entity.localeCompare(b.entity));
+  const owner = (e: string) => (d.was[e] !== undefined || d.pick[e] !== undefined ? null : ownerOf(zones, d.zoneId, e));
+  const owned = items.filter((it) => owner(it.entity) !== null).length, visible = d.others ? items : items.filter((it) => owner(it.entity) === null);
   const words = d.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const near = (it: (typeof items)[number]) =>
     d.pick[it.entity] !== undefined ||
     d.was[it.entity] !== undefined ||
     (!!it.area && it.area.trim().toLowerCase() === zname) ||
     (!!word && `_${it.entity.split(".")[1]}_`.includes(`_${word}_`));
-  const found = items.filter((it) => (words.length ? words.every((w) => `${it.entity} ${it.name}`.toLowerCase().includes(w)) : near(it)));
+  const found = visible.filter((it) => (words.length ? words.every((w) => `${it.entity} ${it.name}`.toLowerCase().includes(w)) : near(it)));
   const shown = words.length ? found.slice(0, LINK_FOUND_MAX) : found;
   const rows = shown.map((it) => {
-    const shared = sharedWith(zones, d.zoneId, it.entity);
-    const sub = [it.entity, it.area ? `${it.area} area` : "", shared.length ? `linked in ${andList(shared)}` : ""].filter(Boolean).join(", ");
-    return { entity: it.entity, name: it.name, sub, pill: pillOf(it.state), group: d.pick[it.entity] ?? null };
+    const zone = owner(it.entity), sub = zone ? `In Zone: ${zone}` : [it.entity, it.area ? `${it.area} area` : ""].filter(Boolean).join(", ");
+    return { entity: it.entity, name: it.name, sub, pill: pillOf(it.state), group: d.pick[it.entity] ?? null, owner: zone };
   });
-  return { rows, more: words.length ? found.length - shown.length : automations.length - shown.filter((it) => it.listed).length };
+  const more = words.length ? found.length - shown.length : visible.filter((it) => it.listed).length - shown.filter((it) => it.listed).length;
+  return { rows, more, others: owned, hidden: d.others ? 0 : owned };
 }
 
 export const linkLabel = (g: AutomationGroup | undefined) => (g === undefined ? "Not linked" : GROUP[g].title);

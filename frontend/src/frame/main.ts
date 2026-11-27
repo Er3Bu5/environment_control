@@ -267,6 +267,7 @@ import {
   repeatStuck,
   repeatValue,
   setLinkGroup,
+  takenNotice,
   toggleLink,
 } from "./automations";
 import { alertsCard, automationsPage, failsafeNoticeView, linkPage } from "./automations-view";
@@ -324,6 +325,13 @@ interface TargetsView {
 interface ActivityView {
   kind: "activity";
   zoneId: string;
+}
+
+/* Something said that needs no answer but OK. */
+interface InfoView {
+  kind: "info";
+  title: string;
+  text: string;
 }
 
 /* The page menu's own id among the menus. A zone's id is letters, digits and underscores, so it can't be one. */
@@ -452,7 +460,7 @@ export class EcApp extends LitElement {
   private mapFromGuide = false;
   private mapToPlace: { back: { screen: Screen; zoneId: string | null }; fromGuide: boolean; draft: LayoutDraft } | null = null;
   declare private guide: string | null;
-  declare private modal: Guard | Review | TargetsView | ActivityView | null;
+  declare private modal: Guard | Review | TargetsView | ActivityView | InfoView | null;
   declare private menu: string | null;
   declare private toastText: string;
   declare private confirmText: string;
@@ -1909,8 +1917,10 @@ export class EcApp extends LitElement {
     if (d && z) this.linkw = { ...openLinks(z, d.from), q: d.q };
   };
 
+  /* An automation belongs to one zone, so one another zone has saved isn't ticked: the tap says where it is. */
   private tickLink(r: LinkRow): void {
-    this.setLink((x) => toggleLink(x, r.entity));
+    if (r.owner) this.modal = { kind: "info", ...takenNotice(r.name, r.owner) };
+    else this.setLink((x) => toggleLink(x, r.entity));
   }
 
   private linkReview = (): void => {
@@ -2799,6 +2809,8 @@ export class EcApp extends LitElement {
       list: this.catalog ? linkList(d, this.zones, this.catalog.automations, this.states) : null,
       error: this.catalogError,
       q: d.q,
+      showOthers: d.others,
+      onOthers: () => this.setLink((x) => (x.others = !x.others)),
       chips: (legend, name, options, current, pick) => this.chips(legend, name, options, current, pick),
       onRetry: this.askCatalog,
       onQuery: (q) => this.setLink((x) => (x.q = q)),
@@ -4343,6 +4355,14 @@ export class EcApp extends LitElement {
         </div>
       </div>`;
     }
+    if (m.kind === "info")
+      return html`<div class="modal" @click=${(e: Event) => e.target === e.currentTarget && this.closeModal()}>
+        <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlg-title" aria-describedby="dlg-text">
+          <h2 id="dlg-title" tabindex="-1">${m.title}</h2>
+          <p class="muted" id="dlg-text">${m.text}</p>
+          <div class="dlgfoot"><button class="btn primary" @click=${() => this.closeModal()}>OK</button></div>
+        </div>
+      </div>`;
     if (m.kind === "activity") {
       const z = this.zoneById(m.zoneId);
       if (!z) return nothing;

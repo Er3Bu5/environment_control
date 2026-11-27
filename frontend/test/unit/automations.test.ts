@@ -23,6 +23,7 @@ import {
   failsafeNotice,
   failsafesOff,
   groupViews,
+  hiddenWords,
   groupsOf,
   linkChanges,
   linkList,
@@ -31,6 +32,7 @@ import {
   linksToSave,
   offQuestion,
   openLinks,
+  ownerOf,
   ranWords,
   removeRow,
   repeatCard,
@@ -41,9 +43,10 @@ import {
   repeatProblem,
   repeatRefused,
   repeatStuck,
+  SHOW_OTHERS,
   setLinkGroup,
-  sharedWith,
   suggestGroup,
+  takenNotice,
   toggleLink,
 } from "../../src/frame/automations";
 import type { Catalog, CatalogAutomation } from "../../src/frame/messages";
@@ -193,10 +196,12 @@ describe("an automation's row", () => {
     expect(row({ status: "error", error: "No." }).locked).toBe(false);
   });
 
-  it("names the other zone that has an automation saved, which Link automations shows", () => {
-    expect(sharedWith(zones, "garden", "automation.tent_lights_on")).toEqual(["Veg"]);
-    expect(sharedWith(zones, "veg", "automation.tent_lights_on")).toEqual([]);
-    expect(sharedWith(zones, "veg", "automation.porch_light_on")).toEqual([]);
+  it("names the other zone that has an automation saved, and the first in Overview's order of a setup stored before the rule", () => {
+    expect(ownerOf(zones, "garden", "automation.tent_lights_on")).toBe("Veg");
+    expect(ownerOf(zones, "veg", "automation.tent_lights_on")).toBeNull();
+    expect(ownerOf(zones, "veg", "automation.porch_light_on")).toBeNull();
+    const before = readZones([{ id: "flower", name: "Flower", automations: [link("a1", "tent_lights_on", "control")] }, ...zones.map((z) => ({ ...z, setup: {} }))]);
+    expect(ownerOf(before, "garden", "automation.tent_lights_on")).toBe("Flower");
   });
 });
 
@@ -401,9 +406,9 @@ describe("Link automations", () => {
   const nursery = zones[2];
   const saved = { "automation.critical_nursery_temperature_high_day": "alert_day", "automation.failsafe_nursery_fans_auto_on": "failsafe", "automation.nursery_lights_on": "control" };
 
-  it("opens on what the zone links as saved, and ticks a new automation in the group its name suggests", () => {
+  it("opens on what the zone links as saved, with other zones' automations left out, and ticks a new one in the group its name suggests", () => {
     const d = openLinks(nursery, "failsafe");
-    expect([d.was, d.pick, d.q, d.from]).toEqual([saved, saved, "", "failsafe"]);
+    expect([d.was, d.pick, d.q, d.others, d.from]).toEqual([saved, saved, "", false, "failsafe"]);
     toggleLink(d, "automation.critical_nursery_vpd_high_day");
     expect(d.pick["automation.critical_nursery_vpd_high_day"]).toBe("alert_day");
     d.pick.x = "control";
@@ -422,29 +427,47 @@ describe("Link automations", () => {
   });
 
   it("with nothing typed lists what the zone links, its area's automations and those named for it, and counts the rest", () => {
-    const { rows, more } = linkList(openLinks(nursery, null), zones, catalog, states);
-    expect(rows.map((r) => r.name)).toEqual(["Critical Nursery Temperature High Day", "Critical Nursery VPD High Day", "Failsafe Nursery Fans Auto On", "Fan kick", "Heat alarm", "Nursery Door Alert", "Nursery Lights On"]);
-    expect(more).toBe(5);
+    const { rows, more, others, hidden } = linkList(openLinks(nursery, null), zones, catalog, states);
+    expect(rows.map((r) => r.name)).toEqual(["Critical Nursery Temperature High Day", "Critical Nursery VPD High Day", "Failsafe Nursery Fans Auto On", "Fan kick", "Heat alarm", "Nursery Lights On"]);
+    /* Veg's three are neither listed nor counted as more to search for, since a search wouldn't find them either. */
+    expect([more, others, hidden]).toEqual([3, 3, 3]);
   });
 
-  it("names the zone that has one already, and lets it be ticked: saving it here too is the backend's to refuse", () => {
+  it("lists other zones' automations only when asked, where they fall, saying which zone has each and leaving them unticked", () => {
     const d = openLinks(nursery, null);
-    const door = linkList(d, zones, catalog, states).rows.find((r) => r.name === "Nursery Door Alert");
-    expect(door).toEqual({ entity: "automation.nursery_door_alert", name: "Nursery Door Alert", sub: "automation.nursery_door_alert, Veg area, linked in Veg", pill: "On", group: null });
-    toggleLink(d, "automation.nursery_door_alert");
-    expect(d.pick["automation.nursery_door_alert"]).toBe("control");
+    d.others = true;
+    const { rows, more, others, hidden } = linkList(d, zones, catalog, states);
+    expect(rows.map((r) => r.name)).toContain("Nursery Door Alert");
+    expect(rows.find((r) => r.name === "Nursery Door Alert")).toEqual({ entity: "automation.nursery_door_alert", name: "Nursery Door Alert", sub: "In Zone: Veg", pill: "On", group: null, owner: "Veg" });
+    expect([more, others, hidden]).toEqual([5, 3, 0]);
+    d.q = "tent";
+    expect(linkList(d, zones, catalog, states).rows.map((r) => [r.name, r.owner])).toEqual([["Failsafe Tent Lights Recovery", "Veg"], ["Tent Lights On", "Veg"]]);
+    d.others = false;
+    expect(linkList(d, zones, catalog, states)).toEqual({ rows: [], more: 0, others: 3, hidden: 3 });
+  });
+
+  it("goes by what's saved: another zone's unsaved draft hides nothing, and one this zone has saved is its own", () => {
+    const veg2 = openLinks(veg, null);
+    toggleLink(veg2, "automation.porch_light_on");
+    const d = openLinks(nursery, null);
+    d.q = "porch";
+    expect(linkList(d, zones, catalog, states).rows.map((r) => [r.name, r.owner])).toEqual([["Porch Light On", null]]);
+    /* A setup stored before the rule could link one in two zones: here it's this zone's, and can be unlinked. */
+    const before = readZones([...zones.slice(0, 2), { ...nursery, setup: {}, automations: [...nursery.automations, link("a9", "tent_lights_on", "control")] }]);
+    const mine = openLinks(before[2], null);
+    expect(linkList(mine, before, catalog, states).rows.find((r) => r.entity === "automation.tent_lights_on")).toMatchObject({ owner: null, group: "control" });
   });
 
   it("says where each one is, whether it's on, and the group of one that's ticked", () => {
     const rows = Object.fromEntries(linkList(openLinks(nursery, null), zones, catalog, states).rows.map((r) => [r.entity, r]));
-    expect(rows["automation.nursery_lights_on"]).toEqual({ entity: "automation.nursery_lights_on", name: "Nursery Lights On", sub: "automation.nursery_lights_on", pill: "On", group: "control" });
-    expect(rows["automation.nursery_fan_kick"]).toMatchObject({ sub: "automation.nursery_fan_kick, Garden area", pill: "Off", group: null });
+    expect(rows["automation.nursery_lights_on"]).toEqual({ entity: "automation.nursery_lights_on", name: "Nursery Lights On", sub: "automation.nursery_lights_on", pill: "On", group: "control", owner: null });
+    expect(rows["automation.nursery_fan_kick"]).toMatchObject({ sub: "automation.nursery_fan_kick, Garden area", pill: "Off", group: null, owner: null });
   });
 
   it("searches every automation by each word typed, in its name or entity id, and counts none as more", () => {
     const d = openLinks(nursery, null);
     d.q = "  PORCH ";
-    expect(linkList(d, zones, catalog, states)).toEqual({ rows: [expect.objectContaining({ entity: "automation.porch_light_on" })], more: 0 });
+    expect(linkList(d, zones, catalog, states)).toEqual({ rows: [expect.objectContaining({ entity: "automation.porch_light_on" })], more: 0, others: 3, hidden: 3 });
     d.q = "day upper";
     expect(linkList(d, zones, catalog, states).rows.map((r) => r.name)).toEqual(["Day Humidity Upper Limit"]);
     d.q = "lights nursery";
@@ -499,6 +522,17 @@ describe("Link automations", () => {
     expect(linkNote(d)).toBe(
       "Only Environment Control changes, and Home Assistant keeps running every automation as it is. Home Assistant asks you before a newly linked one can be switched from here.",
     );
+  });
+});
+
+describe("an automation another zone has", () => {
+  it("says where it is and how to move it, and the list says how many are left out and why", () => {
+    expect(takenNotice("Tent Lights On", "Veg")).toEqual({
+      title: "Tent Lights On",
+      text: "This automation is already associated to Zone: Veg. Please remove it before associating it with a new zone.",
+    });
+    expect(SHOW_OTHERS).toBe("Show automations in other zones");
+    expect([hiddenWords(1), hiddenWords(3)]).toEqual(["1 is hidden because another zone has it.", "3 are hidden because another zone has them."]);
   });
 });
 

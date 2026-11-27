@@ -6,7 +6,7 @@
 import { html, nothing } from "lit";
 import { live } from "lit/directives/live.js";
 import { repeat } from "lit/directives/repeat.js";
-import { type AutoChip, type AutoIcon, type AutoRow, CHIP, type ChipView, GROUP, type GroupView, type LinkRow, type RepeatCard, emptyText } from "./automations";
+import { type AutoChip, type AutoIcon, type AutoRow, CHIP, type ChipView, GROUP, type GroupView, type LinkRow, type RepeatCard, SHOW_OTHERS, emptyText, hiddenWords } from "./automations";
 import { AUTOMATION_GROUPS, type AutomationGroup, type AutomationLink, type Zone } from "./model";
 
 /* Drawing helpers main.ts owns, handed in rather than copied: an icon by name, and its radio chips. */
@@ -119,9 +119,12 @@ export function automationsPage(o: AutomationsPageView) {
 export interface LinkPageView {
   zone: Zone;
   /* null until Home Assistant's list is in hand; error says why there's none at all. */
-  list: { rows: LinkRow[]; more: number } | null;
+  list: { rows: LinkRow[]; more: number; others: number; hidden: number } | null;
   error: string | null;
   q: string;
+  /* Whether automations other zones have are listed. */
+  showOthers: boolean;
+  onOthers: () => void;
   chips: Chips;
   onRetry: () => void;
   onQuery: (q: string) => void;
@@ -129,11 +132,12 @@ export interface LinkPageView {
   onGroup: (entity: string, group: AutomationGroup) => void;
 }
 
-/* A picked row opens to its group, chosen with radio chips, as a picked device opens to what it is. */
+/* A picked row opens to its group, chosen with radio chips, as a picked device opens to what it is. One another zone
+   has can't be picked, but stays focusable and tappable, so a tap can say where it is. */
 function linkRowView(r: LinkRow, o: LinkPageView) {
   const picked = r.group !== null;
   return html`<div class="pickwrap" id=${linkTarget(r.entity)}>
-    <button class="pickrow" aria-pressed=${picked ? "true" : "false"} @click=${() => o.onTick(r)}>
+    <button class="pickrow" aria-pressed=${picked ? "true" : "false"} aria-disabled=${r.owner ? "true" : nothing} @click=${() => o.onTick(r)}>
       <span class="tick">${picked ? "✓" : ""}</span>
       <span class="pick-text"><strong>${r.name}</strong><span class="dev-sub">${r.sub}</span></span>
       <span class="pill plain">${r.pill}</span>
@@ -161,7 +165,7 @@ export function linkPage(o: LinkPageView) {
           ? html`<div class="notice"><span>${o.error}</span><button class="btn" @click=${o.onRetry}>Try again</button></div>`
           : html`<p class="muted">Reading Home Assistant's automations.</p>`}
       </section>`;
-  const { rows, more } = o.list;
+  const { rows, more, others, hidden } = o.list;
   return html`${head}<section class="card">
       <label class="field" for="link-q"
         >Search Home Assistant<input
@@ -174,11 +178,15 @@ export function linkPage(o: LinkPageView) {
           .value=${live(o.q)}
           @input=${(e: Event) => o.onQuery((e.target as HTMLInputElement).value)}
       /></label>
+      ${others
+        ? html`<div class="seg"><button aria-pressed=${o.showOthers ? "true" : "false"} @click=${o.onOthers}>${SHOW_OTHERS}</button></div>`
+        : nothing}
       <div class="picklist" id="link-list">
         ${rows.length ? repeat(rows, (r) => r.entity, (r) => linkRowView(r, o)) : html`<p class="muted small">No automation matches.</p>`}
         ${more
           ? html`<p class="small muted" id="link-more">${o.q.trim() ? `${more} more match. Type more of the name to narrow them down.` : `${more} more in Home Assistant. Search to find them.`}</p>`
           : nothing}
+        ${hidden ? html`<p class="small muted" id="link-hidden">${hiddenWords(hidden)}</p>` : nothing}
       </div>
     </section>`;
 }

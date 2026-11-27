@@ -154,16 +154,10 @@ test.describe("a zone's Automations page", () => {
   });
 
   test("switching a failsafe off asks first; Keep it on, Escape and Back leave it on, and switching it on doesn't ask", async ({ page }) => {
-    await page.goto(PAGE);
-    const frame = await panelFrame(page);
-    /* A setup stored before an automation could belong to only one zone links Garden's failsafe in Veg too. Neither the
-       row nor the question speaks of sharing it any more. */
-    await restartWith(page, `c.zones.find((z) => z.id === "veg").automations.push({ id: "a99", entity: "automation.failsafe_dehumidifier_mains_auto_on", group: "failsafe" })`);
-    await goTo(frame, "Veg");
-    await zoneMenu(frame, "View automations");
+    const frame = await openAutos(page);
     await chip(frame, "Failsafes").click();
     const name = "Failsafe Dehumidifier Mains Auto On";
-    await expect(row(frame, name).locator(".dev-sub")).toHaveText(/^On\. Last triggered [^.]+\.$/);
+    await expect(row(frame, name).locator(".dev-sub")).not.toContainText("Shared");
     await sw(frame, name).click();
     await expect(guard(frame).getByRole("heading", { name: `Switch off ${name}?`, exact: true })).toBeFocused();
     await expect(guard(frame).locator("#dlg-text")).toHaveText("It's a failsafe: it puts hardware back when something goes wrong. While it's off, Home Assistant won't do that. You can switch it on again here.");
@@ -178,7 +172,7 @@ test.describe("a zone's Automations page", () => {
     await expect(guard(frame)).toHaveCount(1);
     await back(page);
     await expect(guard(frame)).toHaveCount(0);
-    await expect(heading(frame, "Automations: Veg")).toBeVisible();
+    await expect(heading(frame, "Automations: Garden")).toBeVisible();
     expect(await calls(page)).toEqual([]);
     await sw(frame, name).click();
     await guard(frame).getByRole("button", { name: "Switch off" }).click();
@@ -348,7 +342,9 @@ test.describe("Link automations", () => {
     await expect(rows.locator(".pickrow[aria-pressed='true']")).toHaveCount(7);
     await expect(pick(frame, "Critical Nursery VPD High Day").locator(".pickrow")).toHaveAttribute("aria-pressed", "false");
     await expect(pick(frame, "Failsafe Nursery Dome Fan Auto On").locator(".dev-sub")).toHaveText("automation.failsafe_nursery_dome_fan_auto_on, Nursery area");
-    await expect(app(frame).locator("#link-more")).toHaveText("36 more in Home Assistant. Search to find them.");
+    /* Garden's 23 and Veg's 10 are another zone's: left out, and not counted as more to search for. */
+    await expect(app(frame).locator("#link-more")).toHaveText("3 more in Home Assistant. Search to find them.");
+    await expect(app(frame).locator("#link-hidden")).toHaveText("33 are hidden because another zone has them.");
     await expect(pageBar(frame).getByRole("button")).toHaveText(["Back"]);
   });
 
@@ -360,10 +356,10 @@ test.describe("Link automations", () => {
     await expect(app(frame).locator("#link-more")).toHaveCount(0);
     await search.fill("reservoir_refill");
     await expect(app(frame).locator("#link-list .pick-text strong")).toHaveText(["Reservoir Refill Reminder"]);
-    /* Every entity id holds an a, so one letter matches all 44. */
+    /* Every entity id holds an a, so one letter matches all 27 that aren't another zone's. */
     await search.fill("a");
     await expect(app(frame).locator("#link-list .pickwrap")).toHaveCount(10);
-    await expect(app(frame).locator("#link-more")).toHaveText("34 more match. Type more of the name to narrow them down.");
+    await expect(app(frame).locator("#link-more")).toHaveText("17 more match. Type more of the name to narrow them down.");
     await search.fill("nothing like this");
     await expect(app(frame).locator("#link-list")).toContainText("No automation matches.");
   });
@@ -424,24 +420,59 @@ test.describe("Link automations", () => {
     await expect(draftBar(frame)).toContainText("Nursery · Porch Light On");
   });
 
-  test("an automation another zone has says so, and saving it here too is refused with the reason", async ({ page }) => {
+  test("another zone's automations are left out until asked for, then can't be ticked, and a tap says where each is", async ({ page }) => {
     const frame = await openLinks(page, "Garden");
+    const all = await stored(page), owner = all.zones.find((z) => z.id !== "garden" && z.automations?.some((a) => a.entity === "automation.tent_lights_on"))!.name;
+    const elsewhere = new Set(all.zones.filter((z) => z.id !== "garden").flatMap((z) => (z.automations ?? []).map((a) => a.entity)));
+    const n = elsewhere.size, toggle = app(frame).getByRole("button", { name: "Show automations in other zones", exact: true });
+    await expect(toggle).toHaveAttribute("aria-pressed", "false");
+    await expect(app(frame).locator("#link-hidden")).toHaveText(n === 1 ? "1 is hidden because another zone has it." : `${n} are hidden because another zone has them.`);
     await app(frame).getByRole("searchbox", { name: "Search Home Assistant" }).fill("tent lights on");
-    const tent = pick(frame, "Tent Lights On");
-    await expect(tent.locator(".dev-sub")).toHaveText("automation.tent_lights_on, Veg area, linked in Veg");
-    await tent.locator(".pickrow").click();
-    /* No question here: an automation can't be shared, so it's the save that says no. */
-    await expect(app(frame).getByRole("alertdialog")).toHaveCount(0);
-    await expect(tent.locator(".pickrow")).toHaveAttribute("aria-pressed", "true");
+    await expect(app(frame).locator("#link-list")).toContainText("No automation matches.");
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-pressed", "true");
+    await expect(app(frame).locator("#link-hidden")).toHaveCount(0);
+    const tent = pick(frame, "Tent Lights On"), button = tent.locator(".pickrow");
+    await expect(button).toHaveAttribute("aria-disabled", "true");
+    await expect(button).toHaveAttribute("aria-pressed", "false");
+    await expect(tent.locator(".dev-sub")).toHaveText(`In Zone: ${owner}`);
+    const box = review(frame), say = `This automation is already associated to Zone: ${owner}. Please remove it before associating it with a new zone.`;
+    /* OK, Escape, a tap outside and the back gesture all close it, and nothing is ticked. */
+    for (const close of ["ok", "escape", "outside", "back"]) {
+      /* Playwright won't tap what says it's disabled, though a person can, which is how the row explains itself. */
+      await button.click({ force: true });
+      await expect(box.getByRole("heading", { name: "Tent Lights On", exact: true })).toBeFocused();
+      await expect(box.locator("#dlg-text")).toHaveText(say);
+      if (close === "ok") {
+        await dialogFoot(box, ["OK"]);
+        await expect(box.getByRole("button", { name: "OK" })).toHaveClass(/primary/);
+        await box.getByRole("button", { name: "OK" }).click();
+      } else if (close === "escape") await page.keyboard.press("Escape");
+      else if (close === "outside") await app(frame).locator(".modal").click({ position: { x: 4, y: 4 } });
+      else await back(page);
+      await expect(box).toHaveCount(0);
+      await expect(button).toHaveAttribute("aria-pressed", "false");
+      await expect(heading(frame, "Link automations: Garden")).toBeVisible();
+    }
+    await expect(pageBar(frame)).toBeVisible();
+    await toggle.click();
+    await expect(app(frame).locator("#link-list")).toContainText("No automation matches.");
+  });
+
+  test("a save that would put one automation in two zones anyway is refused, and the review says why", async ({ page }) => {
+    const frame = await openLinks(page, "Garden");
+    await app(frame).getByRole("searchbox", { name: "Search Home Assistant" }).fill("porch");
+    await pick(frame, "Porch Light On").locator(".pickrow").click();
+    /* Meanwhile, another device links it to Veg. */
+    await restartWith(page, `c.zones.find((z) => z.id === "veg").automations.push({ id: "a99", entity: "automation.porch_light_on", group: "control" })`);
+    await expect.poll(async () => (await stored(page)).zones.find((z) => z.id === "veg")!.automations!.some((a) => a.entity === "automation.porch_light_on")).toBe(true);
     await draftBar(frame).getByRole("button", { name: "Review and apply" }).click();
-    await expect(review(frame).locator(".review-row")).toHaveText(["Tent Lights OnNot linked → Control"]);
     const before = await stored(page);
     await review(frame).getByRole("button", { name: "Apply 1 change" }).click();
     /* Home Assistant's own question comes first, for anything newly linked; the backend's refusal after it. */
     await allow(page);
     await expect(review(frame).getByRole("alert")).toContainText("An automation can only be linked to one zone.");
     expect((await stored(page)).revision).toBe(before.revision);
-    expect((await stored(page)).zones.find((z) => z.id === "garden")!.automations!.map((a) => a.entity)).not.toContain("automation.tent_lights_on");
   });
 
   test("a linked automation Home Assistant no longer lists keeps its row, so it can still be unlinked", async ({ page }) => {

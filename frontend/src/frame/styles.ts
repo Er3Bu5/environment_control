@@ -140,6 +140,8 @@ export const styles = css`
   .pickrow { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px; border: 0; background: none; text-align: left; }
   .tick { width: 22px; height: 22px; flex: none; display: grid; place-items: center; border: 1px solid var(--off); border-radius: 6px; font-size: 14px; }
   .pickrow[aria-pressed="true"] .tick { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
+  /* One another zone has: it can't be picked, but a tap still says where it is. */
+  .pickrow[aria-disabled="true"] { opacity: .6; }
   .pick-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   .pick-text strong { font-weight: 500; overflow-wrap: anywhere; }
   .ents { display: flex; flex-direction: column; gap: 10px; padding: 0 10px 12px 42px; min-width: 0; }
