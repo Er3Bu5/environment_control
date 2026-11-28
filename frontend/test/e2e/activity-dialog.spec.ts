@@ -373,3 +373,13 @@ test("a device row shows the icon the rest of the panel gives that device's type
     ["Red lights turned on", "sun", "var(--sun)"],
   ]);
 });
+
+test("a group opened under All stays open when a chip that still shows it is chosen", async ({ page }) => {
+  const frame = await open(page, SPEC);
+  const group = dialog(frame).locator("[data-agroup]");
+  await group.click();
+  await expect(group).toHaveAttribute("aria-expanded", "true");
+  await dialog(frame).getByRole("button", { name: "Lights", exact: true }).click();
+  await expect(group).toHaveAttribute("aria-expanded", "true");
+  await expect(dialog(frame).locator(".act-part")).toHaveCount(4);
+});

@@ -64,6 +64,7 @@ function row(o: ActivityDialogView, g: ActGroup, fresh: boolean) {
   </div>`;
 }
 
+/* `key` holds a group open by its first entry's place in the day, not its place in the list, which changes with the chip. */
 function groupRow(o: ActivityDialogView, g: ActGroup, key: string, fresh: boolean) {
   const open = !!o.open[key], lights = g.parts.every((p) => p.k === "lights"), allGone = g.parts.every((p) => unavailable(p.e));
   return html`<div class="act-row act-group${allGone ? " unavail" : ""}" data-kind=${lights ? "lights" : "device"} tabindex=${fresh ? "-1" : nothing} ?data-fresh=${fresh}>
@@ -89,7 +90,7 @@ function body(o: ActivityDialogView) {
     return html`<section class="act-day" data-day=${d.day}>
       <h3 tabindex="-1">${dayHeading(d.day, o.nowMs)}</h3>
       ${groups.length
-        ? html`<div class="act">${groups.map((g, i) => (g.parts.length > 1 ? groupRow(o, g, `${d.day}/${i}`, i === fresh) : row(o, g, i === fresh)))}</div>`
+        ? html`<div class="act">${groups.map((g, i) => (g.parts.length > 1 ? groupRow(o, g, `${d.day}/${g.parts[0].at}`, i === fresh) : row(o, g, i === fresh)))}</div>`
         : html`<p class="small muted">${o.chip === "all" ? "Nothing recorded on this day." : "Nothing of this kind on this day."}</p>`}
     </section>`;
   });
