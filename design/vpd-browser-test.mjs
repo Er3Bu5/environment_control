@@ -822,12 +822,13 @@ check("Confirm: the dialog names the real entity, not the name the frame gave it
 check("Confirm: and flags that it's in another area", dlg.text.includes("In the Reservoir area in Home Assistant, not in the Garden area.") && dlg.text.includes("for the Garden zone."), dlg.text);
 await key("Escape", 27); await sleep(150);
 check("Confirm: Escape is a no", (await sneaky) === false && (await hostDialog()).open === false && (await onHA(`JSON.parse(fakeHA.disk).devices.some(d=>d.entity==="switch.reservoir_pump")`)) === false);
-const linking = evp(`saveConfig(()=>{const z=zoneById("veg");z.helpers.bands.day.vpd.min="input_number.spare_vpd_threshold"}).then(r=>r.ok)`);
+/* As Target, where its value keeps Veg's limits in order: as Min it would sit above the stored Low, which a save refuses. */
+const linking = evp(`saveConfig(()=>{const z=zoneById("veg");z.helpers.bands.day.vpd.target="input_number.spare_vpd_threshold"}).then(r=>r.ok)`);
 await sleep(300); dlg = await hostDialog();
 check("Confirm: a newly linked helper is asked about too, folded under a count", dlg.open && dlg.text.includes("1 helper: values can be changed") && dlg.text.includes("input_number.spare_vpd_threshold") && dlg.text.includes("Allow 1 helper"), dlg.text);
 await sleep(1100); await hostClick("allow"); await sleep(150);
-check("Confirm: and once allowed, the link is saved", (await linking) === true && (await onHA(`JSON.parse(fakeHA.disk).zones.find(z=>z.id==="veg").helpers.bands.day.vpd.min`)) === "input_number.spare_vpd_threshold");
-const unlinking = evp(`saveConfig(()=>{zoneById("veg").helpers.bands.day.vpd.min="input_number.veg_day_vpd_min_threshold"}).then(r=>r.ok)`);
+check("Confirm: and once allowed, the link is saved", (await linking) === true && (await onHA(`JSON.parse(fakeHA.disk).zones.find(z=>z.id==="veg").helpers.bands.day.vpd.target`)) === "input_number.spare_vpd_threshold");
+const unlinking = evp(`saveConfig(()=>{zoneById("veg").helpers.bands.day.vpd.target="input_number.veg_day_vpd_target"}).then(r=>r.ok)`);
 await sleep(1300); await hostClick("allow");
 check("Confirm: putting back a helper that was dropped asks again, since it's new again", (await unlinking) === true);
 const unknown = await evp(`saveConfig(()=>{devices.push({id:"lock",name:"Lock",ctl:"switch",zones:["garden"],entity:"lock.front_door"})}).then(r=>[r.ok,r.error])`);
@@ -2296,6 +2297,9 @@ check("Order: Targets shows the pulled-in Low and High", (await ev(`[1,3].map(i=
 check("Order: and says which and why, naming the zone once", oNote.includes("A helper changed in Home Assistant, so Zone: Garden's Low and High are pulled in") && oNote.includes(`Temperature Low is ${oMin}°, not the ${oLo}° stored`) && oNote.includes(`Temperature High is ${oMax}°, not the ${oHi}° stored`) && oNote.split("Garden").length === 2, oNote);
 check("Order: looking is no change, so there's nothing to review", (await ev(`vpdDraft(ui.vpdw).items.length + tdDraft(ui.td).items.length`)) === 0);
 check("Order: and looking alone wrote nothing to Home Assistant or to storage", (await haCalls()).length === nCalls202 && (await onHA(`fakeHA.disk`)) === diskBefore202);
+/* The disk still holds the old Min, so this Low is in order on its own and out of order against the helper. */
+const oPast = await evp(`saveConfig(()=>{const b=zoneById("garden").bands["${oP}"].temperature;b[0]=${oDisk.bands[oP].temperature[0]};b[1]=${tenth(oMin - 0.2)}}).then(r=>r.error||"saved")`);
+check("Order: a save past the editor with a Low below the helper's Min is refused, in plain words", oPast.includes(`Zone: Garden's ${oP === "day" ? "Day" : "Night"} Temperature Low has to be between Min and Target`), oPast);
 const oRename = await evp(`saveConfig(()=>{zoneById("garden").description="Made-up note"}).then(r=>r.ok)`);
 check("Order: an unrelated save goes through and keeps the stored Low and High as they were", oRename === true && same((await diskZone("garden")).bands[oP].temperature.filter((_, i) => i === 1 || i === 3), [oLo, oHi]), (await diskZone("garden")).bands[oP].temperature);
 await openT("garden"); await ev(`ui.vpdw.period="${oP}";ui.vpdw.bands["${oP}"].temperature[1]=${tenth(oMin - 0.2)};render()`); await sleep(40);

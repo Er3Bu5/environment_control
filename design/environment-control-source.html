@@ -3750,7 +3750,9 @@ async function saveVpd(v) {
     /* With no target, a target helper is no longer read or written, so its link goes. */
     if (!hasTarget(b) && z.helpers && z.helpers.bands) for (const p of Object.values(z.helpers.bands)) for (const slots of Object.values(p)) delete slots.target;
     for (const [p] of PERIODS) {
-      for (const k of Object.keys(VNAME)) for (let i = 0; i < 5; i++) if (!settingLink(z, bandSetting(p, k, i) || "")) z.bands[p][k][i] = b[p][k][i];
+      /* A helper's value goes in too, though HA's is what's read: the backend judges the limits' order at the values this
+         apply leaves in force, and the helper is only written after this save. */
+      for (const k of Object.keys(VNAME)) for (let i = 0; i < 5; i++) z.bands[p][k][i] = b[p][k][i];
       if (!settingLink(z, lightSetting(p))) z.lightLimits[LIGHT_LIMIT[p][0]] = b[p].light[0];
     }
   });
