@@ -4771,8 +4771,10 @@ export class EcApp extends LitElement {
     this.modal = { ...m, status: "loading", error: "", want };
     if (had) void this.updateComplete.then(() => this.actFocus(".act-loading", true));
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<Result>((resolve) => (timer = setTimeout(() => resolve({ type: "result", req: -1, ok: false, error: "", code: "timeout" }), this.activityTimeoutMs)));
-    const r = await Promise.race([this.ask("activity", { zone: m.zoneId, start: want.start, end: want.end }), late]);
+    /* Giving up forgets the request too, or a host call that never settles leaves one more behind on each Try again. */
+    const req = this.nextReq, answer = this.ask("activity", { zone: m.zoneId, start: want.start, end: want.end });
+    const late = new Promise<Result>((resolve) => (timer = setTimeout(() => { this.waiting.delete(req); resolve({ type: "result", req: -1, ok: false, error: "", code: "timeout" }); }, this.activityTimeoutMs)));
+    const r = await Promise.race([answer, late]);
     clearTimeout(timer);
     const now = this.modal;
     if (now?.kind !== "activity" || this.actSeq !== seq || now.zoneId !== m.zoneId) return;

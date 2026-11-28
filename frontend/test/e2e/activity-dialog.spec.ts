@@ -383,3 +383,17 @@ test("a group opened under All stays open when a chip that still shows it is cho
   await expect(group).toHaveAttribute("aria-expanded", "true");
   await expect(dialog(frame).locator(".act-part")).toHaveCount(4);
 });
+
+test("a read the frame gave up on leaves no request waiting behind it", async ({ page }) => {
+  const frame = await open(page, SPEC);
+  const waiting = () => app(frame).evaluate((el) => (el as unknown as { waiting: Map<number, unknown> }).waiting.size);
+  const before = await waiting();
+  await app(frame).evaluate((el) => ((el as unknown as { activityTimeoutMs: number }).activityTimeoutMs = 300));
+  await setSpec(page, { hold: true });
+  await dialog(frame).getByRole("button", { name: "Earlier", exact: true }).click();
+  await expect(dialog(frame).getByRole("alert")).toContainText("Home Assistant took too long to read yesterday.");
+  await dialog(frame).getByRole("button", { name: "Try again" }).click();
+  await expect(dialog(frame).locator(".act-loading")).toHaveCount(0);
+  await expect(dialog(frame).getByRole("alert")).toBeVisible();
+  expect(await waiting()).toBe(before);
+});
