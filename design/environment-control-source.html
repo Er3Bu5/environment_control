@@ -94,8 +94,11 @@ body { display: block; min-height: 100vh; background: var(--bg); color: var(--fg
   .card-head h2 { min-width: 0; overflow-wrap: anywhere; align-self: baseline; }
   /* Given a row's height by levelHeads, the head keeps its name at the top rather than floating in the middle. */
   .zone-card .card-head { align-content: flex-start; }
-  /* Inside the name, so it moves nothing else on the card. A zone it can't judge gets a ring, not a colour, so it can't pass for any of the three. */
-  .zdot { display: inline-block; width: .5em; height: .5em; margin-left: .4em; border-radius: 50%; box-sizing: border-box; background: var(--ok); }
+  /* Inside the heading and after the name, so a screen reader meets the name first, but drawn on its left (the stakeholder's call). The name
+     keeps the heading's baseline, so the card's other items stay where they were. A zone it can't judge gets a ring, not a colour, so it can't
+     pass for any of the three. */
+  .zone-card .card-head h2 { display: flex; align-items: baseline; gap: .35em; }
+  .zdot { order: -1; flex: none; align-self: center; width: .5em; height: .5em; border-radius: 50%; box-sizing: border-box; background: var(--ok); }
   .zdot.warn { background: var(--warn); }
   .zdot.crit { background: var(--crit); }
   .zdot.dead, .zdot.unset { background: none; border: 2px solid var(--dead); }
