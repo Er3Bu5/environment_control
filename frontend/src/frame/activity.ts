@@ -3,6 +3,7 @@
    and activity-view.ts draws it. */
 import { GROUP, suggestGroup } from "./automations";
 import type { IconName } from "./icons";
+import { SLOT_NAME } from "./mapping";
 import type { ActCause, ActEntry, ActTrigger } from "./messages";
 import type { AutomationGroup } from "./model";
 
@@ -126,8 +127,13 @@ function actName(ctx: ActContext, e: ActEntry): string {
   return named || e.name || e.entity;
 }
 const STATE_WORDS: Record<string, string> = { on: "turned on", off: "turned off", unavailable: "went unavailable" };
-/* Which reading a sensor row is about. All of them at once is the board itself dropping off, so it reads as the sensor. */
-const readingWords = (r: string) => r.replace(/_/g, " ");
+/* Which reading a sensor row is about, under the name the panel gives it everywhere else, mid-sentence: VPD and pwEC
+   keep their capitals. All of them at once is the board itself dropping off, so it reads as the sensor. */
+function readingWords(r: string): string {
+  const n: string = Object.hasOwn(SLOT_NAME, r) ? SLOT_NAME[r as keyof typeof SLOT_NAME] : "";
+  if (!n) return r.replace(/_/g, " ");
+  return /^.[a-z]/.test(n) ? n.charAt(0).toLowerCase() + n.slice(1) : n;
+}
 export function actText(ctx: ActContext, e: ActEntry): string {
   if (e.kind === "device") return `${actName(ctx, e)} ${Object.hasOwn(STATE_WORDS, e.state) ? STATE_WORDS[e.state] : e.state}`;
   if (e.kind === "automation") return `${actName(ctx, e)} switched ${e.state === "on" ? "on" : "off"}`;

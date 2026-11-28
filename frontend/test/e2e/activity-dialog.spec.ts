@@ -325,3 +325,25 @@ test("when the filter hides the first row a page added, focus goes to the first 
   });
   expect(f).toEqual({ time: "09:20", inList: true });
 });
+
+test("a sensor row names its reading as the rest of the panel does", async ({ page }) => {
+  const sensor = (when: number, name: string, reading: string, state: string) => ({ kind: "sensor", at: when, sensor: "s1", name, reading, state });
+  const frame = await open(page, {
+    days: {
+      0: [
+        sensor(at(9), "Environment under", "vpd", "stopped"),
+        sensor(at(8), "Soil 1", "ec", "back"),
+        sensor(at(7), "Soil 1", "moisture", "stopped"),
+        sensor(at(6), "Environment under", "humidity", "back"),
+        sensor(at(5), "Environment under", "some_reading", "stopped"),
+      ],
+    },
+  });
+  expect((await rows(frame)).map((x) => x.text)).toEqual([
+    "Environment under VPD stopped reporting",
+    "Soil 1 pwEC came back",
+    "Soil 1 moisture (VWC) stopped reporting",
+    "Environment under humidity came back",
+    "Environment under some reading stopped reporting",
+  ]);
+});
