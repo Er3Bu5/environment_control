@@ -259,6 +259,7 @@ body { display: block; min-height: 100vh; background: var(--bg); color: var(--fg
   .chip { position: relative; }
   .chip input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
   .chip input:disabled { cursor: not-allowed; }
+  .chip input[data-wtaken] { cursor: help; }
   .chip.taken { opacity: var(--ro-dim); }
   .chip:has(input:checked) { border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary); font-weight: 500; }
   .chip:has(input:focus-visible) { outline: 2px solid var(--primary); outline-offset: 2px; }
@@ -837,6 +838,8 @@ function familyRuns(list) {
 }
 /* Bare names in a sentence read as one does, "Garden, Nursery and Veg"; a labelled list keeps its commas (#115). */
 const andList = (xs) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
+/* One wording wherever a zone with a linked zone is refused as a parent, so Zone details and a shared sensor agree. */
+const oneLinkOnly = (name) => `${name} already has a linked zone. For now a zone can have only one.`;
 function sensorRefusal(z, holders) {
   if (!holders.length || new Set([z, ...holders].map(familyRoot)).size === 1) return "";
   const target = holders.length === 1 ? holders[0] : zoneById(familyRoot(holders[0])) || holders[0], where = `${holders.length > 1 ? "Zones" : "Zone"}: ${holders.map((o) => o.name).join(", ")}`;
@@ -844,7 +847,7 @@ function sensorRefusal(z, holders) {
   if (kids.length) return `${said} Zone: ${kids[0].name} is linked to this zone, so it can't be linked to another.`;
   if (p) return `${said} This zone is already linked to Zone: ${p.name}, and a zone is linked to one other zone only.`;
   if (tp) return `${said} ${target.name} is itself linked to Zone: ${tp.name}, so it can't be this zone's parent.`;
-  if (linkedZones(target).length) return `${said} ${target.name} already has a linked zone, and for now a zone can have only one.`;
+  if (linkedZones(target).length) return `${said} ${oneLinkOnly(target.name)}`;
   return `${said} If you want a duplicate here, this zone must be linked to ${target.name}. This can be done in the Zone details section of Setup.`;
 }
 function linkText(z) {
@@ -3582,13 +3585,14 @@ async function removeZone(id) {
 const parentChoices = (w) => zones.filter((o) => o.id !== w.id && !o.parent);
 const parentWords = (id) => (id && zoneById(id) ? `Zone: ${zoneById(id).name}` : "Not linked");
 /* One to one for now (the stakeholder, #189): a zone that already has a linked zone stays in the list, so the list reads
-   the same each time, but can't be picked, and says why. The zone's own saved parent always stays pickable, so opening
+   the same each time, but can't be picked: pressing it opens the dialog that says why, as a refused automation does in
+   Link automations, so it stays reachable and pressable (aria-disabled, not disabled), and the line stays as its cue. The zone's own saved parent always stays pickable, so opening
    Zone details never takes away a link that's already stored. */
 function parentChips(w) {
   const saved = w.id && zoneById(w.id) ? zoneById(w.id).parent : "", all = parentChoices(w);
   const taken = all.filter((o) => o.id !== saved && linkedZones(o).some((k) => k.id !== w.id)), names = taken.map((o) => o.name);
-  const why = !taken.length ? "" : `Zone: ${andList(names)} ${taken.length === 1 ? "already has" : "each already have"} a linked zone, and for now a zone can have only one.`;
-  const chip = (o) => { const off = taken.includes(o); return `<label class="chip${off ? " taken" : ""}"><input type="radio" name="wiz-parent" data-wparent="${esc(o.id)}" value="${esc(o.id)}"${String(w.parent) === o.id ? " checked" : ""}${off ? ' disabled aria-describedby="wiz-parent-why"' : ""}>Zone: ${esc(o.name)}</label>`; };
+  const why = !taken.length ? "" : taken.length === 1 ? `Zone: ${oneLinkOnly(names[0])}` : `Zone: ${andList(names)} each already have a linked zone. For now a zone can have only one.`;
+  const chip = (o) => { const off = taken.includes(o); return `<label class="chip${off ? " taken" : ""}"><input type="radio" name="wiz-parent" data-wparent="${esc(o.id)}" value="${esc(o.id)}"${String(w.parent) === o.id ? " checked" : ""}${off ? ' aria-disabled="true" data-wtaken aria-describedby="wiz-parent-why"' : ""}>Zone: ${esc(o.name)}</label>`; };
   return `<fieldset class="chips"><legend>Linked to</legend><div class="chiprow">${all.map(chip).join("")}</div>${why ? `<p class="small muted" id="wiz-parent-why">${esc(why)}</p>` : ""}</fieldset>`;
 }
 function linkedToBox(w) {
@@ -4121,6 +4125,7 @@ document.addEventListener("click", (e) => {
     return;
   }
   if ((el = q("[data-roctl]")) && !topOpen()) { e.preventDefault(); notHere(el); return; }
+  if ((el = q("[data-wtaken]")) && ui.wiz && !topOpen()) { const o = zoneById(el.value); e.preventDefault(); if (o) { ui.guard = { title: `Zone: ${o.name}`, text: `Zone: ${oneLinkOnly(o.name)}`, ok: "OK" }; renderModal(); } return; }
   /* Same reason as the targets boxes: a focused box fires a late change while a render removes it. */
   if (ui.leafw && q("button")) lCommitActive();
   if (ui.sched && q("button")) sCommitActive();

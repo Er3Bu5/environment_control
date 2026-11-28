@@ -1734,7 +1734,7 @@ const themeShots = async (name) => {
 };
 await ev(`ui.mapw.step=1;render()`); await sleep(30);
 await tap('[data-msensor="v-env"]');
-check("Share: a sensor outside this zone's family can't be ticked, and the panel's dialog says why linking to that zone won't do, Veg having a linked zone already (#189)", same(await sensorNo(), { role: "alertdialog", title: "Veg environment", text: "This sensor is already associated to Zone: Veg. Veg already has a linked zone, and for now a zone can have only one.", buttons: ["OK|btn primary"], focus: "dlg-title" }) && (await ev(`!ui.mapw.pickS["v-env"]`)) === true, await sensorNo());
+check("Share: a sensor outside this zone's family can't be ticked, and the panel's dialog says why linking to that zone won't do, Veg having a linked zone already (#189)", same(await sensorNo(), { role: "alertdialog", title: "Veg environment", text: "This sensor is already associated to Zone: Veg. Veg already has a linked zone. For now a zone can have only one.", buttons: ["OK|btn primary"], focus: "dlg-title" }) && (await ev(`!ui.mapw.pickS["v-env"]`)) === true, await sensorNo());
 await themeShots("sensor-refused");
 await tap("[data-gkeep]");
 check("Share: OK closes it with the sensor still unticked, focus back on its row", (await noAsk()) && (await ev(`!ui.mapw.pickS["v-env"] && document.activeElement.dataset.msensor==="v-env"`)) === true);
@@ -1799,6 +1799,8 @@ await tap("[data-lothers]"); ln = await linkNow();
 check("One zone: the toggle on lists them where they fall, pressed and keeping focus, with no count line", same(ln.rows, TENT) && ln.toggle.pressed === "true" && ln.hidden === null && (await ev(`document.activeElement.matches("[data-lothers]")`)) === true, ln);
 check("One zone: such a row reads as unavailable, has no tick, says which zone has it, and can still be reached", same(await linkRowOf(TENT_ON), { disabled: "true", pressed: "false", tick: "", sub: "In Zone: Veg", focusable: true }), await linkRowOf(TENT_ON));
 await toggleShots("onezone-toggle-on");
+/* Zone details' refused parent (#189) has to show the same pointer as this row. */
+const refusedAutoCursor = await ev(`getComputedStyle(document.querySelector('[data-lpick="${TENT_ON}"]')).cursor`);
 await tap(`[data-lpick="${TENT_ON}"]`);
 check("One zone: tapping it explains in the panel's dialog, with one ordinary OK button, and ticks nothing", same(await okAsk(), { role: "alertdialog", title: "Tent Lights On", text: "This automation is already associated to Zone: Veg. Please remove it before associating it with a new zone.", buttons: ["OK|btn primary"], focus: "dlg-title" }) && (await ev(`ui.linkw.pick["${TENT_ON}"]`)) === undefined, await okAsk());
 await toggleShots("onezone-dialog");
@@ -3153,16 +3155,26 @@ await pressLink();
 check("Linked: pressing it on Veg's page opens Nursery's page, focus on its heading", (await ev(`ui.screen==="zone"&&ui.zone==="nursery"&&document.activeElement===document.querySelector("#main h1")&&document.activeElement.textContent==="Nursery"`)) === true, await ev(`[ui.screen,ui.zone,document.activeElement.outerHTML.slice(0,60)]`));
 await ev(`ui.screen="setup";render()`);
 /* Zone details: a tick box, then the parent from radio chips, never a select. A linked zone isn't offered as a parent. */
-const detailsLinked = () => ev(`(()=>{const box=document.querySelector("#wiz-linked"),t=document.querySelector("#wiz-linkme"),f=box&&box.querySelector("fieldset.chips");return {tick:t?t.checked:null,tickLabel:t?t.closest("label").textContent:null,chips:f?[...f.querySelectorAll("label.chip")].map(l=>l.textContent+(l.querySelector("input").checked?"*":"")):null,legend:f?f.querySelector("legend").textContent:null,line:box?box.textContent.replace(/\\s+/g," ").trim():"",selects:document.querySelectorAll("select").length,next:document.querySelector('[data-wiz="next"]').disabled,fix:document.querySelector("#wiz-parent-fix")?.textContent||"",off:f?[...f.querySelectorAll("input:disabled")].map(i=>i.closest("label").textContent+(i.getAttribute("aria-describedby")==="wiz-parent-why"?"|why":"")):null,why:document.querySelector("#wiz-parent-why")?.textContent||""}})()`);
+const detailsLinked = () => ev(`(()=>{const box=document.querySelector("#wiz-linked"),t=document.querySelector("#wiz-linkme"),f=box&&box.querySelector("fieldset.chips");return {tick:t?t.checked:null,tickLabel:t?t.closest("label").textContent:null,chips:f?[...f.querySelectorAll("label.chip")].map(l=>l.textContent+(l.querySelector("input").checked?"*":"")):null,legend:f?f.querySelector("legend").textContent:null,line:box?box.textContent.replace(/\\s+/g," ").trim():"",selects:document.querySelectorAll("select").length,next:document.querySelector('[data-wiz="next"]').disabled,fix:document.querySelector("#wiz-parent-fix")?.textContent||"",off:f?[...f.querySelectorAll('input[aria-disabled="true"]')].map(i=>i.closest("label").textContent+(i.getAttribute("aria-describedby")==="wiz-parent-why"?"|why":"")):null,why:document.querySelector("#wiz-parent-why")?.textContent||""}})()`);
 await ev(`openNewZone();render()`); await sleep(40); await tap("#wiz-name"); await type("Bench");
 let dl = await detailsLinked();
 check("Linked: Add zone's first step has the tick box, unticked, and no parent choice yet", dl.tick === false && dl.tickLabel === "This is a linked zone" && dl.chips === null && dl.next === false && dl.line.endsWith("A linked zone is part of the same space as its parent. What it shares with the parent is set in the parent."), dl);
 await tap("#wiz-linkme"); dl = await detailsLinked();
 check("Linked: ticking it shows the parent as radio chips, every zone that isn't itself linked, in Overview's order, and Next waits for one", dl.tick === true && same(dl.chips, ["Zone: Garden", "Zone: Veg"]) && dl.legend === "Linked to" && dl.selects === 0 && dl.next === true && dl.fix === "Pick the zone it's linked to ›" && (await ev(`document.activeElement.id`)) === "wiz-linkme", dl);
-/* #189: links are one to one for now, so Veg, which has Nursery, is listed but can't be picked, and the choice says why. */
-check("Linked: a zone that already has a linked zone can't be picked as the parent, and a short line under the chips says why", same(dl.off, ["Zone: Veg|why"]) && dl.why === "Zone: Veg already has a linked zone, and for now a zone can have only one." && (await ev(`document.querySelector('[data-wparent="veg"]').closest(".chip").classList.contains("taken")`)) === true, dl);
-await tap('[data-wparent="veg"]'); dl = await detailsLinked();
-check("Linked: tapping Veg picks nothing, and Next still waits", same(dl.chips, ["Zone: Garden", "Zone: Veg"]) && (await ev(`ui.wiz.parent`)) === "" && dl.next === true, dl);
+/* #189: links are one to one for now, so Veg, which has Nursery, is listed but can't be picked, and pressing it says why in
+   the same dialog a refused automation opens in Link automations, with the same pointer. */
+const VEG_WHY = "Zone: Veg already has a linked zone. For now a zone can have only one.";
+check("Linked: a zone that already has a linked zone can't be picked as the parent, stays reachable, and a short line under the chips says why", same(dl.off, ["Zone: Veg|why"]) && dl.why === VEG_WHY && (await ev(`(()=>{const i=document.querySelector('[data-wparent="veg"]');return i.closest(".chip").classList.contains("taken")&&!i.disabled})()`)) === true, dl);
+const vegCursor = await ev(`getComputedStyle(document.querySelector('[data-wparent="veg"]')).cursor`);
+check("Linked: the pointer over Veg is the one over a refused automation in Link automations", !!refusedAutoCursor && vegCursor === refusedAutoCursor, [vegCursor, refusedAutoCursor]);
+await tap('[data-wparent="veg"]');
+check("Linked: tapping Veg opens the panel's dialog saying why, with one ordinary OK button, and picks nothing", same(await okAsk(), { role: "alertdialog", title: "Zone: Veg", text: VEG_WHY, buttons: ["OK|btn primary"], focus: "dlg-title" }) && (await ev(`ui.wiz.parent`)) === "", await okAsk());
+await key("Escape", 27);
+check("Linked: Escape closes it, focus back on Veg, still on Zone details with nothing picked", (await okAsk()) === null && (await ev(`document.activeElement.matches('[data-wparent="veg"]') && ui.wiz.step===0 && ui.wiz.parent===""`)) === true, await ev(`[document.activeElement.outerHTML.slice(0,80),ui.wiz.step,ui.wiz.parent]`));
+await key(" ", 32);
+check("Linked: Space on Veg opens the same dialog", ((await okAsk()) || {}).text === VEG_WHY, await okAsk());
+await tap("[data-gkeep]"); dl = await detailsLinked();
+check("Linked: OK closes it, focus back on Veg, nothing picked, and Next still waits", (await okAsk()) === null && (await ev(`document.activeElement.matches('[data-wparent="veg"]') && ui.wiz.step===0`)) === true && same(dl.chips, ["Zone: Garden", "Zone: Veg"]) && (await ev(`ui.wiz.parent`)) === "" && dl.next === true, dl);
 await both("linked-details-add");
 await tap("#wiz-parent-fix");
 check("Linked: the bar's prompt lands on the choice", (await ev(`document.activeElement.id`)) === "wiz-linked");
@@ -3185,7 +3197,7 @@ check("Linked: it's stored at the end of its parent's family, so the family stay
 check("Linked: it's created linked to Garden, and nothing else about setting it up changes", (await ev(`zones.length`)) === zonesBefore + 1 && (await diskZone(bench)).parent === "garden" && (await ev(`ui.screen==="setup" && !!ui.guide && ui.guide.id==="${bench}"`)) === true, await diskZone(bench));
 await ev(`ui.guide=null;openWizard("nursery",[0]);render()`); await sleep(40);
 dl = await detailsLinked();
-check("Linked: opened later, Zone details has the same controls, Nursery's ticked with Veg picked, Bench, itself linked, not offered, and Garden, now Bench's parent, not pickable while Veg, its own, stays pickable (#189)", dl.tick === true && same(dl.chips, ["Zone: Garden", "Zone: Veg*"]) && same(dl.off, ["Zone: Garden|why"]) && dl.why === "Zone: Garden already has a linked zone, and for now a zone can have only one." && dl.next === false, dl);
+check("Linked: opened later, Zone details has the same controls, Nursery's ticked with Veg picked, Bench, itself linked, not offered, and Garden, now Bench's parent, not pickable while Veg, its own, stays pickable (#189)", dl.tick === true && same(dl.chips, ["Zone: Garden", "Zone: Veg*"]) && same(dl.off, ["Zone: Garden|why"]) && dl.why === "Zone: Garden already has a linked zone. For now a zone can have only one." && dl.next === false, dl);
 await both("linked-details-nursery");
 await ev(`openWizard("veg",[0]);render()`); await sleep(40); dl = await detailsLinked();
 check("Linked: a zone with zones linked to it says so in place of the tick box", dl.tick === null && dl.chips === null && dl.line === "Zone: Nursery is linked to this zone, so it can't be linked to another.", dl);
