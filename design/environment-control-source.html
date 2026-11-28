@@ -1016,7 +1016,8 @@ function renderOverview() {
   };
   const parentBadge = (z) => (runs[runOf(z)].zones.length > 1 && !parentOf(z) ? '<span class="pill plain parentbadge">Parent</span>' : "");
   const cardNote = (z) => {
-    const parts = [[linkText(z), "zlinked"], [combinedNote(z), "zcombined"]].filter(([t]) => t);
+    /* The stakeholder (#189): the link's words are only the link tab's hover text, so a linked card's head carries none. */
+    const parts = [[combinedNote(z), "zcombined"]].filter(([t]) => t);
     return parts.length ? `<span class="small muted cardnote">${parts.map(([t, c]) => `<span class="${c}">${esc(t)}</span>`).join('<span aria-hidden="true"> · </span>')}</span>` : "";
   };
   const card = (z) => {
@@ -4050,7 +4051,7 @@ function render() {
   if (zoneGrid) { levelHeads(); headsWatch.observe(zoneGrid); }
   placeDrop();
 }
-/* When a card's linked line or combine note doesn't fit beside its name it wraps under it, and that card's tracks would
+/* When a card's combine note doesn't fit beside its name it wraps under it, and that card's tracks would
    start lower than its neighbour's: the two halves of a joined card stop lining up. So every head in a row takes the
    tallest one's height. */
 function levelHeads() {
