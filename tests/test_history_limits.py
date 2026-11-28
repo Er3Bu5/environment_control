@@ -332,3 +332,19 @@ async def test_a_save_the_log_missed_is_found_at_the_next_load(
     assert r["success"], r
     assert r["result"]["limits"]["day"]["high"] == [[r["result"]["start"], 27]]
     assert r["result"]["limits"]["known_from"] == (now - 2 * H).timestamp()
+
+
+async def test_a_zone_not_saved_since_the_log_began_stays_known_from_the_first_load(
+    hass: HomeAssistant, hass_ws_client, hass_storage, freezer, now
+) -> None:
+    # HA restarts for every update, so a zone set up once and left alone would otherwise be known only from the last.
+    hass_storage[DOMAIN] = _stored(DOMAIN, {**_room(), "revision": 4})
+    freezer.move_to(now - 4 * H)
+    await _start(hass)
+    freezer.move_to(now - 2 * H)
+    assert await hass.config_entries.async_reload(hass.config_entries.async_entries(DOMAIN)[0].entry_id)
+    await hass.async_block_till_done()
+    freezer.move_to(now)
+    r = await _history(await hass_ws_client(hass), zone="garden", metric="temperature")
+    assert r["success"], r
+    assert r["result"]["limits"]["known_from"] == (now - 4 * H).timestamp()

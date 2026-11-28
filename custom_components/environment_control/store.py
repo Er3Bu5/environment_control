@@ -55,7 +55,13 @@ class ConfigStore:
         except Exception:
             _LOGGER.warning("The limits change log could not be read, so it starts again empty", exc_info=True)
             raw = None
-        self.changes = check_revision(clean_log(raw, self.started), self.data, self.started)
+        loaded = clean_log(raw, self.started)
+        self.changes = check_revision(loaded, self.data, self.started)
+        if self.changes != loaded and (raw is not None or self.changes["since"]):
+            try:
+                await self._changes.async_save(self.changes)
+            except Exception:
+                _LOGGER.warning("The limits change log could not be written", exc_info=True)
 
     async def async_save(self, revision: int, config: dict[str, Any]) -> dict[str, Any]:
         """Check the setup and its revision, then write it with the revision moved on."""

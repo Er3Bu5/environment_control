@@ -149,10 +149,13 @@ def check_revision(log: dict[str, Any], config: dict[str, Any], at: float) -> di
     Every write of the log carries the setup's revision. A log at another revision missed a save (HA stopped between
     the two writes, the log's write failed, or a restore brought back one file and not the other), and nothing says
     what that save changed, so every zone is known only from `at`. The entries stay: they are still true before it.
+    A zone the log has no `since` for is known from `at` too, kept so that a later restart doesn't move it on.
     """
-    if log.get("revision") == config.get("revision"):
-        return log
-    since = {**log.get("since", {}), **dict.fromkeys(_zones(config), at)}
+    since = dict(log.get("since", {}))
+    if log.get("revision") != config.get("revision"):
+        since.update(dict.fromkeys(_zones(config), at))
+    for zid in _zones(config):
+        since.setdefault(zid, at)
     return {**log, "revision": config.get("revision"), "since": since}
 
 
