@@ -970,6 +970,11 @@ check("Activity: Try again then reads that day", same(ad.days, ["Today", "Yester
 await tap("[data-aclose]");
 await openAct(); await actIdle(); await ev(`ui.act.open={}`);
 check("Activity: opening it again starts from today", same((await actDlg()).days, ["Today"]));
+const actOnce = (await actDlg()).rows.length;
+await tap("[data-aclose]"); await onHA(`fakeHA.knobs.activityMs=2000`); await openAct(); await tap("[data-aclose]"); await openAct(); await onHA(`fakeHA.knobs.activityMs=400`);
+for (let n = 0; n < 40 && (await ev(`!!document.querySelector("#act-body .act-loading")`)); n++) await sleep(100);
+await sleep(2000); ad = await actDlg();
+check("Activity: closing and reopening it while a day is read shows that day once, each row once", same(ad.days, ["Today"]) && ad.rows.length === actOnce && (await ev(`document.querySelectorAll("#act-body .act-day").length`)) === 1, { days: ad.days, rows: ad.rows.length, once: actOnce });
 await key("Escape", 27);
 check("Activity: Escape shuts it", (await ev(`document.querySelector("#modal").hidden`)) === true && (await moreFocused()));
 const actShown = () => ev(`!!ui.aview && !document.querySelector("#modal").hidden && document.querySelector("#dlg-title").textContent==="Activity: Garden"`);

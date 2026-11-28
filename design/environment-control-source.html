@@ -1632,9 +1632,12 @@ function activityBody(z) {
     : `<p class="small muted" id="act-end">History goes no further back. Home Assistant keeps it from ${esc(longDate(last.earliest))} at ${atClock(last.earliest)}.</p>`;
   return days + tail;
 }
-/* Asks the host for one day. A reply for a dialog that has since closed or moved on is dropped. */
+/* Asks the host for one day. A reply for a dialog that has since closed or moved on is dropped. The count lives outside
+   ui.act, which each opening replaces: kept there, a reopened dialog counted from zero again and took the first
+   opening's reply as its own, showing the day twice. */
+let actSeq = 0;
 async function loadActivity(zid, day) {
-  const seq = ((ui.act && ui.act.seq) || 0) + 1;
+  const seq = ++actSeq;
   ui.act = { open: {}, ...ui.act, zone: zid, status: "loading", error: "", want: day, seq };
   redrawActivity();
   const r = await ask("activity", { zone: zid, day });
