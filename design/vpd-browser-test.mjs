@@ -3142,13 +3142,16 @@ const headLink = (id) => ev(`(()=>{ui.screen="zone";ui.zone="${id}";render();win
 const hn = await headLink("nursery"), hv = await headLink("veg"), hg = await headLink("garden");
 check("Linked: on Nursery's page the line under the name is gone and a link icon button sits beside the name, its hover text and name the old line", hn.line === 0 && hn.tag === "BUTTON" && hn.type === "submit" && hn.icon && hn.label === "Linked to Zone: Veg" && hn.title === hn.label && hn.beside && hn.clear, hn);
 check("Linked: on Veg's page too, its hover text and name the sentence the line said", hv.line === 0 && hv.tag === "BUTTON" && hv.label === "Zone: Nursery is linked to this zone" && hv.title === hv.label && hv.beside && hv.clear, hv);
-check("Linked: the name stays centred with the icon beside it, and a zone with no link has no icon", Math.abs(hn.centred) <= 1 && Math.abs(hv.centred) <= 1 && hg.tag === null && hg.line === 0, { hn: hn.centred, hv: hv.centred, hg });
+check("Linked: the name stays centred with the icon beside it, and a zone with no link has no icon", hn.tag === "BUTTON" && hv.tag === "BUTTON" && Math.abs(hn.centred) <= 1 && Math.abs(hv.centred) <= 1 && hg.tag === null && hg.line === 0, { hn: hn.centred, hv: hv.centred, hg });
 await ev(`ui.screen="zone";ui.zone="nursery";render()`); await shot("linked-head-nursery");
 await ev(`ui.screen="zone";ui.zone="veg";render()`); await shot("linked-head-veg");
-await ev(`ui.screen="zone";ui.zone="nursery";render()`); await tap("#main .pagehead .zlink");
+/* Guarded, so a page without the icon fails these checks rather than stopping the run. */
+const pressLink = async () => { if (await ev(`!!document.querySelector("#main .pagehead .zlink")`)) await tap("#main .pagehead .zlink"); };
+await ev(`ui.screen="zone";ui.zone="nursery";render()`); await pressLink();
 check("Linked: pressing it on Nursery's page opens Veg's page, focus on its heading", (await ev(`ui.screen==="zone"&&ui.zone==="veg"&&document.querySelector("#main h1").textContent==="Veg"&&document.activeElement===document.querySelector("#main h1")`)) === true, await ev(`[ui.screen,ui.zone,document.activeElement.outerHTML.slice(0,60)]`));
-await tap("#main .pagehead .zlink");
+await pressLink();
 check("Linked: pressing it on Veg's page opens Nursery's page, focus on its heading", (await ev(`ui.screen==="zone"&&ui.zone==="nursery"&&document.activeElement===document.querySelector("#main h1")&&document.activeElement.textContent==="Nursery"`)) === true, await ev(`[ui.screen,ui.zone,document.activeElement.outerHTML.slice(0,60)]`));
+await ev(`ui.screen="setup";render()`);
 /* Two and three zones linked to one parent: "Zone:" once, then the bare names, in a sentence's own "and" list. */
 const manyKids = await ev(`(()=>{const add=[{id:"seedlings",name:"Seedlings",parent:"veg"},{id:"clones",name:"Clones",parent:"veg"}],veg=zones.find(z=>z.id==="veg"),out=[];zones.push(add[0]);out.push(linkText(veg));zones.push(add[1]);out.push(linkText(veg));zones.splice(zones.indexOf(add[0]),1);zones.splice(zones.indexOf(add[1]),1);return out})()`);
 check("Linked: a parent with two or three linked zones names them as Zone: once, then by name", same(manyKids, ["Zone: Nursery and Seedlings are linked to this zone", "Zone: Nursery, Seedlings and Clones are linked to this zone"]), manyKids);
