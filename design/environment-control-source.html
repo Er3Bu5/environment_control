@@ -43,6 +43,11 @@ body { display: block; min-height: 100vh; background: var(--bg); color: var(--fg
   .pagehead { display: grid; grid-template-columns: minmax(44px, 1fr) minmax(0, auto) minmax(max-content, 1fr); align-items: end; gap: 8px; }
   .pagehead > div { grid-column: 2; grid-row: 1; min-width: 0; }
   .pagehead > .zmenu { grid-column: 3; grid-row: 1; justify-self: end; }
+  .ztitle { position: relative; display: inline-block; max-width: 100%; padding-inline: 40px; box-sizing: border-box; }
+  .zlink { position: absolute; right: 0; top: 1px; width: 32px; height: 32px; padding: 0; border-radius: 16px; display: flex; align-items: center; justify-content: center; background: var(--card); border: 2px solid var(--line); color: var(--fg); }
+  .zlink svg { width: 16px; height: 16px; fill: currentColor; }
+  .zlink:hover { border-color: var(--primary); }
+  .zlink:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
   /* Overview's Sort sits where a zone's More button does, as tall as it. */
   .pagehead > .headbtn { grid-column: 3; grid-row: 1; justify-self: end; height: 34px; }
 
@@ -845,6 +850,14 @@ function linkText(z) {
   const p = parentOf(z), kids = linkedZones(z);
   if (p) return `Linked to Zone: ${p.name}`;
   return kids.length ? `${zoneList(kids)} ${kids.length === 1 ? "is" : "are"} linked to this zone` : "";
+}
+/* The stakeholder's call (#189): on a zone's page the link is only an icon beside the name, its old line kept as the
+   hover text and the name a screen reader says. Pressing it goes to the other end of the link. The gap is reserved on
+   both sides of the name, so the name stays centred and a long one wraps before it reaches the icon. */
+function titleWithLink(z) {
+  const t = linkText(z), to = parentOf(z) || linkedZones(z)[0];
+  if (!t) return `<h1>${esc(z.name)}</h1>`;
+  return `<div class="ztitle"><h1>${esc(z.name)}</h1><button class="zlink" data-go="zone" data-zone="${to.id}" data-gohead aria-label="${esc(t)}" title="${esc(t)}">${icon("link")}</button></div>`;
 }
 function linkLine(z, cls = "small muted") {
   const t = linkText(z);
@@ -1681,7 +1694,7 @@ function renderZone() {
   const unfinished = left.length ? `<button class="notice fix" data-guide="${z.id}"><span>Not set up yet. Still to confirm: ${esc(left.map(([, title]) => title).join(", "))}.</span><span class="fixgo">Continue setup &rsaquo;</span></button>` : "";
   /* Since #33: History, then the map and Controls. The targets and Activity moved behind the menu in the heading. The map's
      card is Zone map here and Device placement only in Setup, where it's the step that puts things on it. */
-  return `<div class="wrap"><div class="pagehead"><div><h1>${esc(z.name)}</h1>${z.description ? `<p class="muted zdesc">${esc(z.description)}</p>` : ""}${linkLine(z)}<p class="muted small">${z.layout.w} x ${z.layout.d} m, ${plural(z.layout.units, "unit")}</p></div>${zoneMore(z)}</div>
+  return `<div class="wrap"><div class="pagehead"><div>${titleWithLink(z)}${z.description ? `<p class="muted zdesc">${esc(z.description)}</p>` : ""}<p class="muted small">${z.layout.w} x ${z.layout.d} m, ${plural(z.layout.units, "unit")}</p></div>${zoneMore(z)}</div>
     ${unfinished}<div class="autonotes" id="z-autonotes">${autosNotice(z)}${parentFailsafeNotice(z)}</div>${periodBlock(z)}
     <div class="tiles">${["temperature", "humidity", "vpd"].map((k) => tile(z, k)).join("")}${lightCards(z)}</div>
     <section class="card"><div class="card-head"><h2>History</h2><div class="row segs">${segChips("data-metric", ui.metric, metricsOf(z).map((k) => [k, M[k].short]), "Metric")}${segChips("data-range", ui.range, RANGES, "Range")}</div></div>
@@ -4193,8 +4206,8 @@ document.addEventListener("click", (e) => {
   if ((el = q("[data-moveblock]"))) { moveRun(el.dataset.moveblock, Number(el.dataset.by)); return; }
   if (q("[data-sortback]")) { sortDraft().back(); return; }
   if ((el = q("[data-go]"))) {
-    const { go, zone, gometric, gotarget } = el.dataset;
-    guarded(() => { ui.guide = null; if (go === "zone" && (ui.screen !== "zone" || ui.zone !== zone)) { const h = (zoneById(zone) || {}).history || HISTORY_DEFAULT; ui.metric = h.metric; ui.range = h.hours; } ui.screen = go; if (zone) ui.zone = zone; if (gometric) ui.metric = gometric; ui.wiz = null; ui.vpdw = null; ui.mapw = null; ui.leafw = null; ui.sched = null; ui.td = null; ui.autos = null; ui.linkw = null; ui.sort = null; ui.picked = null; ui.level = "all"; render(); window.scrollTo(0, 0); if (gotarget) jumpTo(gotarget); });
+    const { go, zone, gometric, gotarget } = el.dataset, head = el.hasAttribute("data-gohead");
+    guarded(() => { ui.guide = null; if (go === "zone" && (ui.screen !== "zone" || ui.zone !== zone)) { const h = (zoneById(zone) || {}).history || HISTORY_DEFAULT; ui.metric = h.metric; ui.range = h.hours; } ui.screen = go; if (zone) ui.zone = zone; if (gometric) ui.metric = gometric; ui.wiz = null; ui.vpdw = null; ui.mapw = null; ui.leafw = null; ui.sched = null; ui.td = null; ui.autos = null; ui.linkw = null; ui.sort = null; ui.picked = null; ui.level = "all"; render(); window.scrollTo(0, 0); if (gotarget) jumpTo(gotarget); if (head) stayFocus(null).focus({ preventScroll: true }); });
     return;
   }
   if ((el = q("[data-guide]"))) { const id = el.dataset.guide; guarded(() => { Object.assign(ui, { guide: { id }, screen: "setup", wiz: null, mapw: null, vpdw: null, leafw: null, sched: null, td: null }); render(); window.scrollTo(0, 0); }); return; }
