@@ -13,8 +13,17 @@ process.on("uncaughtException", (e) => { console.log("Error", e.message); browse
 /* CHROMIUM_FLAGS adds flags for one machine, such as --no-sandbox on CI runners where Chromium's own sandbox can't start. */
 const extraFlags = (process.env.CHROMIUM_FLAGS || "").split(" ").filter(Boolean);
 const browser = spawn("chromium", [...extraFlags, "--headless=new", `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, "--no-first-run", "--disable-gpu", "--disable-features=IsolateSandboxedIframes", "--disable-site-isolation-trials", "about:blank"], { stdio: "ignore" });
+/* chromium can be a wrapper (a flatpak, say) that leaves the browser running when it is killed, so whatever ends the run
+   also stops every process holding this run's DevTools port. */
+process.on("exit", () => { try { execFileSync("pkill", ["-f", `remote-debugging-port=${port}( |$)`]); } catch {} rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); });
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => process.exit(130));
 /* Chromium keeps writing its profile for a moment after the kill, so wait for it to exit before removing it. */
-const finish = async () => { const gone = new Promise((r) => browser.once("exit", r)); browser.kill(); await gone; rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); process.exit(fail ? 1 : 0); };
+const finish = async () => {
+  const gone = new Promise((r) => browser.once("exit", r));
+  try { const b = new WebSocket((await (await fetch(`http://127.0.0.1:${port}/json/version`)).json()).webSocketDebuggerUrl); await new Promise((r) => { b.onopen = r; }); b.send(JSON.stringify({ id: 1, method: "Browser.close" })); } catch {}
+  await Promise.race([gone, sleep(5000)]);
+  process.exit(fail ? 1 : 0);
+};
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let info;
 for (let n = 0; n < 50 && !info; n++) { await sleep(200); try { info = await (await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: "PUT" })).json(); } catch {} }
