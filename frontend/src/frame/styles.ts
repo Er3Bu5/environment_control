@@ -31,8 +31,7 @@ export const styles = css`
   /* The page menu's button and the page's heading share the top row: the button at the left, at the foot of the
      heading block, and the heading centred. They're two items in one grid cell, so the button follows the heading's
      height whatever it holds. */
-  .zmenu.navmenu { grid-area: 1 / 1; align-self: end; justify-self: start; z-index: 12; }
-  .navmenu .menu { left: 0; right: auto; }
+  .zmenu.navmenu { grid-area: 1 / 1; align-self: end; justify-self: start; z-index: 25; }
   .menu [aria-current="page"] { color: var(--primary); font-weight: 500; }
   .navmenu + * { grid-area: 1 / 1; min-height: 36px; padding-inline: 48px; text-align: center; }
   .navmenu + * h1 { line-height: 34px; }
@@ -161,7 +160,7 @@ export const styles = css`
   .btn.burger { display: inline-flex; align-items: center; justify-content: center; width: 38px; height: 34px; padding: 0; }
   .btn.burger svg { width: 20px; height: 20px; fill: var(--fg); }
   .btn.burger[aria-expanded="true"] { border-color: var(--primary); }
-  .menu { position: absolute; z-index: 10; right: 0; top: calc(100% + 4px); min-width: 220px; display: flex; flex-direction: column; padding: 4px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); box-shadow: 0 8px 24px #00000029; }
+  .menu { min-width: 220px; display: flex; flex-direction: column; padding: 4px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); box-shadow: 0 8px 24px #00000029; }
   .menu[hidden] { display: none; }
   .menu button { text-align: left; border: 0; background: none; padding: 10px 12px; border-radius: 6px; font-size: 14px; }
   .menu button:hover, .menu button:focus-visible { background: var(--tile); outline: none; }
@@ -369,6 +368,10 @@ export const styles = css`
   .dev { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 10px; border-radius: 12px; background: var(--tile); min-width: 0; }
   .dev-text { flex: 1 1 220px; min-width: 0; }
   .dev-name { font-size: 14px; font-weight: 500; overflow-wrap: anywhere; }
+  /* A shared device's dial and mode chips, which automation rows don't have, in the same read-only greys (#91). */
+  .ro > .ic { background: color-mix(in srgb, var(--off) 20%, transparent); }
+  .dial:has([data-roctl]), .chip:has(input[data-roctl]) { opacity: var(--ro-dim); cursor: not-allowed; filter: grayscale(1); }
+  .chip input[data-roctl], .dial-steps [data-roctl] { cursor: not-allowed; }
   .dev-ctl { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 32px; margin-left: auto; max-width: 100%; }
   .sw { width: 50px; min-height: 32px; display: inline-flex; align-items: center; justify-content: flex-start; padding: 3px 6px; border: 1px solid var(--off); border-radius: 16px; background: var(--card); cursor: pointer; }
   .sw i { width: 18px; height: 18px; border-radius: 50%; background: var(--off); }
@@ -562,6 +565,10 @@ export const styles = css`
   .vcell input:focus { outline: 2px solid var(--primary); outline-offset: -1px; }
   .vcell input[aria-invalid="true"] { border-color: var(--crit); box-shadow: 0 0 0 1px var(--crit); }
   .vcell input:disabled { opacity: .6; }
+  /* Read only rather than disabled, so a tap on it can say where it's changed (#91). A muted box and text rather than
+     opacity, which would take the figures under 4.5:1. */
+  input[data-roctl]:read-only { background: var(--ro-surface); color: var(--ro-fg); border-style: dashed; cursor: not-allowed; }
+  .vchart[data-roctl] { cursor: not-allowed; }
   @media (max-width: 960px) { .vgrid { grid-template-columns: minmax(0, 1fr); } }
   @media (pointer: coarse) { .vcell input { font-size: 16px; } }
   /* Room to scroll a typed box up above a phone's keyboard. */
@@ -570,6 +577,9 @@ export const styles = css`
   /* Helper search boxes: a field, and a short list of matches under it. */
   .picker { display: flex; flex-direction: column; gap: 4px; position: relative; }
   .picker .field { max-width: none; }
+  /* A dropped list is placed by droplist.ts, fixed to the window: above cards and the draft bar, under a dialog's layer. */
+  .drop { position: fixed; z-index: 25; box-sizing: border-box; width: max-content; margin: 0; overflow-y: auto; overscroll-behavior: contain; }
+  .drop[hidden] { display: none; }
   .picklist-menu { list-style: none; margin: 0; padding: 4px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); box-shadow: 0 6px 18px #00000026; }
   .picklist-menu li { display: flex; flex-direction: column; gap: 1px; padding: 8px 10px; border-radius: 6px; cursor: pointer; overflow-wrap: anywhere; }
   .picklist-menu li.active, .picklist-menu li:hover { background: color-mix(in srgb, var(--primary) 14%, transparent); }
