@@ -256,8 +256,21 @@ if (process.env.SMOKE) {
 // Keyboard: heights taken from the user's foldable (41% of the screen), plus margin
 const KEYBOARD = { portrait: 0.5, landscape: 0.62 };
 /* From here the suite is runs(part) blocks, one or more per part, and a part run on its own skips the rest. Helpers
-   that a later part calls sit between the blocks, and these two are assigned in more than one part. */
+   that a later part calls sit between the blocks, and dlg and bt are assigned in more than one part. */
 let dlg, bt;
+/* HA's own colours, as the host sends them for its light and dark themes; the attribute alone leaves HA's colours in place. */
+const LEAF_THEMES = { light: { card: "#FFFFFF", fg: "#212121", muted: "#727272" }, dark: { card: "#1C1C1C", fg: "#E1E1E1", muted: "#9B9B9B" } };
+/* Reopening the panel builds a new frame, so the tests follow it to its new context. */
+const refindFrame = async () => {
+  await sleep(700);
+  for (const c of [...contexts].reverse()) {
+    const r = await rawSend("Runtime.evaluate", { expression: "window.self!==window.top && typeof ui==='object' && Array.isArray(zones)", returnByValue: true, contextId: c.id });
+    if (r.result && r.result.result && r.result.result.value === true) { frameContext = c.id; return; }
+  }
+};
+const onDisk = () => onHA(`JSON.parse(fakeHA.disk).zones.map(z=>z.name)`);
+const names = () => ev(`zones.map(z=>z.name)`);
+const reviewErrors = () => ev(`ui.review ? ui.review.errors : null`);
 if (runs("keyboard")) {
 for (const [w, h, name, kb] of [[800, 1000, "foldable", KEYBOARD.portrait], [390, 844, "phone", KEYBOARD.portrait], [320, 640, "small phone", KEYBOARD.portrait], [844, 390, "landscape", KEYBOARD.landscape]]) {
   await phone(w, h); await open(); await sleep(80);
@@ -1584,8 +1597,6 @@ await open();
 check("Chart: mixed offsets say they're an average", (await ev(`document.querySelector("#main").textContent`)).includes("the average of 3 sensors"), await ev(`ui.vpdw.leaf`));
 check("Chart: uses the average of the counted sensors", (await ev(`ui.vpdw.leaf`)) === -0.8, await ev(`ui.vpdw.leaf`));
 // The leaf offset line is in the accent colour, words and button alike, and readable on the card in both themes (#159)
-/* HA's own colours, as the host sends them for its light and dark themes; the attribute alone leaves HA's colours in place. */
-const LEAF_THEMES = { light: { card: "#FFFFFF", fg: "#212121", muted: "#727272" }, dark: { card: "#1C1C1C", fg: "#E1E1E1", muted: "#9B9B9B" } };
 const leafLook = (theme, accent) => ev(`(()=>{const r=document.documentElement;r.dataset.theme="${theme}";r.style.setProperty("--primary","${accent}");Object.entries(${JSON.stringify(LEAF_THEMES[theme])}).forEach(([k,v])=>r.style.setProperty("--"+k,v));
 const rgb=(c)=>{const n=c.match(/[0-9.]+/g).map(Number);return c.startsWith("color(")?n.slice(0,3).map((x)=>x*255):n.slice(0,3)},lin=(v)=>(v/=255)<=0.03928?v/12.92:((v+0.055)/1.055)**2.4,lum=(c)=>{const [a,g,b]=rgb(c);return 0.2126*lin(a)+0.7152*lin(g)+0.0722*lin(b)},ratio=(a,b)=>{const x=lum(a),y=lum(b);return (Math.max(x,y)+0.05)/(Math.min(x,y)+0.05)};
 const w=document.querySelector("#vleaf"),t=w.querySelector("span"),b=w.querySelector(".vleafbtn"),cs=getComputedStyle,p=document.createElement("i");let card=w,bg;
@@ -3754,17 +3765,6 @@ await cClick("[data-rapply]"); await sleep(80); await ev(`ui.guide=null;render()
 check("Remove: and the first zone is back on Overview", (await see("overview")).includes("Fresh start"));
 
 // ---------- Storage: setup is written by the backend, and survives restarts, power cuts and updates
-/* Reopening the panel builds a new frame, so the tests follow it to its new context. */
-const refindFrame = async () => {
-  await sleep(700);
-  for (const c of [...contexts].reverse()) {
-    const r = await rawSend("Runtime.evaluate", { expression: "window.self!==window.top && typeof ui==='object' && Array.isArray(zones)", returnByValue: true, contextId: c.id });
-    if (r.result && r.result.result && r.result.result.value === true) { frameContext = c.id; return; }
-  }
-};
-const onDisk = () => onHA(`JSON.parse(fakeHA.disk).zones.map(z=>z.name)`);
-const names = () => ev(`zones.map(z=>z.name)`);
-const reviewErrors = () => ev(`ui.review ? ui.review.errors : null`);
 const rename = async (name) => { await ev(`ui.review=null;ui.guard=null;renderModal();ui.mapw=null;openWizard(zones[0].id,[0]);ui.wiz.name=${JSON.stringify(name)};ui.screen="setup";render()`); await sleep(30); await cClick('[data-wiz="next"]'); };
 const rev0 = await ev(`configRevision`);
 await rename("Flower room"); await cClick("[data-rapply]"); await sleep(150);
