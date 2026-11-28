@@ -1008,7 +1008,7 @@ function renderOverview() {
   };
   const card = (z) => {
     const ds = devices.filter((d) => d.ctl && d.zones.includes(z.id)), on = ds.filter((d) => d.on).length;
-    return `${a ? `<div class="card zone-card sorting" data-sortcard="${z.id}">` : `<button class="card zone-card" data-go="zone" data-zone="${z.id}">`}${tab(z)}<div class="card-head"><h2>${esc(z.name)}</h2>${parentBadge(z)}${cardNote(z)}${setupLeft(z).length ? '<span class="pill warn">Not set up</span>' : ""}${a ? cardArrows(z) : ""}</div>${z.description ? `<p class="small muted">${esc(z.description)}</p>` : ""}
+    return `${a ? `<div class="card zone-card sorting" data-sortcard="${z.id}">` : `<button class="card zone-card" data-go="zone" data-zone="${z.id}">`}${tab(z)}<div class="card-head"><h2>${esc(z.name)}</h2>${parentBadge(z)}${cardNote(z)}${setupLeft(z).length ? '<span class="pill warn">Not set up</span>' : ""}${a ? cardArrows(z) : ""}</div>
       ${periodBlock(z, false)}
       <div class="rows">${["temperature", "humidity", "vpd"].map((k) => `<div class="mrow">${ic(M[k].icon, `var(${M[k].c})`)}<div><div class="t1">${M[k].label}</div><div class="t2">${fmt(k, z.now[k])}<span>${M[k].unit}</span></div></div>${track(z, k)}<div class="pillcell">${statePill(bandState(z, k))}</div></div>`).join("")}
         ${noLight(z) ? "" : `<div class="mrow">${ic(M.light.icon, `var(${M.light.c})`)}<div><div class="t1">${M.light.label}</div><div class="t2">${fmt("light", z.now.light)}<span>${M.light.unit}</span></div></div>${lightSpark(z)}</div>`}</div>

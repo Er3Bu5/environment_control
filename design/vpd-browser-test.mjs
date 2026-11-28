@@ -2044,6 +2044,12 @@ check("Zone: a step can wait, and that's saved too", (await onHA(`JSON.parse(fak
 await cClick("[data-gfinish]");
 check("Zone: Finish for now lands on the zone, which says what's left", (await ev(`ui.screen==="zone" && ui.zone==="${newId}" && !ui.guide`)) === true && (await ev(`document.querySelector("#main [data-guide]").textContent`)).includes("Device identification, Zone layout, Device placement, Sensor Calibration, Targets, day and night"), await ev(`document.querySelector("#main [data-guide]")?.textContent`));
 check("Zone: its page shows the description, as text", (await ev(`document.querySelector("#main .zdesc")?.textContent`)) === "Flowering tent <b>bold</b>" && (await ev(`!document.querySelector("#main .zdesc b")`)) === true);
+await ev(`ui.mapw=null;ui.screen="overview";render()`); await sleep(90);
+{ const o = await ev(`(()=>{const c=document.querySelector('#main .zone-card[data-zone="${newId}"]'),after=(k)=>k.querySelector(".card-head").nextElementSibling.getBoundingClientRect().top,ct=c.getBoundingClientRect().top,n=[...document.querySelectorAll("#main .cards.zones .zone-card")].find(k=>k!==c&&Math.abs(k.getBoundingClientRect().top-ct)<1);return {text:c.textContent.includes("Flowering tent"),level:n?Math.abs((after(c)-ct)-(after(n)-n.getBoundingClientRect().top))<1:null};})()`);
+  check("Overview: a zone's card leaves its description out, and its rows stay level with its neighbour's", o.text === false && o.level !== false, o); }
+await ev(`ui.screen="setup";render()`); await sleep(40); await ev(`document.querySelector('[data-details="${newId}"]').click()`); await sleep(40);
+check("Zone: Zone details still shows the description to edit", (await ev(`document.querySelector("#wiz-desc").value`)) === "Flowering tent <b>bold</b>");
+await ev(`ui.wiz=null;ui.screen="zone";ui.zone="${newId}";render()`); await sleep(40);
 const newScreens = [];
 for (const [e, name] of [[`ui.mapw=null;ui.screen="overview";render()`, "overview"], [`ui.screen="zone";ui.zone="${newId}";render()`, "zone"], [`ui.screen="devices";render()`, "devices"], [`ui.screen="setup";render()`, "setup"], [`openVpd("${newId}");render()`, "targets"], [`ui.vpdw=null;ui.td=null;ui.sched=null;render()`, "setup again"]]) {
   await ev(e); await sleep(60);
