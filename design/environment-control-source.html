@@ -94,6 +94,11 @@ body { display: block; min-height: 100vh; background: var(--bg); color: var(--fg
   .card-head h2 { min-width: 0; overflow-wrap: anywhere; align-self: baseline; }
   /* Given a row's height by levelHeads, the head keeps its name at the top rather than floating in the middle. */
   .zone-card .card-head { align-content: flex-start; }
+  /* Inside the name, so it moves nothing else on the card. A zone it can't judge gets a ring, not a colour, so it can't pass for any of the three. */
+  .zdot { display: inline-block; width: .5em; height: .5em; margin-left: .4em; border-radius: 50%; box-sizing: border-box; background: var(--ok); }
+  .zdot.warn { background: var(--warn); }
+  .zdot.crit { background: var(--crit); }
+  .zdot.dead, .zdot.unset { background: none; border: 2px solid var(--dead); }
   .cardnote { margin-left: auto; text-align: right; min-width: 0; align-self: baseline; }
   /* While sorting, the family's own arrows sit on a strip joined to the top of its cards. */
   .fambar { display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 12px; background: var(--tile); border: 1px solid var(--line); border-bottom: 0; border-radius: 12px 12px 0 0; }
@@ -944,6 +949,17 @@ function bandState(z, k) {
 const STATE = { ok: "Ideal", low: "Low", high: "High", critlow: "Critical", crithigh: "Critical", dead: "No data", unset: "No targets yet" };
 const ISSUE = { low: "low", high: "high", critlow: "critical low", crithigh: "critical high", dead: "no data" };
 const statePill = (s) => s === "none" ? "" : `<span class="pill ${s === "unset" ? "plain" : s}">${STATE[s]}</span>`;
+/* The zone's dot on Overview is read off the same judgement as its rows' pills, so the two can't disagree. A reading
+   with no data isn't judged, and a zone with no reading at all says no data even before its targets are set. */
+const ZONE_STATE = { crit: "Critical", warn: "Outside ideal zone", ok: "Ideal", unset: STATE.unset, dead: STATE.dead };
+function zoneState(z) {
+  const s = ["temperature", "humidity", "vpd"].map((k) => bandState(z, k));
+  if (s.some((x) => x.startsWith("crit"))) return "crit";
+  if (s.some((x) => x === "low" || x === "high")) return "warn";
+  if (s.includes("ok")) return "ok";
+  return s.includes("unset") && ["temperature", "humidity", "vpd"].some((k) => z.now[k] !== null && z.now[k] !== undefined) ? "unset" : "dead";
+}
+const stateDot = (z) => { const w = ZONE_STATE[zoneState(z)]; return `<span class="zdot ${zoneState(z)}" role="img" aria-label="${w}" title="${w}"></span>`; };
 const edge = (z) => (((isDay(z, NOW) ? scheduleOf(z).nightAt : scheduleOf(z).dayAt) - NOW) % 1440 + 1440) % 1440;
 
 /* An Overview card is a button itself, so it can't hold the link. */
@@ -1008,7 +1024,7 @@ function renderOverview() {
   };
   const card = (z) => {
     const ds = devices.filter((d) => d.ctl && d.zones.includes(z.id)), on = ds.filter((d) => d.on).length;
-    return `${a ? `<div class="card zone-card sorting" data-sortcard="${z.id}">` : `<button class="card zone-card" data-go="zone" data-zone="${z.id}">`}${tab(z)}<div class="card-head"><h2>${esc(z.name)}</h2>${parentBadge(z)}${cardNote(z)}${setupLeft(z).length ? '<span class="pill warn">Not set up</span>' : ""}${a ? cardArrows(z) : ""}</div>${z.description ? `<p class="small muted">${esc(z.description)}</p>` : ""}
+    return `${a ? `<div class="card zone-card sorting" data-sortcard="${z.id}">` : `<button class="card zone-card" data-go="zone" data-zone="${z.id}">`}${tab(z)}<div class="card-head"><h2>${esc(z.name)}${stateDot(z)}</h2>${parentBadge(z)}${cardNote(z)}${setupLeft(z).length ? '<span class="pill warn">Not set up</span>' : ""}${a ? cardArrows(z) : ""}</div>${z.description ? `<p class="small muted">${esc(z.description)}</p>` : ""}
       ${periodBlock(z, false)}
       <div class="rows">${["temperature", "humidity", "vpd"].map((k) => `<div class="mrow">${ic(M[k].icon, `var(${M[k].c})`)}<div><div class="t1">${M[k].label}</div><div class="t2">${fmt(k, z.now[k])}<span>${M[k].unit}</span></div></div>${track(z, k)}<div class="pillcell">${statePill(bandState(z, k))}</div></div>`).join("")}
         ${noLight(z) ? "" : `<div class="mrow">${ic(M.light.icon, `var(${M.light.c})`)}<div><div class="t1">${M.light.label}</div><div class="t2">${fmt("light", z.now.light)}<span>${M.light.unit}</span></div></div>${lightSpark(z)}</div>`}</div>

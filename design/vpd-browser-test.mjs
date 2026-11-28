@@ -1950,6 +1950,37 @@ check("Overview: zones count units, not pots", /\d+ units/.test(await ev(`ui.scr
 await ev(`zones[0].combine={env:"highest"};render()`); await sleep(40);
 check("Overview: the note names the environment method", (await ev(`document.querySelector("#main .zone-card").textContent`)).includes("Highest of 3 sensors"));
 await ev(`zones[0].combine=undefined;render()`);
+
+// ---------- The zone's dot on Overview (#191): one per card, beside the name, read off the same judgement as the rows'
+// pills, by night as well as by day. Readings are drawn from the period's own bands and the card rendered without
+// refreshReadings, which would put the room's readings back.
+await ev(`window.__zd=(i,pick,night)=>{const z=zones[i],s=scheduleOf(z),keep={now:{...z.now},dayAt:s.dayAt,nightAt:s.nightAt,mode:s.periodMode};if(night){s.periodMode="fixed";s.dayAt=(NOW+60)%1440;s.nightAt=(NOW+120)%1440}const b=targetsOf(z).bands[period(z)];for(const k of ["temperature","humidity","vpd"]){const [mn,lo,,hi,mx]=b[k];z.now[k]={ok:(lo+hi)/2,low:(mn+lo)/2,high:(hi+mx)/2,crit:mx+(mx-mn),dead:null}[pick[k]||"ok"]}$("#main").innerHTML=renderOverview();const out={...window.__zdRead(i),period:period(z)};Object.assign(z.now,keep.now);Object.assign(s,{dayAt:keep.dayAt,nightAt:keep.nightAt,periodMode:keep.mode});return out};
+window.__zdRead=(i)=>{const tok=(v)=>{const e=document.createElement("i");e.style.background="var("+v+")";document.body.append(e);const c=getComputedStyle(e).backgroundColor;e.remove();return c};const c=document.querySelectorAll("#main .zone-card")[i],d=c.querySelector(".card-head h2 .zdot"),cs=d&&getComputedStyle(d);return {n:c.querySelectorAll(".zdot").length,cls:d&&d.className,bg:cs&&cs.backgroundColor,border:cs&&cs.borderTopStyle!=="none"&&cs.borderTopWidth!=="0px",label:d&&d.getAttribute("aria-label"),title:d&&d.getAttribute("title"),role:d&&d.getAttribute("role"),pills:[...c.querySelectorAll(".pillcell .pill")].map(p=>p.textContent),ok:tok("--ok"),warn:tok("--warn"),crit:tok("--crit")}};1`);
+const zdIs = (r, cls, words, colour) => r.n === 1 && r.cls === `zdot ${cls}` && r.role === "img" && r.label === words && r.title === words && (colour === null ? r.bg === "rgba(0, 0, 0, 0)" && r.border : r.bg === r[colour]);
+for (const night of [false, true]) {
+  const when = night ? "by night" : "by day";
+  const ideal = await ev(`__zd(0,{},${night})`);
+  check(`Zone dot ${when}: green, saying Ideal, when every reading is ideal`, ideal.period === (night ? "night" : "day") && zdIs(ideal, "ok", "Ideal", "ok") && ideal.pills.every((p) => p === "Ideal"), ideal);
+  const high = await ev(`__zd(0,{humidity:"high"},${night})`), low = await ev(`__zd(0,{vpd:"low"},${night})`);
+  check(`Zone dot ${when}: the warning colour, saying Outside ideal zone, when a reading is High or Low`, zdIs(high, "warn", "Outside ideal zone", "warn") && high.pills.includes("High") && zdIs(low, "warn", "Outside ideal zone", "warn") && low.pills.includes("Low"), [high, low]);
+  const crit = await ev(`__zd(0,{temperature:"crit",vpd:"low"},${night})`);
+  check(`Zone dot ${when}: red, saying Critical, when any reading is critical, even beside a Low`, zdIs(crit, "crit", "Critical", "crit") && crit.pills.includes("Critical") && crit.pills.includes("Low"), crit);
+  const gap = await ev(`__zd(0,{humidity:"dead"},${night})`);
+  check(`Zone dot ${when}: a reading with no data isn't judged, so it doesn't count`, zdIs(gap, "ok", "Ideal", "ok") && gap.pills.includes("No data"), gap);
+  const none = await ev(`__zd(0,{temperature:"dead",humidity:"dead",vpd:"dead"},${night})`);
+  check(`Zone dot ${when}: no usable reading gives a grey ring saying No data, neither green nor red`, zdIs(none, "dead", "No data", null) && none.pills.every((p) => p === "No data"), none);
+}
+const zdAll = await ev(`(()=>{render();const cards=[...document.querySelectorAll("#main .zone-card")];return cards.map((c,i)=>{const r=__zdRead(i),h=c.querySelector(".card-head h2"),d=c.querySelector(".zdot")?.getBoundingClientRect();return {...r,size:d?[d.width,d.height,parseFloat(getComputedStyle(h).fontSize)]:[]}})})()`);
+const fromPills = (p) => (p.includes("Critical") ? "Critical" : p.some((x) => x === "Low" || x === "High") ? "Outside ideal zone" : p.includes("Ideal") ? "Ideal" : null);
+check("Zone dot: every card on Overview has one, in its name, and it says what its pills say", zdAll.length > 1 && zdAll.every((r) => r.n === 1 && (fromPills(r.pills) === null || r.label === fromPills(r.pills))), zdAll);
+check("Zone dot: about the height of a lower-case letter", zdAll.length > 1 && zdAll.every(({ size: [w, h, f] }) => w > 0 && w === h && h >= f * 0.35 && h <= f * 0.6), zdAll.map((r) => r.size));
+const zdMoves = await ev(`(()=>{const at=()=>[...document.querySelectorAll("#main .zone-card .mrow, #main .zone-card .card-head > :not(h2)")].map(e=>Math.round(e.getBoundingClientRect().top*10));const a=at();document.querySelectorAll("#main .zdot").forEach(d=>d.remove());const b=at();render();return a.join()===b.join()})()`);
+check("Zone dot: it moves nothing else on the card", zdMoves === true);
+const zdBare = await ev(`(()=>{const z=zones[1],keep=z.sensors;z.sensors=[];render();const r=__zdRead(1);z.sensors=keep;render();return r})()`);
+check("Zone dot: a zone with no sensors gives a grey ring saying No data", zdIs(zdBare, "dead", "No data", null), zdBare);
+const zdUnset = await ev(`(()=>{const z=targetsOf(zones[0]),keep=z.setup;z.setup={...(keep||{}),targets:"todo"};render();const r=__zdRead(0);z.setup=keep;render();return r})()`);
+check("Zone dot: a zone whose targets aren't set gives a grey ring saying No targets yet", zdIs(zdUnset, "unset", "No targets yet", null) && zdUnset.pills.every((p) => p === "No targets yet"), zdUnset);
+check("Zone dot: Overview only, not on the zone's own page", (await ev(`(()=>{ui.screen="zone";ui.zone=zones[0].id;render();const n=document.querySelectorAll("#main .zdot").length;ui.screen="overview";render();return n})()`)) === 0);
 const spark = await ev(`(()=>{const row=[...document.querySelectorAll("#main .zone-card")[0].querySelectorAll(".mrow")].pop(),g=row.querySelector("svg.lspark"),tr=document.querySelector("#main .zone-card .track").getBoundingClientRect(),pill=document.querySelector("#main .zone-card .pillcell").getBoundingClientRect();if(!g)return null;const r=g.getBoundingClientRect();return {l:r.left,r:r.right,h:r.height,trl:tr.left,pillr:pill.right,label:g.getAttribute("aria-label"),stroke:g.querySelector("path:last-child").getAttribute("stroke")}})()`);
 check("Overview: light has a short graph", spark && spark.h > 20 && spark.h <= 40, spark);
 check("Overview: the light graph runs from the tracks' left edge to the pills' right edge", spark && Math.abs(spark.l - spark.trl) < 1 && Math.abs(spark.r - spark.pillr) < 1, spark);
