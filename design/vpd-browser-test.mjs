@@ -80,6 +80,15 @@ check("Sandbox: the frame can't reach HA's page, storage or cookies, can't fetch
 const sandboxed = await onHA(`(()=>{const p=document.querySelector("environment-control-panel");return {shadowClosed:p.shadowRoot===null,frames:document.querySelectorAll("iframe").length}})()`);
 check("Sandbox: the frame sits in the host's closed shadow root, out of the page's reach", sandboxed.shadowClosed && sandboxed.frames === 0, sandboxed);
 
+/* #187: Overview's zone cards row by row at a width, each card's distance from the grid's left and right edges, and the
+   width a column has there, for checking that a row the cards don't fill is centred and a full one isn't moved. */
+const overviewRows = async (w) => {
+  await send("Emulation.setDeviceMetricsOverride", { width: w, height: 900, deviceScaleFactor: 1, mobile: false }); await sleep(120);
+  return ev(`(()=>{const e=document.querySelector("#main .cards.zones"),g=e.getBoundingClientRect(),cols=getComputedStyle(e).gridTemplateColumns.split(" ").length,rows={};for(const c of document.querySelectorAll("#main .zone-card")){const r=c.getBoundingClientRect(),t=Math.round(r.top);(rows[t]||(rows[t]=[])).push({zone:c.dataset.zone,l:Math.round(r.left-g.left),r:Math.round(g.right-r.right),w:Math.round(r.width)})}return {cols,col:Math.round((g.width-12*(cols-1))/cols),rows:Object.keys(rows).sort((a,b)=>a-b).map(k=>rows[k].sort((a,b)=>a.l-b.l))}})()`);
+};
+/* A row is full when it runs edge to edge, and centred when the space either side of it is the same. */
+const rowFull = (row) => Math.abs(row[0].l) <= 1 && Math.abs(row[row.length - 1].r) <= 1;
+const rowCentred = (row) => Math.abs(row[0].l - row[row.length - 1].r) <= 1;
 // A real-data build has no fixture to test against, so this checks it against what Home Assistant reported.
 if (process.env.SMOKE) {
   const want = JSON.parse(readFileSync(`${dir}/ha-snap/expect.json`, "utf8"));
@@ -95,6 +104,14 @@ if (process.env.SMOKE) {
     check(`${id}: light matches HA`, w.light === null ? n.light === null : close(n.light, w.light, 1), [n.light, w.light]);
   }
   await go(`ui.screen="overview";render()`); await clean("Overview"); await shot("real-overview");
+  /* #187: the stakeholder links Nursery to Veg in the panel, which the snapshot doesn't carry, so the pair sits between
+     Garden and Breeding and on a wide screen each of those two has a row to itself. */
+  await ev(`(()=>{const z=zoneById("nursery");window.parent187="parent" in z?[z.parent]:[];z.parent="veg";render()})()`);
+  const realRows = await overviewRows(1400);
+  /* Put back exactly as it was, no parent key at all if it had none, or the zones read as changed from what is stored. */
+  await ev(`(()=>{const z=zoneById("nursery");if(window.parent187.length)z.parent=window.parent187[0];else delete z.parent;render()})()`); await send("Emulation.clearDeviceMetricsOverride"); await sleep(120);
+  const realNames = realRows.rows.map((row) => row.map((c) => c.zone).join());
+  check("Overview: at 1400px, with Nursery linked to Veg, Garden and Breeding each sit centred on a row of their own at a column's width, the pair edge to edge between them", realRows.cols === 2 && realNames.join("|") === "garden|veg,nursery|breeding" && [0, 2].every((i) => rowCentred(realRows.rows[i]) && realRows.rows[i][0].l > 100 && Math.abs(realRows.rows[i][0].w - realRows.col) <= 1) && rowFull(realRows.rows[1]), realRows);
   check("Overview: every zone with light draws its graph", (await ev(`document.querySelectorAll("#main .zone-card svg.lspark").length`)) === (await ev(`zones.filter(z=>lightLine(z)).length`)));
   for (const z of ["garden", "veg", "nursery", "breeding"]) { await go(`ui.screen="zone";ui.zone="${z}";render()`); await clean(z); await shot(`real-${z}`); }
   for (const [s, name] of [["devices", "Devices"], ["setup", "Setup"]]) { await go(`ui.screen="${s}";render()`); await clean(name); }
@@ -684,6 +701,19 @@ await phone(390, 844);
   const cardW = await ev(`Math.round(document.querySelector("#main .zone-card").getBoundingClientRect().width)`);
   await ev(`zones.splice(0,zones.length,...zones.filter(z=>!["g2","g3","g4"].includes(z.id)));render()`); await perRow(2300);
   check("Grid: with four zones on their own, a row holds two at 1700px, three at 2300px and 2560px, and four at 3440px and 5120px, a card never wider than about 700px there", same(wide, { 1700: 2, 2300: 3, 2560: 3, 3440: 4, 5120: 4 }) && cardW >= 640 && cardW <= 700, { wide, cardW });
+  /* #187: a row the cards don't fill is centred as a group, each card at a column's width, the last row like any other;
+     a full row, of two cards or of the joined pair, stays edge to edge. */
+  const lone = {};
+  lone.pair = await overviewRows(1280);
+  await ev(`["g2","g3"].forEach((id,i)=>zones.push({...JSON.parse(JSON.stringify(zoneById("garden"))),id,name:"Garden "+(i+2),parent:null}));render()`); await sleep(60);
+  lone.two = await overviewRows(1280); lone.three = await overviewRows(2300);
+  await ev(`zones.splice(zones.findIndex(z=>z.id==="g3"),1);render()`); await sleep(60);
+  lone.odd = await overviewRows(1280);
+  await ev(`zones.splice(0,zones.length,...zones.filter(z=>!["g2","g3"].includes(z.id)));render()`); await perRow(2300);
+  const names = (o) => o.rows.map((row) => row.map((c) => c.zone).join()), at = (o, i) => o.rows[i] || [{}];
+  check("Grid: two across, a card alone on its row sits centred at a column's width, and the joined pair below it still runs edge to edge", same(names(lone.pair), ["garden", "nursery,veg"]) && rowCentred(at(lone.pair, 0)) && at(lone.pair, 0)[0].l > 100 && Math.abs(at(lone.pair, 0)[0].w - lone.pair.col) <= 1 && rowFull(at(lone.pair, 1)), lone.pair);
+  check("Grid: two across, a full row of two separate cards stays edge to edge, and an odd card left over at the end is centred too", same(names(lone.two), ["garden", "nursery,veg", "g2,g3"]) && rowFull(at(lone.two, 2)) && Math.abs(at(lone.two, 2)[0].w - lone.two.col) <= 1 && same(names(lone.odd), ["garden", "nursery,veg", "g2"]) && rowCentred(at(lone.odd, 2)) && at(lone.odd, 2)[0].l > 100 && Math.abs(at(lone.odd, 2)[0].w - lone.odd.col) <= 1, { two: lone.two, odd: lone.odd });
+  check("Grid: three across, a full row stays edge to edge and the two cards left over are centred together, at a column's width", lone.three.cols === 3 && same(names(lone.three), ["garden,nursery,veg", "g2,g3"]) && rowFull(at(lone.three, 0)) && rowCentred(at(lone.three, 1)) && at(lone.three, 1)[0].l > 100 && at(lone.three, 1).every((c) => Math.abs(c.w - lone.three.col) <= 1), lone.three);
   const tl3 = await titleLine(), tl3z = (id) => tl3.find((c) => c.zone === id) || {};
   check("Title line: a linked card's first track starts level with an unlinked card's in the same row", tl3z("garden").top === tl3z("veg").top && tl3z("garden").track === tl3z("veg").track && tl3z("nursery").track === tl3z("veg").track, tl3);
   /* #119: two across only while each card's tracks stay long enough to read, and one across a card stops at about the

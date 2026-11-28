@@ -61,6 +61,8 @@ body { display: block; min-height: 100vh; background: var(--bg); color: var(--fg
      size rather than a doubling. A phone is narrower than that, so there it still fills the width. */
   @container (max-width: 1051.98px) { .cards.zones > .zone-card, .cards.zones > .fam { width: 100%; max-width: 700px; justify-self: center; } }
   @media (min-width: 1976px) { .wrap:has(> .cards.zones) { max-width: 2100px; } }
+  /* Moved over by centreRows, so a row that isn't full sits in the middle without changing where any card is placed. */
+  .cards.zones > * { position: relative; left: var(--rowshift, 0px); }
   @media (min-width: 2640px) { .wrap:has(> .cards.zones) { max-width: 2760px; } }
   .zone-card { text-align: left; color: inherit; font: inherit; }
   .zone-card:hover { border-color: var(--primary); }
@@ -4034,7 +4036,7 @@ function render() {
   draftSync();
   headsWatch.disconnect(); headsWidth = 0;
   const zoneGrid = $("#main .cards.zones");
-  if (zoneGrid) { levelHeads(); headsWatch.observe(zoneGrid); }
+  if (zoneGrid) { levelHeads(); centreRows(); headsWatch.observe(zoneGrid); }
   placeDrop();
 }
 /* When a card's linked line or combine note doesn't fit beside its name it wraps under it, and that card's tracks would
@@ -4047,9 +4049,27 @@ function levelHeads() {
   for (const b of boxes) tallest.set(Math.round(b.top), Math.max(tallest.get(Math.round(b.top)) || 0, b.height));
   heads.forEach((h, i) => { const t = tallest.get(Math.round(boxes[i].top)); if (t > boxes[i].height + 0.5) h.style.minHeight = `${t}px`; });
 }
+/* A row the cards don't fill keeps them at their width and centres them as a group, rather than leaving the gap at the
+   right (#187). Which row a card lands on hangs on every card before it and on how many columns there are, a stacked
+   family filling in round itself, so it is read off the laid-out grid rather than worked out in CSS. A row beside a
+   stacked family, which reaches down into it from above, is left where it is. */
+function centreRows() {
+  const grid = document.querySelector("#main .cards.zones");
+  if (!grid) return;
+  const items = [...grid.children];
+  for (const it of items) it.style.removeProperty("--rowshift");
+  if (getComputedStyle(grid).gridTemplateColumns.split(" ").length < 2) return;
+  const g = grid.getBoundingClientRect(), boxes = items.map((it) => it.getBoundingClientRect());
+  for (const top of new Set(boxes.map((b) => Math.round(b.top)))) {
+    const row = boxes.filter((b) => Math.round(b.top) === top);
+    if (boxes.some((b) => Math.round(b.top) < top && b.bottom > top + 1)) continue;
+    const shift = Math.round((g.left + g.right - Math.min(...row.map((b) => b.left)) - Math.max(...row.map((b) => b.right))) / 2);
+    if (shift > 1) boxes.forEach((b, i) => { if (Math.round(b.top) === top) items[i].style.setProperty("--rowshift", `${shift}px`); });
+  }
+}
 /* Only a change of width can move a line break; the heights levelHeads sets change the grid's height, and must not set it off again. */
 let headsWidth = 0;
-const headsWatch = new ResizeObserver(([e]) => { const w = Math.round(e.contentRect.width); if (w !== headsWidth) { headsWidth = w; levelHeads(); } });
+const headsWatch = new ResizeObserver(([e]) => { const w = Math.round(e.contentRect.width); if (w !== headsWidth) { headsWidth = w; levelHeads(); centreRows(); } });
 /* Every warning lands on the thing that fixes it. */
 const refocus = (id) => { const t = document.getElementById(id); if (t) t.focus({ preventScroll: true }); };
 const refocusSel = (sel) => { const t = document.querySelector(sel); if (t) t.focus({ preventScroll: true }); };
