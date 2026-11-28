@@ -942,27 +942,37 @@ function isDay(zone, t) {
 const period = (z) => isDay(z, NOW) ? "day" : "night";
 /* A new zone's limits are all 0 until Targets is confirmed, and judging a reading against them would only cry critical. */
 const targetsSet = (z) => !z.setup || z.setup.targets === "done";
-function bandState(z, k) {
+function bandState(z, k, v = z.now[k]) {
   if (k === "light") return "none";
   if (!targetsSet(targetsOf(z))) return "unset";
-  const [mn, lo, , hi, mx] = targetsOf(z).bands[period(z)][k], v = z.now[k];
+  const [mn, lo, , hi, mx] = targetsOf(z).bands[period(z)][k];
   if (v === null || v === undefined) return "dead";
   return v < mn ? "critlow" : v > mx ? "crithigh" : v < lo ? "low" : v > hi ? "high" : "ok";
 }
 const STATE = { ok: "Ideal", low: "Low", high: "High", critlow: "Critical", crithigh: "Critical", dead: "No data", unset: "No targets yet" };
 const ISSUE = { low: "low", high: "high", critlow: "critical low", crithigh: "critical high", dead: "no data" };
 const statePill = (s) => s === "none" ? "" : `<span class="pill ${s === "unset" ? "plain" : s}">${STATE[s]}</span>`;
-/* The zone's dot on Overview is read off the same judgement as its rows' pills, so the two can't disagree. A reading
-   with no data isn't judged, and a zone with no reading at all says no data even before its targets are set. */
+/* The zone's dot is read off the same judgement as its rows' pills, so the two can't disagree, but it also judges each
+   sensor counted in the zone's reading on its own: the stakeholder wants one sensor out of bounds to show even when the
+   zone's combined figure is fine, and a reading that should be there and isn't to keep the zone off green. A problem
+   that can be seen outranks a gap. A zone with no reading at all says no data even before its targets are set. */
 const ZONE_STATE = { crit: "Critical", warn: "Outside ideal zone", ok: "Ideal", unset: STATE.unset, dead: STATE.dead };
-function zoneState(z) {
-  const s = ["temperature", "humidity", "vpd"].map((k) => bandState(z, k));
-  if (s.some((x) => x.startsWith("crit"))) return "crit";
-  if (s.some((x) => x === "low" || x === "high")) return "warn";
-  if (s.includes("ok")) return "ok";
-  return s.includes("unset") && ["temperature", "humidity", "vpd"].some((k) => z.now[k] !== null && z.now[k] !== undefined) ? "unset" : "dead";
+const JUDGED = ["temperature", "humidity", "vpd"];
+const readingWord = (k) => (k === "vpd" ? M.vpd.label : M[k].label.toLowerCase());
+const STATE_TEST = { crit: (x) => x.startsWith("crit"), warn: (x) => x === "low" || x === "high", dead: (x) => x === "dead" };
+function zoneVerdict(z) {
+  const rows = JUDGED.map((k) => bandState(z, k));
+  const own = countedEnv(z).map((s) => [s, JUDGED.map((k) => bandState(z, k, sensorValue(z, s, k) ?? null))]);
+  const all = [...rows, ...own.flatMap(([, st]) => st)];
+  const state = ["crit", "warn", "dead"].find((c) => all.some(STATE_TEST[c])) || (all.every((x) => x === "ok") ? "ok" : JUDGED.some((k) => z.now[k] !== null && z.now[k] !== undefined) ? "unset" : "dead");
+  const word = ZONE_STATE[state];
+  /* The rows already show a cause on the zone's combined figures; one that only a single sensor has would leave the dot unexplained. */
+  if (!STATE_TEST[state] || rows.some(STATE_TEST[state])) return { state, words: word };
+  const parts = own.map(([s, st]) => [s, JUDGED.filter((k, i) => STATE_TEST[state](st[i]))]).filter(([, ks]) => ks.length)
+    .map(([s, ks]) => (state === "dead" && ks.length === JUDGED.length ? s.name : `${s.name} ${andList(ks.map(readingWord))}`));
+  return { state, words: `${word}: ${parts.length > 2 ? `${parts.slice(0, 2).join(", ")} and ${parts.length - 2} more` : parts.join(", ")}` };
 }
-const stateDot = (z) => { const w = ZONE_STATE[zoneState(z)]; return `<span class="zdot ${zoneState(z)}" role="img" aria-label="${w}" title="${w}"></span>`; };
+const stateDot = (z) => { const { state, words } = zoneVerdict(z), w = esc(words); return `<span class="zdot ${state}" role="img" aria-label="${w}" title="${w}"></span>`; };
 const edge = (z) => (((isDay(z, NOW) ? scheduleOf(z).nightAt : scheduleOf(z).dayAt) - NOW) % 1440 + 1440) % 1440;
 
 /* An Overview card is a button itself, so it can't hold the link. */

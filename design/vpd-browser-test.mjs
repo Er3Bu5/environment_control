@@ -1951,28 +1951,49 @@ await ev(`zones[0].combine={env:"highest"};render()`); await sleep(40);
 check("Overview: the note names the environment method", (await ev(`document.querySelector("#main .zone-card").textContent`)).includes("Highest of 3 sensors"));
 await ev(`zones[0].combine=undefined;render()`);
 
-// ---------- The zone's dot on Overview (#191): one per card, beside the name, read off the same judgement as the rows'
-// pills, by night as well as by day. Readings are drawn from the period's own bands and the card rendered without
-// refreshReadings, which would put the room's readings back.
-await ev(`window.__zd=(i,pick,night)=>{const z=zones[i],s=scheduleOf(z),keep={now:{...z.now},dayAt:s.dayAt,nightAt:s.nightAt,mode:s.periodMode};if(night){s.periodMode="fixed";s.dayAt=(NOW+60)%1440;s.nightAt=(NOW+120)%1440}const b=targetsOf(z).bands[period(z)];for(const k of ["temperature","humidity","vpd"]){const [mn,lo,,hi,mx]=b[k];z.now[k]={ok:(lo+hi)/2,low:(mn+lo)/2,high:(hi+mx)/2,crit:mx+(mx-mn),dead:null}[pick[k]||"ok"]}$("#main").innerHTML=renderOverview();const out={...window.__zdRead(i),period:period(z)};Object.assign(z.now,keep.now);Object.assign(s,{dayAt:keep.dayAt,nightAt:keep.nightAt,periodMode:keep.mode});return out};
-window.__zdRead=(i)=>{const tok=(v)=>{const e=document.createElement("i");e.style.background="var("+v+")";document.body.append(e);const c=getComputedStyle(e).backgroundColor;e.remove();return c};const c=document.querySelectorAll("#main .zone-card")[i],d=c.querySelector(".card-head h2 .zdot"),cs=d&&getComputedStyle(d);return {n:c.querySelectorAll(".zdot").length,cls:d&&d.className,bg:cs&&cs.backgroundColor,border:cs&&cs.borderTopStyle!=="none"&&cs.borderTopWidth!=="0px",label:d&&d.getAttribute("aria-label"),title:d&&d.getAttribute("title"),role:d&&d.getAttribute("role"),pills:[...c.querySelectorAll(".pillcell .pill")].map(p=>p.textContent),ok:tok("--ok"),warn:tok("--warn"),crit:tok("--crit")}};1`);
+// ---------- The zone's dot on Overview (#191): one per card, beside the name, by night as well as by day.
+// It judges the zone's combined readings, as the rows' pills do, and each counted sensor's own readings against the
+// same limits: red over amber over a missing reading's grey, green only with every reading there and ideal. The made-up
+// values come from the period's own bands (or the other period's, with from) and are put on the sensors, so render's
+// refreshReadings works the zone's figures out from them as it would from the room's.
+await ev(`window.__zdRead=(c)=>{if(typeof c==="number")c=document.querySelectorAll("#main .zone-card")[c];const tok=(v)=>{const e=document.createElement("i");e.style.background="var("+v+")";document.body.append(e);const c=getComputedStyle(e).backgroundColor;e.remove();return c};const d=c&&c.querySelector(".zdot"),cs=d&&getComputedStyle(d);return {n:c?c.querySelectorAll(".zdot").length:0,cls:d&&d.className,bg:cs&&cs.backgroundColor,border:cs&&cs.borderTopStyle!=="none"&&cs.borderTopWidth!=="0px",label:d&&d.getAttribute("aria-label"),title:d&&d.getAttribute("title"),role:d&&d.getAttribute("role"),pills:[...c.querySelectorAll(".pillcell .pill")].map(p=>p.textContent),ok:tok("--ok"),warn:tok("--warn"),crit:tok("--crit")}};
+window.__zd=(i,pick,night,o={})=>{const z=zones[i],s=scheduleOf(z),keep={dayAt:s.dayAt,nightAt:s.nightAt,mode:s.periodMode,combine:z.combine,sensors:z.sensors.map(x=>({...x}))};if(night){s.periodMode="fixed";s.dayAt=(NOW+60)%1440;s.nightAt=(NOW+120)%1440}if(o.combine)z.combine={env:o.combine};const b=targetsOf(z).bands[o.from||period(z)],val=(k,p)=>{const [mn,lo,,hi,mx]=b[k];return {ok:(lo+hi)/2,low:(mn+lo)/2,high:(hi+mx)/2,crit:mx+(mx-mn),dead:null}[p||"ok"]};const used=countedEnv(z);used.forEach((x,j)=>{const p={...pick,...((o.sens||{})[j]||{})};x.t=p.off?null:val("temperature",p.temperature);x.h=val("humidity",p.humidity);x.vpd=val("vpd",p.vpd)});(o.out||[]).forEach(j=>{const x=used[j];x.avg=false;x.h=val("humidity","crit")});ui.screen="overview";render();const card=__zdRead(document.querySelectorAll("#main .zone-card")[i]);ui.screen="zone";ui.zone=z.id;render();const page=__zdRead(document.querySelector("#main .pagehead h1"));const out={...card,page,period:period(z),names:used.map(x=>x.name),dayStates:["temperature","humidity","vpd"].map(k=>{const [mn,lo,,hi,mx]=targetsOf(z).bands.day[k],v=val(k);return v<lo||v>hi?"out":"ok"})};z.sensors.forEach((x,j)=>{for(const k of Object.keys(x))if(!(k in keep.sensors[j]))delete x[k];Object.assign(x,keep.sensors[j])});z.combine=keep.combine;Object.assign(s,{dayAt:keep.dayAt,nightAt:keep.nightAt,periodMode:keep.mode});ui.screen="overview";render();return out};1`);
 const zdIs = (r, cls, words, colour) => r.n === 1 && r.cls === `zdot ${cls}` && r.role === "img" && r.label === words && r.title === words && (colour === null ? r.bg === "rgba(0, 0, 0, 0)" && r.border : r.bg === r[colour]);
+const zdBoth = (r, cls, words, colour) => zdIs(r, cls, words, colour);
 for (const night of [false, true]) {
   const when = night ? "by night" : "by day";
   const ideal = await ev(`__zd(0,{},${night})`);
-  check(`Zone dot ${when}: green, saying Ideal, when every reading is ideal`, ideal.period === (night ? "night" : "day") && zdIs(ideal, "ok", "Ideal", "ok") && ideal.pills.every((p) => p === "Ideal"), ideal);
+  check(`Zone dot ${when}: green, saying Ideal, when every sensor's every reading is there and ideal`, ideal.period === (night ? "night" : "day") && zdBoth(ideal, "ok", "Ideal", "ok") && ideal.pills.every((p) => p === "Ideal"), ideal);
   const high = await ev(`__zd(0,{humidity:"high"},${night})`), low = await ev(`__zd(0,{vpd:"low"},${night})`);
-  check(`Zone dot ${when}: the warning colour, saying Outside ideal zone, when a reading is High or Low`, zdIs(high, "warn", "Outside ideal zone", "warn") && high.pills.includes("High") && zdIs(low, "warn", "Outside ideal zone", "warn") && low.pills.includes("Low"), [high, low]);
+  check(`Zone dot ${when}: the warning colour, saying Outside ideal zone, when a row reads High or Low`, zdBoth(high, "warn", "Outside ideal zone", "warn") && high.pills.includes("High") && zdBoth(low, "warn", "Outside ideal zone", "warn") && low.pills.includes("Low"), [high, low]);
   const crit = await ev(`__zd(0,{temperature:"crit",vpd:"low"},${night})`);
-  check(`Zone dot ${when}: red, saying Critical, when any reading is critical, even beside a Low`, zdIs(crit, "crit", "Critical", "crit") && crit.pills.includes("Critical") && crit.pills.includes("Low"), crit);
+  check(`Zone dot ${when}: red, saying Critical, when a row is critical, even beside a Low`, zdBoth(crit, "crit", "Critical", "crit") && crit.pills.includes("Critical") && crit.pills.includes("Low"), crit);
+  /* The median of three keeps the zone's figure ideal while one sensor alone is out, so the rows all read Ideal. */
+  const one = await ev(`__zd(0,{},${night},{combine:"median",sens:{0:{humidity:"crit"}}})`);
+  check(`Zone dot ${when}: one sensor critical while the zone's figure is ideal gives red, naming that sensor's reading`, zdBoth(one, "crit", `Critical: ${one.names[0]} humidity`, "crit") && one.pills.every((p) => p === "Ideal"), one);
+  const two = await ev(`__zd(0,{},${night},{combine:"median",sens:{0:{humidity:"crit",vpd:"crit"},1:{temperature:"crit"}}})`);
+  check(`Zone dot ${when}: two sensors critical are both named, each with its readings`, zdBoth(two, "crit", `Critical: ${two.names[0]} humidity and VPD, ${two.names[1]} temperature`, "crit") && two.pills.every((p) => p === "Ideal"), two);
+  const amber = await ev(`__zd(0,{},${night},{combine:"median",sens:{1:{vpd:"high"}}})`);
+  check(`Zone dot ${when}: one sensor outside ideal gives amber, naming it`, zdBoth(amber, "warn", `Outside ideal zone: ${amber.names[1]} VPD`, "warn") && amber.pills.every((p) => p === "Ideal"), amber);
+  const off = await ev(`__zd(0,{},${night},{sens:{2:{off:true}}})`), gapOne = await ev(`__zd(0,{},${night},{sens:{0:{humidity:"dead"}}})`);
+  check(`Zone dot ${when}: a sensor not reporting, or one of its readings missing, with everything else ideal gives grey, naming what's missing`, zdBoth(off, "dead", `No data: ${off.names[2]}`, null) && off.pills.every((p) => p === "Ideal") && zdBoth(gapOne, "dead", `No data: ${gapOne.names[0]} humidity`, null) && gapOne.pills.every((p) => p === "Ideal"), [off, gapOne]);
+  const both = await ev(`__zd(0,{},${night},{combine:"median",sens:{0:{off:true},1:{temperature:"crit"},2:{vpd:"high"}}})`);
+  check(`Zone dot ${when}: a reading missing doesn't hide a critical one elsewhere: red`, zdBoth(both, "crit", both.label, "crit") && both.label.startsWith("Critical"), both);
   const gap = await ev(`__zd(0,{humidity:"dead"},${night})`);
-  check(`Zone dot ${when}: a reading with no data isn't judged, so it doesn't count`, zdIs(gap, "ok", "Ideal", "ok") && gap.pills.includes("No data"), gap);
-  const none = await ev(`__zd(0,{temperature:"dead",humidity:"dead",vpd:"dead"},${night})`);
-  check(`Zone dot ${when}: no usable reading gives a grey ring saying No data, neither green nor red`, zdIs(none, "dead", "No data", null) && none.pills.every((p) => p === "No data"), none);
+  check(`Zone dot ${when}: a row with no data gives grey, saying No data`, zdBoth(gap, "dead", "No data", null) && gap.pills.includes("No data"), gap);
+  const none = await ev(`__zd(0,{temperature:"dead",humidity:"dead",vpd:"dead",off:true},${night})`);
+  check(`Zone dot ${when}: no usable reading gives a grey ring saying No data, neither green nor red`, zdBoth(none, "dead", "No data", null) && none.pills.every((p) => p === "No data"), none);
 }
+/* At night the limits in force are the night's: readings ideal by night are green even where the day's limits would call them out. */
+const zdNight = await ev(`__zd(0,{},true,{from:"night"})`);
+check("Zone dot: at night it judges against the night's limits", zdNight.period === "night" && zdNight.dayStates.includes("out") && zdBoth(zdNight, "ok", "Ideal", "ok"), zdNight);
+const zdOut = await ev(`__zd(0,{},false,{out:[0]})`);
+check("Zone dot: a sensor left out of the zone's reading isn't judged", zdBoth(zdOut, "ok", "Ideal", "ok"), zdOut);
 const zdAll = await ev(`(()=>{render();const cards=[...document.querySelectorAll("#main .zone-card")];return cards.map((c,i)=>{const r=__zdRead(i),h=c.querySelector(".card-head h2"),d=c.querySelector(".zdot")?.getBoundingClientRect();return {...r,size:d?[d.width,d.height,parseFloat(getComputedStyle(h).fontSize)]:[]}})})()`);
-const fromPills = (p) => (p.includes("Critical") ? "Critical" : p.some((x) => x === "Low" || x === "High") ? "Outside ideal zone" : p.includes("Ideal") ? "Ideal" : null);
-check("Zone dot: every card on Overview has one, in its name, and it says what its pills say", zdAll.length > 1 && zdAll.every((r) => r.n === 1 && (fromPills(r.pills) === null || r.label === fromPills(r.pills))), zdAll);
+/* Never milder than the card's pills; harsher only for a cause on one sensor, which it then names. */
+const zdRank = (w) => (w.startsWith("Critical") ? 3 : w === "Low" || w === "High" || w.startsWith("Outside") ? 2 : w.startsWith("No ") ? 1 : 0);
+const fromPills = (p) => Math.max(0, ...p.map(zdRank));
+check("Zone dot: every card on Overview has one, in its name, never milder than its pills, and naming the cause when it's harsher", zdAll.length > 1 && zdAll.every((r) => r.n === 1 && zdRank(r.label) >= fromPills(r.pills) && (zdRank(r.label) > fromPills(r.pills)) === r.label.includes(": ")), zdAll);
 check("Zone dot: about the height of a lower-case letter", zdAll.length > 1 && zdAll.every(({ size: [w, h, f] }) => w > 0 && w === h && h >= f * 0.35 && h <= f * 0.6), zdAll.map((r) => r.size));
 /* The stakeholder wants the dot on the left of the name: on the name's line, centred on its text, a small gap away. */
 const zdPlace = await ev(`(()=>{render();return [...document.querySelectorAll("#main .zone-card")].map(c=>{const h=c.querySelector(".card-head h2"),t=[...h.childNodes].find(n=>n.nodeType===3),rg=document.createRange();rg.selectNodeContents(t);const n=rg.getBoundingClientRect(),d=h.querySelector(".zdot").getBoundingClientRect(),f=parseFloat(getComputedStyle(h).fontSize);return {name:t.textContent,gap:+(n.left-d.right).toFixed(2),off:+(((d.top+d.bottom)-(n.top+n.bottom))/2).toFixed(2),f}})})()`);
