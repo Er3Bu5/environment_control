@@ -2306,6 +2306,11 @@ await clickIt("[data-dreview]");
 check("Order: a save from Targets lists the pulled-in Low and High with the edit", (await modalText()).includes(`Temperature Low`) && (await modalText()).includes(`Temperature High`) && (await modalText()).includes("Humidity Low"), await modalText());
 await clickIt("[data-rapply]"); await sleep(ACK);
 check("Order: and stores them, and the note goes", same((await diskZone("garden")).bands[oP].temperature.filter((_, i) => i === 1 || i === 3), [oMin, oMax]) && (await ev(`!!document.querySelector("#t-pulled")`)) === false, [(await diskZone("garden")).bands[oP].temperature, await ev(`!!document.querySelector("#t-pulled")`)]);
+/* A Min above Max is HA's to fix: nothing is rewritten, nothing is ideal, and the bar and pill both say critical. */
+await haSet([[oHelp[0], tenth(oMax + 1)]]);
+await ev(`ui.td=null;ui.sched=null;ui.vpdw=null;ui.screen="overview";render()`); await sleep(60);
+const oFlip = await barOf(`.zone-card[data-zone="garden"] .mrow`);
+check("Order: helpers out of order themselves, Min above Max, leave a bar and pill that agree", oFlip && oFlip.inOrder && oFlip.agrees && oFlip.pill.startsWith("crit") && (await onHA(`fakeHA.states["${oHelp[0]}"].state`)) === String(tenth(oMax + 1)), oFlip);
 await haSet(oHelp.map((e, i) => [e, oHeld[i]]));
 const oBack = await evp(`saveConfig(()=>{const z=zoneById("garden"),d=${JSON.stringify(oDisk)};z.bands=d.bands;if(d.description===undefined)delete z.description;else z.description=d.description}).then(r=>r.error||"ok")`);
 check("Order: Garden is put back as it was", oBack === "ok" && same((await diskZone("garden")).bands, oDisk.bands), oBack);
