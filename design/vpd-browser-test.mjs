@@ -255,7 +255,7 @@ if (process.env.SMOKE) {
 
 // Keyboard: heights taken from the user's foldable (41% of the screen), plus margin
 const KEYBOARD = { portrait: 0.5, landscape: 0.62 };
-/* From here the suite is runs("...") blocks, one or more per part, and a part run on its own skips the rest. Helpers
+/* From here the suite is runs(part) blocks, one or more per part, and a part run on its own skips the rest. Helpers
    that a later part calls sit between the blocks, and these two are assigned in more than one part. */
 let dlg, bt;
 if (runs("keyboard")) {

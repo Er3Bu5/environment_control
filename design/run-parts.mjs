@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { createServer } from "node:net";
 
 /* The parts are the suite's runs("...") blocks, read from the script itself, so a new block is a new part with nothing else to keep in step. */
-export const partsOf = (script) => [...new Set([...readFileSync(script, "utf8").matchAll(/\bruns\("([^"]+)"\)/g)].map((m) => m[1]))];
+export const partsOf = (script) => [...new Set([...readFileSync(script, "utf8").matchAll(/\bruns\("([a-z][a-z0-9-]*)"\)/g)].map((m) => m[1]))];
 
 const free = (port) => new Promise((ok) => { const probe = createServer().once("error", () => ok(false)).listen(port, "127.0.0.1", () => probe.close(() => ok(true))); });
 
