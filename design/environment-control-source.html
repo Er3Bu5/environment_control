@@ -3588,8 +3588,8 @@ function renderWizard() {
     <label class="field" for="wiz-w">Width in metres<input id="wiz-w" data-wbox="w" type="number" min="0.1" max="100" step="0.1" value="${w.w}"></label>
     <label class="field" for="wiz-d">Depth in metres<input id="wiz-d" data-wbox="d" type="number" min="0.1" max="100" step="0.1" value="${w.d}"></label></div>`;
   if (w.step === 2) body = `<div class="fields"><label class="field" for="wiz-u">Units<input id="wiz-u" data-wbox="u" type="number" min="1" max="200" step="1" value="${w.units}"></label></div>
-    <div class="row"><span class="small muted">Rows</span><span class="stepper"><button data-grid="rows" data-d="-1" aria-label="Fewer rows">-</button><span>${w.rows}</span><button data-grid="rows" data-d="1" aria-label="More rows">+</button></span>
-    <span class="small muted">Columns</span><span class="stepper"><button data-grid="cols" data-d="-1" aria-label="Fewer columns">-</button><span>${w.cols}</span><button data-grid="cols" data-d="1" aria-label="More columns">+</button></span>
+    <div class="row"><span class="small muted">Columns</span><span class="stepper"><button data-grid="cols" data-d="-1" aria-label="Fewer columns">-</button><span>${w.cols}</span><button data-grid="cols" data-d="1" aria-label="More columns">+</button></span>
+    <span class="small muted">Rows</span><span class="stepper"><button data-grid="rows" data-d="-1" aria-label="Fewer rows">-</button><span>${w.rows}</span><button data-grid="rows" data-d="1" aria-label="More rows">+</button></span>
     <button class="btn" data-suggest>Suggest a grid</button></div>
     <p class="small muted">Each circle is one unit. Units sit about ${(w.w / w.cols).toFixed(2)} x ${(w.d / w.rows).toFixed(2)} m apart.</p>
     <div class="map"><svg viewBox="0 0 ${geom(w).W} ${geom(w).H}" role="img" aria-label="${w.units} units in ${w.rows} rows">${baseMap(wizLayout(w), geom(w))}</svg></div>
