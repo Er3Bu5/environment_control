@@ -716,14 +716,28 @@ await phone(390, 844);
   check("Grid: three across, a full row stays edge to edge and the two cards left over are centred together, at a column's width", lone.three.cols === 3 && same(names(lone.three), ["garden,nursery,veg", "g2,g3"]) && rowFull(at(lone.three, 0)) && rowCentred(at(lone.three, 1)) && at(lone.three, 1)[0].l > 100 && at(lone.three, 1).every((c) => Math.abs(c.w - lone.three.col) <= 1), lone.three);
   const tl3 = await titleLine(), tl3z = (id) => tl3.find((c) => c.zone === id) || {};
   check("Title line: a linked card's first track starts level with an unlinked card's in the same row", tl3z("garden").top === tl3z("veg").top && tl3z("garden").track === tl3z("veg").track && tl3z("nursery").track === tl3z("veg").track, tl3);
-  /* #119: two across only while each card's tracks stay long enough to read, and one across a card stops at about the
-     widest it gets two across, centred, so the step between the two is modest. */
+  /* #187: the stakeholder found a card wider in a narrower window, one across, than alone on a row two across. Garden is
+     the lone card: on a row of its own two across, and one across like every card. */
+  const ladder = [];
+  for (let w = 1920; w >= 320; w -= 40) { const o = await overviewRows(w), g = o.rows.flat().find((c) => c.zone === "garden"); ladder.push({ w, cols: o.cols, col: o.col, garden: g.w, cards: o.rows.flat(), pair: o.rows.find((row) => row.length === 2) || null }); }
+  const grows = ladder.slice(1).filter((a, i) => a.garden > ladder[i].garden + 1).map((a, i) => [a.w, a.garden]);
+  check("Grid: from 1920px down to 320px, a lone card on Overview never gets wider as the window narrows", grows.length === 0 && ladder.length === 41, ladder.map((a) => [a.w, a.garden]));
+  const twoCol = Math.min(...ladder.filter((a) => a.cols === 2).map((a) => a.col)), oneTooWide = ladder.filter((a) => a.cols === 1 && a.cards.some((c) => c.w > twoCol + 1 || Math.abs(c.l - c.r) > 1));
+  check("Grid: one across, no card, alone or stacked in the linked pair, is wider than a column two across, and each sits centred", twoCol >= 519 && ladder.some((a) => a.cols === 1 && a.garden >= 519) && oneTooWide.length === 0, { twoCol, oneTooWide: oneTooWide.map((a) => [a.w, a.cards]) });
+  const pairShort = ladder.filter((a) => a.cols === 2 && !(a.pair && a.pair.length === 2 && rowFull(a.pair)));
+  check("Grid: wherever Overview is two across, the linked pair side by side runs edge to edge", ladder.some((a) => a.cols === 2) && pairShort.length === 0, pairShort);
+  await phone(390, 844); await sleep(120);
+  const phoneCard = await ev(`(()=>{const g=document.querySelector("#main .cards.zones").getBoundingClientRect();return {vw:innerWidth,grid:Math.round(g.width),cards:[...document.querySelectorAll("#main .zone-card")].map(c=>Math.round(c.getBoundingClientRect().width))}})()`);
+  await send("Emulation.setTouchEmulationEnabled", { enabled: false });
+  check("Grid: on a 390px phone every card fills the width between the page's gutters", phoneCard.grid >= phoneCard.vw - 34 && phoneCard.cards.every((w) => Math.abs(w - phoneCard.grid) <= 1), phoneCard);
+  /* #119: two across only while each card's tracks stay long enough to read. #187: one across a card stops at the width
+     a column has where the grid first goes two across, centred. */
   const across = async (w) => { await send("Emulation.setDeviceMetricsOverride", { width: w, height: 900, deviceScaleFactor: 1, mobile: false }); await sleep(80); return ev(`(()=>{const g=document.querySelector("#main .cards.zones").getBoundingClientRect(),cs=[...document.querySelectorAll("#main .zone-card")].map(c=>{const r=c.getBoundingClientRect();return {top:Math.round(r.top),w:Math.round(r.width),l:Math.round(r.left-g.left),r:Math.round(g.right-r.right),track:Math.round(Math.min(...[...c.querySelectorAll(".track")].map(t=>t.getBoundingClientRect().width)))}});return {side:cs.some((c,i)=>cs.some((o,j)=>i!==j&&o.top===c.top)),cs}})()`); };
   const short = {}, oneWide = {};
   for (let w = 600; w <= 1400; w += 100) {
     const a = await across(w);
     if (a.side && a.cs.some((c) => c.track < 150)) short[w] = a.cs.map((c) => c.track);
-    if (!a.side && a.cs.some((c) => c.w > 700 || Math.abs(c.l - c.r) > 1)) oneWide[w] = a.cs;
+    if (!a.side && a.cs.some((c) => c.w > 520 || Math.abs(c.l - c.r) > 1)) oneWide[w] = a.cs;
   }
   check("Grid: from 600px to 1400px, whenever two cards sit side by side every track is at least 150px long", Object.keys(short).length === 0, short);
   const at900 = await across(900), at1000 = await across(1000), at1100 = await across(1100);
@@ -734,7 +748,7 @@ await phone(390, 844);
   check("Joined: stacked at 900px the seam is 2px and the tab clears the text above and below it by at least 6px", same(seamStack.seam, ["2px", "2px"]) && seamStack.above >= 6 && seamStack.below >= 6, seamStack);
   await ev(`document.querySelector("#main .linktab").scrollIntoView({block:"center"})`); await shot("joined-seam-900-light");
   await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] }); await sleep(60); await shot("joined-seam-900-dark"); await send("Emulation.setEmulatedMedia", { features: [] }); await sleep(60);
-  check("Grid: one across, a card is no wider than 700px and sits centred", Object.keys(oneWide).length === 0 && at1000.cs.every((c) => c.w <= 700 && c.w >= 680), oneWide);
+  check("Grid: one across, a card is no wider than 520px and sits centred", Object.keys(oneWide).length === 0 && at1000.cs.every((c) => c.w <= 520 && c.w >= 518), oneWide);
   /* The linked line on the parent's half is the longer one: where it wraps and the other half's line doesn't, the halves still start their readings level. Measured inside the padding, as a card has more of it on the seam side. */
   const levelAt = async (w) => { await across(w); return ev(`(()=>{const o=(id)=>{const c=document.querySelector('#main .zone-card[data-zone="'+id+'"]');const cs=getComputedStyle(c);return Math.round(c.querySelector(".mrow").getBoundingClientRect().top-c.getBoundingClientRect().top-parseFloat(cs.borderTopWidth)-parseFloat(cs.paddingTop))};return {veg:o("veg"),nursery:o("nursery")}})()`); };
   const nurseryName = await ev(`zones.find(z=>z.id==="nursery").name`), level = {};
