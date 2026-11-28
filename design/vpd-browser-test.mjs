@@ -1734,7 +1734,7 @@ const themeShots = async (name) => {
 };
 await ev(`ui.mapw.step=1;render()`); await sleep(30);
 await tap('[data-msensor="v-env"]');
-check("Share: a sensor outside this zone's family can't be ticked, and the panel's dialog says how it could be", same(await sensorNo(), { role: "alertdialog", title: "Veg environment", text: "This sensor is already associated to Zone: Veg. If you want a duplicate here, this zone must be linked to Veg. This can be done in the Zone details section of Setup.", buttons: ["OK|btn primary"], focus: "dlg-title" }) && (await ev(`!ui.mapw.pickS["v-env"]`)) === true, await sensorNo());
+check("Share: a sensor outside this zone's family can't be ticked, and the panel's dialog says why linking to that zone won't do, Veg having a linked zone already (#189)", same(await sensorNo(), { role: "alertdialog", title: "Veg environment", text: "This sensor is already associated to Zone: Veg. Veg already has a linked zone, and for now a zone can have only one.", buttons: ["OK|btn primary"], focus: "dlg-title" }) && (await ev(`!ui.mapw.pickS["v-env"]`)) === true, await sensorNo());
 await themeShots("sensor-refused");
 await tap("[data-gkeep]");
 check("Share: OK closes it with the sensor still unticked, focus back on its row", (await noAsk()) && (await ev(`!ui.mapw.pickS["v-env"] && document.activeElement.dataset.msensor==="v-env"`)) === true);
@@ -3152,16 +3152,17 @@ check("Linked: pressing it on Nursery's page opens Veg's page, focus on its head
 await pressLink();
 check("Linked: pressing it on Veg's page opens Nursery's page, focus on its heading", (await ev(`ui.screen==="zone"&&ui.zone==="nursery"&&document.activeElement===document.querySelector("#main h1")&&document.activeElement.textContent==="Nursery"`)) === true, await ev(`[ui.screen,ui.zone,document.activeElement.outerHTML.slice(0,60)]`));
 await ev(`ui.screen="setup";render()`);
-/* Two and three zones linked to one parent: "Zone:" once, then the bare names, in a sentence's own "and" list. */
-const manyKids = await ev(`(()=>{const add=[{id:"seedlings",name:"Seedlings",parent:"veg"},{id:"clones",name:"Clones",parent:"veg"}],veg=zones.find(z=>z.id==="veg"),out=[];zones.push(add[0]);out.push(linkText(veg));zones.push(add[1]);out.push(linkText(veg));zones.splice(zones.indexOf(add[0]),1);zones.splice(zones.indexOf(add[1]),1);return out})()`);
-check("Linked: a parent with two or three linked zones names them as Zone: once, then by name", same(manyKids, ["Zone: Nursery and Seedlings are linked to this zone", "Zone: Nursery, Seedlings and Clones are linked to this zone"]), manyKids);
 /* Zone details: a tick box, then the parent from radio chips, never a select. A linked zone isn't offered as a parent. */
-const detailsLinked = () => ev(`(()=>{const box=document.querySelector("#wiz-linked"),t=document.querySelector("#wiz-linkme"),f=box&&box.querySelector("fieldset.chips");return {tick:t?t.checked:null,tickLabel:t?t.closest("label").textContent:null,chips:f?[...f.querySelectorAll("label.chip")].map(l=>l.textContent+(l.querySelector("input").checked?"*":"")):null,legend:f?f.querySelector("legend").textContent:null,line:box?box.textContent.replace(/\\s+/g," ").trim():"",selects:document.querySelectorAll("select").length,next:document.querySelector('[data-wiz="next"]').disabled,fix:document.querySelector("#wiz-parent-fix")?.textContent||""}})()`);
+const detailsLinked = () => ev(`(()=>{const box=document.querySelector("#wiz-linked"),t=document.querySelector("#wiz-linkme"),f=box&&box.querySelector("fieldset.chips");return {tick:t?t.checked:null,tickLabel:t?t.closest("label").textContent:null,chips:f?[...f.querySelectorAll("label.chip")].map(l=>l.textContent+(l.querySelector("input").checked?"*":"")):null,legend:f?f.querySelector("legend").textContent:null,line:box?box.textContent.replace(/\\s+/g," ").trim():"",selects:document.querySelectorAll("select").length,next:document.querySelector('[data-wiz="next"]').disabled,fix:document.querySelector("#wiz-parent-fix")?.textContent||"",off:f?[...f.querySelectorAll("input:disabled")].map(i=>i.closest("label").textContent+(i.getAttribute("aria-describedby")==="wiz-parent-why"?"|why":"")):null,why:document.querySelector("#wiz-parent-why")?.textContent||""}})()`);
 await ev(`openNewZone();render()`); await sleep(40); await tap("#wiz-name"); await type("Bench");
 let dl = await detailsLinked();
 check("Linked: Add zone's first step has the tick box, unticked, and no parent choice yet", dl.tick === false && dl.tickLabel === "This is a linked zone" && dl.chips === null && dl.next === false && dl.line.endsWith("A linked zone is part of the same space as its parent. What it shares with the parent is set in the parent."), dl);
 await tap("#wiz-linkme"); dl = await detailsLinked();
 check("Linked: ticking it shows the parent as radio chips, every zone that isn't itself linked, in Overview's order, and Next waits for one", dl.tick === true && same(dl.chips, ["Zone: Garden", "Zone: Veg"]) && dl.legend === "Linked to" && dl.selects === 0 && dl.next === true && dl.fix === "Pick the zone it's linked to ›" && (await ev(`document.activeElement.id`)) === "wiz-linkme", dl);
+/* #189: links are one to one for now, so Veg, which has Nursery, is listed but can't be picked, and the choice says why. */
+check("Linked: a zone that already has a linked zone can't be picked as the parent, and a short line under the chips says why", same(dl.off, ["Zone: Veg|why"]) && dl.why === "Zone: Veg already has a linked zone, and for now a zone can have only one." && (await ev(`document.querySelector('[data-wparent="veg"]').closest(".chip").classList.contains("taken")`)) === true, dl);
+await tap('[data-wparent="veg"]'); dl = await detailsLinked();
+check("Linked: tapping Veg picks nothing, and Next still waits", same(dl.chips, ["Zone: Garden", "Zone: Veg"]) && (await ev(`ui.wiz.parent`)) === "" && dl.next === true, dl);
 await both("linked-details-add");
 await tap("#wiz-parent-fix");
 check("Linked: the bar's prompt lands on the choice", (await ev(`document.activeElement.id`)) === "wiz-linked");
@@ -3184,7 +3185,7 @@ check("Linked: it's stored at the end of its parent's family, so the family stay
 check("Linked: it's created linked to Garden, and nothing else about setting it up changes", (await ev(`zones.length`)) === zonesBefore + 1 && (await diskZone(bench)).parent === "garden" && (await ev(`ui.screen==="setup" && !!ui.guide && ui.guide.id==="${bench}"`)) === true, await diskZone(bench));
 await ev(`ui.guide=null;openWizard("nursery",[0]);render()`); await sleep(40);
 dl = await detailsLinked();
-check("Linked: opened later, Zone details has the same controls, Nursery's ticked with Veg picked, and Bench, itself linked, not offered", dl.tick === true && same(dl.chips, ["Zone: Garden", "Zone: Veg*"]) && dl.next === false, dl);
+check("Linked: opened later, Zone details has the same controls, Nursery's ticked with Veg picked, Bench, itself linked, not offered, and Garden, now Bench's parent, not pickable while Veg, its own, stays pickable (#189)", dl.tick === true && same(dl.chips, ["Zone: Garden", "Zone: Veg*"]) && same(dl.off, ["Zone: Garden|why"]) && dl.why === "Zone: Garden already has a linked zone, and for now a zone can have only one." && dl.next === false, dl);
 await both("linked-details-nursery");
 await ev(`openWizard("veg",[0]);render()`); await sleep(40); dl = await detailsLinked();
 check("Linked: a zone with zones linked to it says so in place of the tick box", dl.tick === null && dl.chips === null && dl.line === "Zone: Nursery is linked to this zone, so it can't be linked to another.", dl);
@@ -3440,15 +3441,15 @@ check("Linked: unlinking a zone that shares its parent's sensor is refused, nami
 await cClick("[data-rback]"); await ev(`ui.review=null;ui.wiz=null;renderModal();render()`);
 /* Removing a parent unlinks its zones, which stay. The Remove dialog says so first. */
 await ev(`askRemoveZone("garden")`); await sleep(40);
-const rmRow = await ev(`[...document.querySelectorAll("#modal .review-row")].map(r=>r.textContent).find(t=>t.startsWith("Linked zones"))||""`);
-check("Linked: removing a parent lists its linked zones as unlinked", rmRow === "Linked zonesBench is unlinked", rmRow);
+const rmRow = await ev(`[...document.querySelectorAll("#modal .review-row")].map(r=>r.textContent).find(t=>t.startsWith("Linked zone"))||""`);
+check("Linked: removing a parent lists its linked zone as unlinked", rmRow === "Linked zoneBench is unlinked", rmRow);
 await ev(`(()=>{const i=document.querySelector("#dlg-confirm");i.value=ui.guard.confirm;i.dispatchEvent(new Event("input",{bubbles:true}))})()`); await cClick("[data-gdiscard]"); await sleep(300);
 check("Linked: but while Bench shares Garden's sensor, removing Garden is refused, naming the sensor", (await toastNow()).includes("Environment left is in both Garden and Bench. Take it out of Bench before removing Garden.") && !!(await diskZone("garden")) && (await ev(`!!zoneById("garden")`)) === true, await toastNow());
 await evp(`saveConfig(()=>{zoneById("${bench}").sensors=[]})`); await sleep(100);
-await ev(`zoneById("garden").parent=undefined;zoneById("${bench}").parent="veg";askRemoveZone("veg")`); await sleep(40);
-/* Listed in the zone order, where Bench now sits next to Garden, the parent it was made under. */
-const rmRows = await ev(`[...document.querySelectorAll("#modal .review-row")].map(r=>r.textContent).find(t=>t.startsWith("Linked zones"))||""`);
-check("Linked: several are named together", rmRows === "Linked zonesBench and Nursery are unlinked", rmRows);
+await ev(`askRemoveZone("veg")`); await sleep(40);
+/* One to one (#189): a parent has one linked zone, so the row names one, never a list. */
+const rmRows = await ev(`[...document.querySelectorAll("#modal .review-row")].map(r=>r.textContent).find(t=>t.startsWith("Linked zone"))||""`);
+check("Linked: removing Veg names its one linked zone", rmRows === "Linked zoneNursery is unlinked", rmRows);
 await both("linked-remove");
 await key("Escape", 27); await ev(`zoneById("${bench}").parent="garden";delete zoneById("garden").parent;render()`);
 /* Removing Bench's parent for real would take Garden, so Bench becomes a parent here instead: Shelf, linked to it. */

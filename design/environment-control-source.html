@@ -259,6 +259,7 @@ body { display: block; min-height: 100vh; background: var(--bg); color: var(--fg
   .chip { position: relative; }
   .chip input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
   .chip input:disabled { cursor: not-allowed; }
+  .chip.taken { opacity: var(--ro-dim); }
   .chip:has(input:checked) { border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary); font-weight: 500; }
   .chip:has(input:focus-visible) { outline: 2px solid var(--primary); outline-offset: 2px; }
   /* A chip that is one of several ticked says so with a tick, so it doesn't read as the one choice of a set. The tick
@@ -795,7 +796,6 @@ function notHere(el) {
   ui.guard = { title: el.dataset.rotitle, text: NOT_HERE[el.dataset.roctl](p), ok: "OK" };
   renderModal();
 }
-const zoneList = (list) => (list.length ? `Zone: ${andList(list.map((o) => o.name))}` : "");
 /* The one rule: a linked zone that shares hardware with its parent is the same space for what that hardware measures or
    does, so the parent's settings for it apply. Any environment sensor brings the targets, any light the day and night.
    A zone sees another's settings only through this link. */
@@ -841,15 +841,16 @@ function sensorRefusal(z, holders) {
   if (!holders.length || new Set([z, ...holders].map(familyRoot)).size === 1) return "";
   const target = holders.length === 1 ? holders[0] : zoneById(familyRoot(holders[0])) || holders[0], where = `${holders.length > 1 ? "Zones" : "Zone"}: ${holders.map((o) => o.name).join(", ")}`;
   const said = `This sensor is already associated to ${where}.`, kids = linkedZones(z), p = parentOf(z), tp = parentOf(target);
-  if (kids.length) return `${said} ${zoneList(kids)} ${kids.length === 1 ? "is" : "are"} linked to this zone, so it can't be linked to another.`;
+  if (kids.length) return `${said} Zone: ${kids[0].name} is linked to this zone, so it can't be linked to another.`;
   if (p) return `${said} This zone is already linked to Zone: ${p.name}, and a zone is linked to one other zone only.`;
   if (tp) return `${said} ${target.name} is itself linked to Zone: ${tp.name}, so it can't be this zone's parent.`;
+  if (linkedZones(target).length) return `${said} ${target.name} already has a linked zone, and for now a zone can have only one.`;
   return `${said} If you want a duplicate here, this zone must be linked to ${target.name}. This can be done in the Zone details section of Setup.`;
 }
 function linkText(z) {
   const p = parentOf(z), kids = linkedZones(z);
   if (p) return `Linked to Zone: ${p.name}`;
-  return kids.length ? `${zoneList(kids)} ${kids.length === 1 ? "is" : "are"} linked to this zone` : "";
+  return kids.length ? `Zone: ${kids[0].name} is linked to this zone` : "";
 }
 /* The stakeholder's call (#189): on a zone's page the link is only an icon beside the name, its old line kept as the
    hover text and the name a screen reader says. Pressing it goes to the other end of the link. The gap is reserved on
@@ -3558,7 +3559,7 @@ function removeRows(z) {
     ["Targets", z.linked ? "Its Low and High. Your helpers stay as they are" : "Day and night values"], ["Day and night", zonePeriod(z)],
     ["Leaf temperature offset kept here", offsets.map((s) => s.name).join(", ")], ["Virtual devices", virtualOf(z).map((v) => v.name).join(", ")],
     ["Automations", autosOf(z).length ? `${autosOf(z).length} unlinked. They keep running in Home Assistant` : ""],
-    ["Linked zones", linkedZones(z).length ? `${andList(linkedZones(z).map((o) => o.name))} ${linkedZones(z).length === 1 ? "is" : "are"} unlinked` : ""]].filter(([, text]) => text);
+    ["Linked zone", linkedZones(z).length ? `${linkedZones(z)[0].name} is unlinked` : ""]].filter(([, text]) => text);
 }
 function askRemoveZone(id) {
   const z = zoneById(id);
@@ -3580,11 +3581,21 @@ async function removeZone(id) {
 /* One level only: a zone that's linked can't be a parent, and a zone with zones linked to it can't be given one. */
 const parentChoices = (w) => zones.filter((o) => o.id !== w.id && !o.parent);
 const parentWords = (id) => (id && zoneById(id) ? `Zone: ${zoneById(id).name}` : "Not linked");
+/* One to one for now (the stakeholder, #189): a zone that already has a linked zone stays in the list, so the list reads
+   the same each time, but can't be picked, and says why. The zone's own saved parent always stays pickable, so opening
+   Zone details never takes away a link that's already stored. */
+function parentChips(w) {
+  const saved = w.id && zoneById(w.id) ? zoneById(w.id).parent : "", all = parentChoices(w);
+  const taken = all.filter((o) => o.id !== saved && linkedZones(o).some((k) => k.id !== w.id)), names = taken.map((o) => o.name);
+  const why = !taken.length ? "" : `Zone: ${andList(names)} ${taken.length === 1 ? "already has" : "each already have"} a linked zone, and for now a zone can have only one.`;
+  const chip = (o) => { const off = taken.includes(o); return `<label class="chip${off ? " taken" : ""}"><input type="radio" name="wiz-parent" data-wparent="${esc(o.id)}" value="${esc(o.id)}"${String(w.parent) === o.id ? " checked" : ""}${off ? ' disabled aria-describedby="wiz-parent-why"' : ""}>Zone: ${esc(o.name)}</label>`; };
+  return `<fieldset class="chips"><legend>Linked to</legend><div class="chiprow">${all.map(chip).join("")}</div>${why ? `<p class="small muted" id="wiz-parent-why">${esc(why)}</p>` : ""}</fieldset>`;
+}
 function linkedToBox(w) {
   const kids = w.id ? linkedZones(zoneById(w.id)) : [];
-  if (kids.length) return `<p class="small" id="wiz-linked">${esc(zoneList(kids))} ${kids.length === 1 ? "is" : "are"} linked to this zone, so it can't be linked to another.</p>`;
+  if (kids.length) return `<p class="small" id="wiz-linked">Zone: ${esc(kids[0].name)} is linked to this zone, so it can't be linked to another.</p>`;
   return `<div id="wiz-linked" tabindex="-1"><label class="inavg"><input type="checkbox" id="wiz-linkme" data-wlink${w.linkTick ? " checked" : ""}>This is a linked zone</label>
-    ${w.linkTick ? chips("Linked to", "wiz-parent", parentChoices(w).map((o) => [o.id, `Zone: ${o.name}`]), w.parent, "data-wparent") : ""}
+    ${w.linkTick ? parentChips(w) : ""}
     <p class="small muted">A linked zone is part of the same space as its parent. What it shares with the parent is set in the parent.</p></div>`;
 }
 /* Ticked, a linked zone needs its parent before it can go on. */
@@ -3820,8 +3831,7 @@ function moveWords(w, z) {
   if (!p) return "";
   const me = z || { id: "", parent: w.parent }, before = z ? zones : [...zones, me], after = linkedOrder(before, me, p.id);
   if (before.every((o, i) => o === after[i])) return "";
-  const others = linkedZones(p).filter((o) => o !== z).length;
-  return `${w.name.trim() || "This zone"} moves next to ${p.name}${others ? ` and the zones linked to it` : ""} on Overview, in the menu and on Setup.`;
+  return `${w.name.trim() || "This zone"} moves next to ${p.name} on Overview, in the menu and on Setup.`;
 }
 /* Applying stays on the step it was applied from, with nothing left to apply, so the last button reads Finish again and
    Finish or Back leaves (#156). A new zone has no pages to stay on, so it opens its setup guide. */
