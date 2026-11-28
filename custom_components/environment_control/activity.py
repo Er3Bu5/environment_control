@@ -506,13 +506,15 @@ async def async_activity(hass: HomeAssistant, zone_id: str, zone: Zone, start: f
         hass.data[_READ] = read
     else:
         read.waiters += 1
+    assert read.task is not None
     try:
-        async with asyncio.timeout(QUERY_TIMEOUT_S):
-            assert read.task is not None
-            result = await asyncio.shield(read.task)
-    except TimeoutError as err:
-        raise ActivityTimeout from err
+        # Not asyncio.shield: on some Python 3.14 releases a shielded task that fails after its caller stopped
+        # waiting is reported to the loop as well, so the failure _done already logs would be logged twice.
+        done, _ = await asyncio.wait({read.task}, timeout=QUERY_TIMEOUT_S)
     finally:
         read.waiters -= 1
+    if not done:
+        raise ActivityTimeout
+    result = read.task.result()
     assert result is not None
     return result
