@@ -296,3 +296,32 @@ test("closing and opening again while a read is pending, or changing zone or fil
   await dialog(frame).getByRole("button", { name: "All", exact: true }).click();
   expect(await rows(frame)).toHaveLength(8);
 });
+
+test("reading the rest of a second cut-off day moves focus to that day's first added row, not an earlier day's", async ({ page }) => {
+  const frame = await open(page, { ...SPEC, limit: { 0: 3, 1: 1 } });
+  const earlier = dialog(frame).getByRole("button", { name: "Earlier", exact: true });
+  for (let i = 0; i < 3; i++) {
+    await earlier.click();
+    await expect(dialog(frame).locator(".act-loading")).toHaveCount(0);
+  }
+  expect(await headings(frame)).toEqual(["Today", "Yesterday"]);
+  await earlier.click();
+  await expect(dialog(frame).locator(".act-loading")).toHaveCount(0);
+  const focused = () => app(frame).evaluate((el) => {
+    const f = el.shadowRoot?.activeElement;
+    return { day: f?.closest(".act-day")?.querySelector("h3")?.textContent ?? "", time: f?.querySelector(".act-time")?.textContent ?? "", inList: !!f?.closest("#act-body") };
+  });
+  expect(await focused()).toEqual({ day: "Yesterday", time: "06:00", inList: true });
+});
+
+test("when the filter hides the first row a page added, focus goes to the first one it shows and stays in the list", async ({ page }) => {
+  const frame = await open(page, { ...SPEC, limit: { 0: 3 } });
+  await dialog(frame).getByRole("button", { name: "Automations", exact: true }).click();
+  await dialog(frame).getByRole("button", { name: "Earlier", exact: true }).click();
+  await expect(dialog(frame).locator(".act-loading")).toHaveCount(0);
+  const f = await app(frame).evaluate((el) => {
+    const a = el.shadowRoot?.activeElement;
+    return { time: a?.querySelector(".act-time")?.textContent ?? "", inList: !!a?.closest("#act-body") };
+  });
+  expect(f).toEqual({ time: "09:20", inList: true });
+});

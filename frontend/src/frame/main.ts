@@ -4755,8 +4755,9 @@ export class EcApp extends LitElement {
     };
   }
 
-  private actFocus(selector: string, preventScroll = false): void {
-    (this.shadowRoot?.querySelector(`#act-body ${selector}`) as HTMLElement | null ?? (this.shadowRoot?.querySelector("#dlg-title") as HTMLElement | null))?.focus({ preventScroll });
+  private actFocus(selectors: string | string[], preventScroll = false): void {
+    const at = [...[selectors].flat().map((s) => `#act-body ${s}`), "#dlg-title"].map((s) => this.shadowRoot?.querySelector(s) as HTMLElement | null);
+    at.find(Boolean)?.focus({ preventScroll });
   }
 
   /* Asks the host for one day, or the rest of one. Only the list redraws, so the heading and chips stay put, and focus
@@ -4786,7 +4787,7 @@ export class EcApp extends LitElement {
       ? now.days.map((d) => (d.day === want.day ? { ...d, ...page, fresh: d.entries.length, entries: [...d.entries, ...p.entries] } : d))
       : [...now.days, { day: want.day, start: want.start, end: want.end, ...page, fresh: 0, entries: p.entries }];
     this.modal = { ...now, days, status: "", error: "", want: null };
-    if (focused) void this.updateComplete.then(() => this.actFocus(want.rest ? "[data-fresh]" : `[data-day="${want.day}"] h3`));
+    if (focused) void this.updateComplete.then(() => this.actFocus(want.rest ? [`[data-day="${want.day}"] [data-fresh]`, `[data-day="${want.day}"] h3`] : `[data-day="${want.day}"] h3`));
   }
 
   private targetsTable(z: Zone) {

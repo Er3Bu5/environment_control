@@ -52,20 +52,21 @@ const entryIcon = (e: ActEntry, k: ActKind) => {
   const look = actIcon(e, k);
   return ic(look.icon, look.c);
 };
-/* The first row a page added to a day takes focus when that page came from Earlier, so the list doesn't jump back up. */
-const freshAt = (g: ActGroup, day: ActDay) => g.parts.some((p) => p.at === day.fresh) && day.fresh > 0;
+/* The first row a page added to a day takes focus when that page came from Earlier, so the list doesn't jump back up.
+   It's the first one the chip shows, as the chip can hide the very first. */
+const freshIndex = (groups: ActGroup[], day: ActDay) => (day.fresh > 0 ? groups.findIndex((g) => g.parts.some((p) => p.at >= day.fresh)) : -1);
 
-function row(o: ActivityDialogView, day: ActDay, g: ActGroup) {
+function row(o: ActivityDialogView, g: ActGroup, fresh: boolean) {
   const e = g.e, sub = actSub(o.ctx, e);
-  return html`<div class="act-row${unavailable(e) ? " unavail" : ""}" data-kind=${g.k} tabindex=${freshAt(g, day) ? "-1" : nothing} ?data-fresh=${freshAt(g, day)}>
+  return html`<div class="act-row${unavailable(e) ? " unavail" : ""}" data-kind=${g.k} tabindex=${fresh ? "-1" : nothing} ?data-fresh=${fresh}>
     <span class="act-time">${atClock(e.when)}</span>${entryIcon(e, g.k)}
     <div><div class="act-text">${actText(o.ctx, e)}</div>${sub ? html`<div class="act-by">${sub}</div>` : nothing}</div>
   </div>`;
 }
 
-function groupRow(o: ActivityDialogView, day: ActDay, g: ActGroup, key: string) {
+function groupRow(o: ActivityDialogView, g: ActGroup, key: string, fresh: boolean) {
   const open = !!o.open[key], lights = g.parts.every((p) => p.k === "lights"), allGone = g.parts.every((p) => unavailable(p.e));
-  return html`<div class="act-row act-group${allGone ? " unavail" : ""}" data-kind=${lights ? "lights" : "device"} tabindex=${freshAt(g, day) ? "-1" : nothing} ?data-fresh=${freshAt(g, day)}>
+  return html`<div class="act-row act-group${allGone ? " unavail" : ""}" data-kind=${lights ? "lights" : "device"} tabindex=${fresh ? "-1" : nothing} ?data-fresh=${fresh}>
     <span class="act-time">${atClock(g.e.when)}</span>${entryIcon(g.e, g.k)}
     <div>
       <button class="act-open" data-agroup=${key} aria-expanded=${open ? "true" : "false"} @click=${() => o.onToggle(key)}>
@@ -84,11 +85,11 @@ function groupRow(o: ActivityDialogView, day: ActDay, g: ActGroup, key: string) 
 function body(o: ActivityDialogView) {
   const last = o.days[o.days.length - 1];
   const days = o.days.map((d) => {
-    const groups = actGroups(o.ctx, d.entries, o.chip);
+    const groups = actGroups(o.ctx, d.entries, o.chip), fresh = freshIndex(groups, d);
     return html`<section class="act-day" data-day=${d.day}>
       <h3 tabindex="-1">${dayHeading(d.day, o.nowMs)}</h3>
       ${groups.length
-        ? html`<div class="act">${groups.map((g, i) => (g.parts.length > 1 ? groupRow(o, d, g, `${d.day}/${i}`) : row(o, d, g)))}</div>`
+        ? html`<div class="act">${groups.map((g, i) => (g.parts.length > 1 ? groupRow(o, g, `${d.day}/${i}`, i === fresh) : row(o, g, i === fresh)))}</div>`
         : html`<p class="small muted">${o.chip === "all" ? "Nothing recorded on this day." : "Nothing of this kind on this day."}</p>`}
     </section>`;
   });
