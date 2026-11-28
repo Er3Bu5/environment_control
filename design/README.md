@@ -28,7 +28,7 @@ the UI runs in the host's sandboxed frame with the same no-network CSP the real 
 Each change is one commit, made only once both suites pass. The tests assemble the page themselves.
 
 ```sh
-# Sample-data suite: its parts run side by side, a browser each, as many as the machine has cores less two
+# Sample-data suite: its parts run side by side, a browser each, as many at once as the machine has cores
 node vpd-browser-test.mjs "$PWD"
 # MOCK_WORKERS sets how many browsers; 1 runs every part in turn in one page, as the suite always ran
 MOCK_WORKERS=1 node vpd-browser-test.mjs "$PWD"

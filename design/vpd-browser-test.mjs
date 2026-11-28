@@ -23,7 +23,7 @@ const buildPage = () => {
 };
 if (part && (process.env.SMOKE || !part.split(",").every((p) => partsOf(script).includes(p)))) { console.log(`Error MOCK_PART is one of ${partsOf(script).join(", ")} and only for the sample run, not "${part}"`); process.exit(2); }
 if (!process.env.SMOKE && !part) {
-  const workers = Number(process.env.MOCK_WORKERS || Math.max(1, availableParallelism() - 2));
+  const workers = Number(process.env.MOCK_WORKERS || availableParallelism());
   if (!Number.isInteger(workers) || workers < 1) { console.log(`Error MOCK_WORKERS must be a whole number from 1, not "${process.env.MOCK_WORKERS}"`); process.exit(2); }
   if (workers > 1) await runParts({ script, dir, port, workers, build: buildPage });
 }
