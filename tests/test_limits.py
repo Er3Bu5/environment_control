@@ -252,3 +252,15 @@ def test_a_photoperiod_moved_from_fixed_to_helpers_to_detected_in_one_range() ->
     # Fixed 06:00 to 18:00 until 08:00, the helpers' 07:00 to 12:00 until 16:00, then the switch.
     h = [start + k * H for k in (6, 12, 20)]
     assert ans["period"] == [[start, "night"], [h[0], "day"], [h[1], "night"], [h[2], "day"]]
+
+
+def test_a_clock_stepped_back_between_two_saves_still_ends_on_the_value_in_force() -> None:
+    z0 = _zone()
+    z1 = _with(z0, "day", "temperature", [20, 22, 24, 26, 29])
+    z2 = _with(z0, "day", "temperature", [20, 22, 24, 26, 30])
+    log = record_changes({}, _setup(z0), _setup(z1), DAY0 + 10 * H, started=DAY0)
+    # The clock was set back an hour (NTP after a bad real-time clock) before the second save.
+    log = record_changes(log, _setup(z1), _setup(z2), DAY0 + 9 * H, started=DAY0)
+    start = DAY0 + 9.5 * H
+    ans = _answer(z2, "temperature", log, start, start + 24 * H)
+    assert ans["day"]["max"] == [[start, 28], [DAY0 + 10 * H, 30]]

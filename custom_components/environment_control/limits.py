@@ -170,6 +170,9 @@ def record_changes(
     old, new = _zones(before), _zones(after)
     since = {z: t for z, t in (log.get("since") or {}).items() if z in new}
     entries = [e for e in log.get("entries") or [] if e.get("zone") in new]
+    # Every reader takes the log as in time order, which a clock stepped back between two saves would break.
+    if entries:
+        now = max(now, entries[-1]["t"])
     for zid, zone in new.items():
         if zid not in old:
             since[zid] = now
