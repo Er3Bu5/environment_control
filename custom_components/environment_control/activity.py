@@ -511,8 +511,14 @@ async def async_activity(hass: HomeAssistant, zone_id: str, zone: Zone, start: f
         # Not asyncio.shield: on some Python 3.14 releases a shielded task that fails after its caller stopped
         # waiting is reported to the loop as well, so the failure _done already logs would be logged twice.
         done, _ = await asyncio.wait({read.task}, timeout=QUERY_TIMEOUT_S)
-    finally:
+    except asyncio.CancelledError:
         read.waiters -= 1
+        # Cancelled after the read ended but before waking to its result: _done counted this caller as waiting, so
+        # with nobody else left the failure would go unlogged.
+        if not read.waiters and read.task.done():
+            _done(read, read.task)
+        raise
+    read.waiters -= 1
     if not done:
         raise ActivityTimeout
     result = read.task.result()
