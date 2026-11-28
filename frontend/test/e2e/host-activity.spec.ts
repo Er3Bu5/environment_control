@@ -121,6 +121,18 @@ test("a sensor row reaches the frame with only its own fields, beside the other 
   ]);
 });
 
+test("a sensor row's named field with an object or list in it is dropped, not passed to the frame", async ({ page }) => {
+  await page.goto(PAGE);
+  const frame = await panelFrame(page);
+  const end = now(), start = end - 24 * HOUR;
+  const wrong = { kind: "sensor", when: end - 250, sensor: "s1", name: { x: 1 }, reading: ["temperature"], state: "back", since: { t: 1 },
+    cause: { type: { nested: "startup" } } };
+  await fakeActivity(page, { zone: "garden", start, end, earliest: start, more: false, next_end: null, entries: [wrong] });
+  const answer = await ask(frame, { zone: "garden", start, end });
+  expect(answer.ok).toBe(true);
+  expect(answer.activity!.entries).toEqual([{ kind: "sensor", when: end - 250, sensor: "s1", state: "back", cause: {} }]);
+});
+
 test("a busy or slow logbook reaches the frame as its own code, apart from other refusals", async ({ page }) => {
   await page.goto(PAGE);
   const frame = await panelFrame(page);
