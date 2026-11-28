@@ -355,7 +355,7 @@ interface TargetsView {
 }
 
 /* What the Activity dialog has read, a day at a time, newest first. Each day is asked for only when it's wanted: a real
-   Home Assistant takes seconds to read one from its logbook. `seq` drops an answer for a read that has since moved on. */
+   Home Assistant takes seconds to read one from its logbook. */
 interface ActivityView {
   kind: "activity";
   zoneId: string;
@@ -363,7 +363,6 @@ interface ActivityView {
   status: "" | "loading" | "error";
   error: string;
   want: ActWant | null;
-  seq: number;
   open: Record<string, boolean>;
 }
 
@@ -515,6 +514,9 @@ export class EcApp extends LitElement {
   declare private actChip: ActChip;
   /* An Activity read with no answer by then shows a retry rather than waiting for ever. */
   activityTimeoutMs = 20_000;
+  /* Numbers each Activity read so an answer for one that has since moved on is dropped. It outlives the dialog: the
+     backend joins two reads of the same day into one, so a read from before a close and reopen still answers. */
+  private actSeq = 0;
   private clock: ReturnType<typeof setInterval> | undefined;
   private layFromGuide = false;
   declare private moreOpen: Set<string>;
@@ -4734,7 +4736,7 @@ export class EcApp extends LitElement {
 
   /* Opening it again starts from today. */
   private openActivity(zoneId: string): void {
-    this.modal = { kind: "activity", zoneId, days: [], status: "", error: "", want: null, seq: 0, open: {} };
+    this.modal = { kind: "activity", zoneId, days: [], status: "", error: "", want: null, open: {} };
     void this.loadActivity(dayWant(dayKey(Date.now() / 1000)));
   }
 
@@ -4763,16 +4765,16 @@ export class EcApp extends LitElement {
   private async loadActivity(want: ActWant): Promise<void> {
     const m = this.modal;
     if (m?.kind !== "activity") return;
-    const seq = m.seq + 1, inList = () => !!this.shadowRoot?.activeElement?.closest("#act-body");
+    const seq = ++this.actSeq, inList = () => !!this.shadowRoot?.activeElement?.closest("#act-body");
     const had = inList();
-    this.modal = { ...m, status: "loading", error: "", want, seq };
+    this.modal = { ...m, status: "loading", error: "", want };
     if (had) void this.updateComplete.then(() => this.actFocus(".act-loading", true));
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<Result>((resolve) => (timer = setTimeout(() => resolve({ type: "result", req: -1, ok: false, error: "", code: "timeout" }), this.activityTimeoutMs)));
     const r = await Promise.race([this.ask("activity", { zone: m.zoneId, start: want.start, end: want.end }), late]);
     clearTimeout(timer);
     const now = this.modal;
-    if (now?.kind !== "activity" || now.seq !== seq || now.zoneId !== m.zoneId) return;
+    if (now?.kind !== "activity" || this.actSeq !== seq || now.zoneId !== m.zoneId) return;
     const focused = inList(), p = r.ok ? r.activity : undefined;
     if (!p) {
       this.modal = { ...now, status: "error", error: r.code ?? "" };

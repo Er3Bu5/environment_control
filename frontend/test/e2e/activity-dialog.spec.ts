@@ -256,3 +256,43 @@ test("a device's, a person's and an automation's name from Home Assistant is dra
   expect(await dialog(frame).evaluate((d) => d.querySelectorAll("#act-body img, #act-body b, #act-body i, #act-body script, #act-body u, #act-body em").length)).toBe(0);
   expect(await frame.evaluate(() => (window as unknown as { pwned?: number }).pwned)).toBeUndefined();
 });
+
+/* Each opening's reads are numbered on from the last one's, so an answer for a read an earlier opening started can't
+   pass for the current one, even when both asked for the same day of the same zone. */
+test("closing and opening again while a read is pending, or changing zone or filter, draws the day once", async ({ page }) => {
+  await page.goto(PAGE);
+  const frame = await panelFrame(page);
+  await fakeActivity(page, SPEC);
+  await setSpec(page, { delayMs: 400 });
+  await goTo(frame, "Garden");
+  const settle = async () => {
+    await expect(dialog(frame).locator(".act-loading")).toHaveCount(0);
+    await page.waitForTimeout(800);
+  };
+  const reopen = async (zone: string) => {
+    await zoneMenu(frame, "View activity");
+    await expect(dialog(frame).getByRole("status")).toHaveText("Reading today from Home Assistant...");
+    await page.keyboard.press("Escape");
+    await expect(dialog(frame)).toHaveCount(0);
+    if (zone !== "Garden") await goTo(frame, zone);
+    await zoneMenu(frame, "View activity");
+    await settle();
+  };
+  await reopen("Garden");
+  expect(await headings(frame)).toEqual(["Today"]);
+  expect(await rows(frame)).toHaveLength(8);
+  await page.keyboard.press("Escape");
+  await reopen("Veg");
+  await expect(dialog(frame).getByRole("heading", { name: "Activity: Veg", exact: true })).toBeVisible();
+  expect(await headings(frame)).toEqual(["Today"]);
+  expect(await rows(frame)).toHaveLength(8);
+  /* A filter chip only redraws what has been read, so the answer that was pending lands once, under that chip. */
+  await page.keyboard.press("Escape");
+  await zoneMenu(frame, "View activity");
+  await dialog(frame).getByRole("button", { name: "Devices", exact: true }).click();
+  await settle();
+  expect(await headings(frame)).toEqual(["Today"]);
+  expect((await rows(frame)).map((x) => x.kind)).toEqual(["device", "device"]);
+  await dialog(frame).getByRole("button", { name: "All", exact: true }).click();
+  expect(await rows(frame)).toHaveLength(8);
+});
