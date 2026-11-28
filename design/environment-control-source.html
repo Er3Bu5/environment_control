@@ -1491,28 +1491,35 @@ function helpersFromStates() {
     for (const [p, metrics] of Object.entries(h.bands || {})) for (const [k, slots] of Object.entries(metrics)) for (const [slot, e] of Object.entries(slots)) if (num(e) !== null) z.bands[p][k][SLOT_INDEX[slot]] = num(e);
     for (const [k, e] of Object.entries(h.light || {})) if (num(e) !== null) z.lightLimits[k] = num(e);
   }
-  for (const z of zones) keepInOrder(z);
+  if (zones.map(keepInOrder).some(Boolean)) storeInOrder();
 }
-/* Low and High are only ever stored here, while Min, Target and Max can be helpers changed in HA, which can leave a
-   stored Low or High on the wrong side of one. Each reading then holds Min <= Low <= Target <= High <= Max: Low and High
-   are pulled in, from what's stored each time, so a helper moved back gets its old Low and High back. Nothing is saved
-   by this; configOf sends the stored numbers, and only a save from Targets stores the pulled-in ones. Min, Target and
-   Max are never moved: they may be HA's. A Min above Max leaves no Low to High, so everything reads critical. */
+/* Only Min, Target and Max can be helpers, and one changed in HA can leave a stored Low or High on the wrong side of it.
+   The Low or High is then set to the limit it passed and stored, so each reading holds Min <= Low <= Target <= High <= Max
+   on every screen and the backend's refusal never meets a stored disorder. Linked helpers are transitional, so this
+   stays this small. Helpers out of order themselves (Min above Max, Target outside them) are HA's to fix: the Low and
+   High are still set inside them for the bar and pill, but no order can be stored, so saves keep sending what's stored. */
 let storedBands = {};
-const pulledLimits = {};
+const inOrder = ([mn, lo, tg, hi, mx]) => mn <= lo && lo <= (tg ?? mx) && (tg ?? lo) <= hi && hi <= mx;
 function keepInOrder(z) {
-  const out = (pulledLimits[z.id] = []);
-  if (!z.bands) return;
+  let moved = false;
+  if (!z.bands) return false;
   for (const p of ["day", "night"]) for (const k of ["temperature", "humidity", "vpd"]) {
-    const b = z.bands[p] && z.bands[p][k], s = ((storedBands[z.id] || {})[p] || {})[k];
-    if (!b) continue;
-    const [mn, , tg, , mx] = b, lo0 = s ? s[1] : b[1], hi0 = s ? s[3] : b[3];
-    b[1] = Math.max(mn, Math.min(lo0, tg ?? mx));
-    b[3] = Math.min(mx, Math.max(hi0, tg ?? b[1]));
-    for (const i of [1, 3]) if (b[i] !== (i === 1 ? lo0 : hi0)) out.push({ p, k, i, stored: i === 1 ? lo0 : hi0, now: b[i] });
+    const b = z.bands[p] && z.bands[p][k];
+    if (!b || ![b[0], b[1], b[3], b[4]].every(Number.isFinite)) continue;
+    const [mn, lo, tg, hi, mx] = b;
+    b[1] = Math.max(mn, Math.min(lo, tg ?? mx));
+    b[3] = Math.min(mx, Math.max(hi, tg ?? b[1]));
+    if ((b[1] !== lo || b[3] !== hi) && inOrder(b)) moved = true;
   }
+  return moved;
 }
-const storedLimit = (id, p, k, i) => { const s = ((storedBands[id] || {})[p] || {})[k]; return s ? s[i] : undefined; };
+/* One save at a time: helpers often move together, and a second save from the same revision would be refused. */
+let ordering = false, orderAgain = false;
+function storeInOrder() {
+  if (ordering) { orderAgain = true; return; }
+  ordering = true; orderAgain = false;
+  saveConfig(() => {}).finally(() => { ordering = false; if (orderAgain) storeInOrder(); });
+}
 /* A board's offset is whatever HA last reported for its setting. */
 function sensorsFromStates() {
   helpersFromStates();
@@ -2907,7 +2914,6 @@ function renderVpd() {
       <p class="small muted">Helpers in the right unit are listed first. A box linked to a helper shows what it holds, and changing it writes there. Anything on Set here is stored in Environment Control, as Low and High always are.</p></div>`;
   const own = (html) => (tp ? "" : html);
   return `<section class="card" id="td-targets"><div><h2>Targets</h2><p class="muted small">${tp ? `${esc(tp.name)}'s limits, which ${esc(z.name)}'s readings are judged against.` : `Pick ${esc(z.name)}'s limits on the VPD chart, or type them.`}</p></div>
-    ${own(pulledNote(v.id))}
     ${tp ? `<p class="small" data-sharedline="targets">This zone shares a sensor with Zone: ${esc(tp.name)}, so its targets are ${esc(tp.name)}'s. ${esc(editInAgain(tp))}.</p>` : `<div>${chips(`Where do ${z.name}'s limits come from?`, "limits-src", [["helpers", "My helpers"], ["here", "Set here"]], m.band, "data-mband")}</div>`}
     <div class="card-head"><div class="seg" role="group" aria-label="Period">${[["day", "Day"], ["night", "Night"]].map(([k, l]) => `<button data-vperiod="${k}" aria-pressed="${v.period === k}">${l}</button>`).join("")}</div></div>
     ${own(`<div><p class="small muted">Does ${esc(z.name)} aim for a target inside its ideal zone?</p><div class="seg" role="group" aria-label="Target"><button data-vtarget="on" aria-pressed="${aim}">Aim for a target</button><button data-vtarget="off" aria-pressed="${!aim}">No target</button></div>${aim ? "" : `<p class="small muted">Only its limits are judged. Nothing aims for a point inside them.</p>`}</div>
@@ -2925,16 +2931,6 @@ function renderVpd() {
     <div class="vissues" id="v-issues" data-html="${esc(tp ? "" : vIssueBox(v, issues))}">${tp ? "" : vIssueBox(v, issues)}</div>
     ${z.linked && !tp ? `<p class="small muted">${esc(z.name)}'s values on your helpers change there when you apply, and your alerts follow straight away. Low and High, and anything without a helper, are saved here.</p>` : ""}
   </section>`;
-}
-/* Said where the limits are saved, since a save from here is what stores the pulled-in numbers. */
-function pulledNote(id) {
-  const z = zoneById(id), list = pulledLimits[id] || [];
-  if (!z || !list.length) return "";
-  const order = hasTarget(z.bands) ? "Min, Low, Target, High, Max" : "Min, Low, High, Max";
-  const which = [1, 3].filter((i) => list.some((x) => x.i === i)).map((i) => SLOT_NAME[i]).join(" and "), many = list.length > 1;
-  const why = z.linked ? `A helper changed in Home Assistant, so Zone: ${z.name}'s ${which} ${many ? "are" : "is"} pulled in to keep ${order} in order.` : `Zone: ${z.name} has a ${which} outside its neighbours, pulled in to keep ${order} in order.`;
-  const each = list.map(({ p, k, i, stored, now }) => `${p === "day" ? "Day" : "Night"} ${VNAME[k]} ${SLOT_NAME[i]} is ${now}${VUNIT[k]}, not the ${stored}${VUNIT[k]} stored.`);
-  return `<p class="small" id="t-pulled">${esc([why, ...each, `Your next save here stores ${many ? "them" : "it"}.`].join(" "))}</p>`;
 }
 function openVpd(id) { openTd(id); }
 const stepped = (v) => Math.round(v * 20) / 20;
@@ -3723,16 +3719,14 @@ function vpdDraft(v) {
   const z = baseZone(v.id), items = [];
   if (sharesSensor(z)) return { zone: z.name, items, skipped: [], bar: true, busy: false, blocked: "", note: "", apply: (done) => done([]), discard: () => {} };
   for (const [p, day] of PERIODS) for (const k of Object.keys(VNAME)) v.bands[p][k].forEach((x, i) => {
-    const shown = z.bands[p][k][i], kept = storedLimit(v.id, p, k, i), was = (i === 1 || i === 3) && kept !== undefined ? kept : shown, helper = !!settingLink(z, bandSetting(p, k, i) || "");
+    const was = z.bands[p][k][i], helper = !!settingLink(z, bandSetting(p, k, i) || "");
     const said = (n) => (n === null ? "None" : `${round2(n)}${VUNIT[k]}`);
-    if (differs(x, was)) items.push({ label: `${day} ${VNAME[k]} ${SLOT_NAME[i]}${helper && x !== null ? ", on your helper" : ""}`, before: said(was), after: said(x), helper: helper && x !== null, pulled: !differs(x, shown) });
+    if (differs(x, was)) items.push({ label: `${day} ${VNAME[k]} ${SLOT_NAME[i]}${helper && x !== null ? ", on your helper" : ""}`, before: said(was), after: said(x), helper: helper && x !== null });
   });
   for (const [p, day] of PERIODS) {
     const [key, slot] = LIGHT_LIMIT[p], was = z.lightLimits[key], x = v.bands[p].light[0], helper = !!settingLink(z, lightSetting(p));
     if (differs(x, was)) items.push({ label: `${day} Light ${slot}${helper ? ", on your helper" : ""}`, before: `${fmt("light", was)} lx`, after: `${fmt("light", x)} lx`, helper });
   }
-  /* A Low or High pulled in is stored with the next save, and listed in it, but opening Targets alone is no change. */
-  if (items.every((i) => i.pulled)) items.length = 0;
   const bad = PERIODS.filter(([p]) => vPeriodBad(v, p)).map(([, name]) => name);
   const note = items.some((i) => i.helper) ? "Values on your helpers change there, and anything reading them, like your alerts, follows straight away." : "";
   return { zone: z.name, items, skipped: [], bar: true, busy: false, blocked: bad.length ? `fix ${bad.join(" and ")} before review` : "", note, apply: (done) => { saveVpd(v).then(done); },
@@ -4651,7 +4645,10 @@ const DERIVED = ["on", "state", "brightness", "mode", "modes", "setpoint", "unit
 const clone = (x) => JSON.parse(JSON.stringify(x));
 function configOf() {
   const kept = clone(zones);
-  for (const z of kept) for (const { p, k, i, stored } of pulledLimits[z.id] || []) z.bands[p][k][i] = stored;
+  for (const z of kept) for (const p of ["day", "night"]) for (const k of ["temperature", "humidity", "vpd"]) {
+    const b = z.bands && z.bands[p] && z.bands[p][k], s = ((storedBands[z.id] || {})[p] || {})[k];
+    if (b && s && !inOrder(b)) [b[1], b[3]] = [s[1], s[3]];
+  }
   return { zones: kept, devices: devices.map((d) => { const out = clone(d); if (d.entity) for (const k of DERIVED) delete out[k]; return out; }), room: clone(room) };
 }
 function adoptConfig(c) {

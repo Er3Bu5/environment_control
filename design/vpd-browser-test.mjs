@@ -2266,14 +2266,19 @@ check("Linked: a helper that doesn't report keeps the review open and says what 
 await boardSilent(minHelper, false); await ev(`ui.review=null;renderModal()`); await clickIt("[data-ddiscard]");
 
 /* #202: a reading's limits hold Min <= Low <= Target <= High <= Max. Only Min, Target and Max can be helpers, so one
-   moved in HA past a stored Low or High pulls that Low or High in wherever limits are read, until a save from Targets
-   stores it. Numbers below are made up around the faked seed. */
+   moved in HA past a stored Low or High sets that Low or High to the limit it passed, and stores it. Numbers below are
+   made up around the faked seed. */
 const tenth = (x) => Math.round(x * 10) / 10;
+const ordered = async () => { for (let i = 0; i < 60 && (await ev(`typeof ordering!=="undefined"&&(ordering||orderAgain)`)); i++) await sleep(50); await sleep(100); };
 const oP = await ev(`period(zoneById("garden"))`), oHelp = ["min_threshold", "target", "max_threshold"].map((s) => `input_number.garden_${oP}_temperature_${s}`);
-const oHeld = await onHA(`${JSON.stringify(oHelp)}.map(e=>fakeHA.states[e].state)`), oDisk = clone202(await diskZone("garden"));
-function clone202(x) { return JSON.parse(JSON.stringify(x)); }
-/* Max just under the reading and Min just over the stored Low: both stored edges are pulled in, the reading turns critical
-   high, and the old bar left it sitting on green. */
+const oHeld = await onHA(`${JSON.stringify(oHelp)}.map(e=>fakeHA.states[e].state)`), oDisk = JSON.parse(JSON.stringify(await diskZone("garden")));
+const edges = async (id, p) => (await diskZone(id)).bands[p].temperature.filter((_, i) => i === 1 || i === 3);
+const oPutBack = async () => {
+  await haSet(oHelp.map((e, i) => [e, oHeld[i]])); await ordered();
+  return evp(`saveConfig(()=>{const z=zoneById("garden"),d=${JSON.stringify(oDisk)};z.bands=d.bands;if(d.description===undefined)delete z.description;else z.description=d.description}).then(r=>r.error||"ok")`);
+};
+/* Max just under the reading and Min just over the stored Low: the Low falls below Min and the High rises above Max, the
+   reading turns critical high, and the old bar left it sitting on green. */
 const oNow = await ev(`zoneById("garden").now.temperature`), [, oLo, , oHi] = oDisk.bands[oP].temperature, oMax = tenth(oNow - 0.3), oMin = tenth(oLo + 0.3), oTg = tenth((oMin + oMax) / 2);
 check("Order: the made-up helper values sit where the test needs them", oLo < oMin && oMin < oMax && oMax < oHi && oNow > oMax, [oLo, oMin, oMax, oHi, oNow]);
 /* The bar as drawn: red behind, grey Min to Max, green Low to High. The marker's colour has to be the one its pill names. */
@@ -2282,54 +2287,60 @@ const barOf = (sel) => ev(`(()=>{const t=document.querySelector(${JSON.stringify
   const pill=(t.querySelector(".pill")||{className:""}).className.replace("pill ","");
   const colour=gw>0&&x>=gl&&x<=gl+gw?"ok":rw>0&&x>=rl&&x<=rl+rw?"warn":"crit", want={ok:"ok",low:"warn",high:"warn",critlow:"crit",crithigh:"crit"}[pill];
   return {inOrder:rw>=0&&gw>=0&&(gw===0||(gl>=rl-1e-6&&gl+gw<=rl+rw+1e-6)),agrees:colour===want,pill,colour,rl,rw,gl,gw,x}})()`);
-const nCalls202 = (await haCalls()).length, diskBefore202 = await onHA(`fakeHA.disk`);
-await haSet([[oHelp[0], oMin], [oHelp[1], oTg], [oHelp[2], oMax]]);
-check("Order: a helper moved past the stored Low and High pulls them in, Min <= Low <= Target <= High <= Max", same(await ev(`zoneById("garden").bands["${oP}"].temperature`), [oMin, oMin, oTg, oMax, oMax]), await ev(`zoneById("garden").bands["${oP}"].temperature`));
+await haSet([[oHelp[0], oMin], [oHelp[1], oTg], [oHelp[2], oMax]]); await ordered();
+check("Order: a Low left below a helper's Min is stored as that Min, and a High left above its Max as that Max", same(await edges("garden", oP), [oMin, oMax]), await edges("garden", oP));
+check("Order: and the zone reads Min <= Low <= Target <= High <= Max", same(await ev(`zoneById("garden").bands["${oP}"].temperature`), [oMin, oMin, oTg, oMax, oMax]), await ev(`zoneById("garden").bands["${oP}"].temperature`));
 await ev(`ui.td=null;ui.sched=null;ui.vpdw=null;ui.review=null;renderModal();ui.screen="overview";render()`); await sleep(60);
 const oCard = await barOf(`.zone-card[data-zone="garden"] .mrow`);
 check("Order: Overview's card draws its bar in order, the marker on the colour its pill names", oCard && oCard.inOrder && oCard.agrees && oCard.pill === "crithigh", oCard);
 await ev(`ui.screen="zone";ui.zone="garden";render()`); await sleep(60);
 const oTile = await barOf(`.tiles .tile`), oRange = await ev(`[...document.querySelector(".tiles .tile .range").querySelectorAll("b")].map(b=>Number(b.textContent))`);
-check("Order: the zone page's tile shows the pulled-in limits, and its bar agrees with its pill", same(oRange, [oMin, oMin, oTg, oMax, oMax]) && oTile.inOrder && oTile.agrees, [oRange, oTile]);
+check("Order: the zone page's tile shows the stored Low and High, and its bar agrees with its pill", same(oRange, [oMin, oMin, oTg, oMax, oMax]) && oTile.inOrder && oTile.agrees, [oRange, oTile]);
+const tLowHigh = () => ev(`[1,3].map(i=>Number(document.querySelector("#vin-temperature-"+i).value))`);
 await openT("garden"); await ev(`ui.vpdw.period="${oP}";render()`); await sleep(40);
-const oNote = await ev(`(document.querySelector("#t-pulled")||{}).textContent||""`);
-check("Order: Targets shows the pulled-in Low and High", (await ev(`[1,3].map(i=>Number(document.querySelector("#vin-temperature-"+i).value))`)).join() === [oMin, oMax].join(), await ev(`[1,3].map(i=>document.querySelector("#vin-temperature-"+i).value)`));
-check("Order: and says which and why, naming the zone once", oNote.includes("A helper changed in Home Assistant, so Zone: Garden's Low and High are pulled in") && oNote.includes(`Temperature Low is ${oMin}°, not the ${oLo}° stored`) && oNote.includes(`Temperature High is ${oMax}°, not the ${oHi}° stored`) && oNote.split("Garden").length === 2, oNote);
-check("Order: looking is no change, so there's nothing to review", (await ev(`vpdDraft(ui.vpdw).items.length + tdDraft(ui.td).items.length`)) === 0);
-check("Order: and looking alone wrote nothing to Home Assistant or to storage", (await haCalls()).length === nCalls202 && (await onHA(`fakeHA.disk`)) === diskBefore202);
-/* The disk still holds the old Min, so this Low is in order on its own and out of order against the helper. */
-const oPast = await evp(`saveConfig(()=>{const b=zoneById("garden").bands["${oP}"].temperature;b[0]=${oDisk.bands[oP].temperature[0]};b[1]=${tenth(oMin - 0.2)}}).then(r=>r.error||"saved")`);
+check("Order: Targets shows them too, with nothing to review and no note", same(await tLowHigh(), [oMin, oMax]) && (await ev(`vpdDraft(ui.vpdw).items.length + tdDraft(ui.td).items.length`)) === 0 && (await ev(`!document.querySelector("#t-pulled") && !document.querySelector("#td-targets").textContent.includes("pulled in")`)), await tLowHigh());
+await onHA(`reopenPanel()`); await refindFrame(); await ordered();
+await openT("garden"); await ev(`ui.vpdw.period="${oP}";render()`); await sleep(40);
+check("Order: and after a reload they are still the stored Low and High", same(await tLowHigh(), [oMin, oMax]) && same(await edges("garden", oP), [oMin, oMax]), await tLowHigh());
+const oPast = await evp(`saveConfig(()=>{zoneById("garden").bands["${oP}"].temperature[1]=${tenth(oMin - 0.2)}}).then(r=>r.error||"saved")`);
 check("Order: a save past the editor with a Low below the helper's Min is refused, in plain words", oPast.includes(`Zone: Garden's ${oP === "day" ? "Day" : "Night"} Temperature Low has to be between Min and Target`), oPast);
 const oRename = await evp(`saveConfig(()=>{zoneById("garden").description="Made-up note"}).then(r=>r.ok)`);
-check("Order: an unrelated save goes through and keeps the stored Low and High as they were", oRename === true && same((await diskZone("garden")).bands[oP].temperature.filter((_, i) => i === 1 || i === 3), [oLo, oHi]), (await diskZone("garden")).bands[oP].temperature);
+check("Order: an unrelated save goes through and keeps the stored Low and High", oRename === true && same(await edges("garden", oP), [oMin, oMax]), await edges("garden", oP));
 await openT("garden"); await ev(`ui.vpdw.period="${oP}";ui.vpdw.bands["${oP}"].temperature[1]=${tenth(oMin - 0.2)};render()`); await sleep(40);
 check("Order: Targets still refuses a Low typed below the helper's Min, with its own words", (await ev(`document.querySelector("#v-issues").textContent`)).includes("Temperature Low can't be below Min") && (await reviewBtn()) === true, await ev(`document.querySelector("#v-issues").textContent`));
-const oHum = await ev(`zoneById("garden").bands["${oP}"].humidity[1]`);
-await ev(`ui.vpdw.bands["${oP}"].temperature[1]=${oMin};ui.vpdw.bands["${oP}"].humidity[1]=${oHum - 1};render()`); await sleep(40);
-await clickIt("[data-dreview]");
-check("Order: a save from Targets lists the pulled-in Low and High with the edit", (await modalText()).includes(`Temperature Low`) && (await modalText()).includes(`Temperature High`) && (await modalText()).includes("Humidity Low"), await modalText());
-await clickIt("[data-rapply]"); await sleep(ACK);
-check("Order: and stores them, and the note goes", same((await diskZone("garden")).bands[oP].temperature.filter((_, i) => i === 1 || i === 3), [oMin, oMax]) && (await ev(`!!document.querySelector("#t-pulled")`)) === false, [(await diskZone("garden")).bands[oP].temperature, await ev(`!!document.querySelector("#t-pulled")`)]);
-/* A Min above Max is HA's to fix: nothing is rewritten, nothing is ideal, and the bar and pill both say critical. */
-await haSet([[oHelp[0], tenth(oMax + 1)]]);
-await ev(`ui.td=null;ui.sched=null;ui.vpdw=null;ui.screen="overview";render()`); await sleep(60);
+await ev(`ui.td=null;ui.sched=null;ui.vpdw=null;ui.review=null;renderModal();ui.screen="overview";render()`);
+/* A Min above Max is HA's to fix: no order can be stored, so nothing is, and the bar and pill both say critical. */
+await haSet([[oHelp[0], tenth(oMax + 1)]]); await ordered();
+await ev(`ui.screen="overview";render()`); await sleep(60);
 const oFlip = await barOf(`.zone-card[data-zone="garden"] .mrow`);
-check("Order: helpers out of order themselves, Min above Max, leave a bar and pill that agree", oFlip && oFlip.inOrder && oFlip.agrees && oFlip.pill.startsWith("crit") && (await onHA(`fakeHA.states["${oHelp[0]}"].state`)) === String(tenth(oMax + 1)), oFlip);
-await haSet(oHelp.map((e, i) => [e, oHeld[i]]));
-const oBack = await evp(`saveConfig(()=>{const z=zoneById("garden"),d=${JSON.stringify(oDisk)};z.bands=d.bands;if(d.description===undefined)delete z.description;else z.description=d.description}).then(r=>r.error||"ok")`);
+check("Order: helpers out of order themselves, Min above Max, leave a bar and pill that agree and storage alone", oFlip && oFlip.inOrder && oFlip.agrees && oFlip.pill.startsWith("crit") && (await onHA(`fakeHA.states["${oHelp[0]}"].state`)) === String(tenth(oMax + 1)) && same(await edges("garden", oP), [oMin, oMax]), [oFlip, await edges("garden", oP)]);
+let oBack = await oPutBack();
 check("Order: Garden is put back as it was", oBack === "ok" && same((await diskZone("garden")).bands, oDisk.bands), oBack);
+/* The other two directions, one Target move each: below the stored Low, then above the stored High. */
+const [oMn0, , , , oMx0] = oDisk.bands[oP].temperature, oTgDown = tenth(oLo - 0.5), oTgUp = tenth(oHi + 0.5);
+check("Order: the made-up Targets sit inside Min..Max", oMn0 < oTgDown && oTgUp < oMx0, [oMn0, oTgDown, oTgUp, oMx0]);
+await haSet([[oHelp[1], oTgDown]]); await ordered();
+check("Order: a Low left above a helper's Target is stored as that Target", same(await edges("garden", oP), [oTgDown, oHi]), await edges("garden", oP));
+await haSet([[oHelp[1], oTgUp]]); await ordered();
+check("Order: a High left below a helper's Target is stored as that Target", same(await edges("garden", oP), [oTgDown, oTgUp]), await edges("garden", oP));
+oBack = await oPutBack();
+check("Order: Garden is put back again", oBack === "ok" && same((await diskZone("garden")).bands, oDisk.bands), oBack);
+/* Out of order already when the panel opens, as from an older setup: set once, at load. */
+const oLoadLo = tenth(Number(oHeld[0]) - 0.5), oLoadHi = tenth(Number(oHeld[2]) + 0.5);
+await onHA(`(()=>{const b=fakeHA.config.zones.find(z=>z.id==="garden").bands["${oP}"].temperature;b[1]=${oLoadLo};b[3]=${oLoadHi};fakeHA.config.revision+=1;fakeHA.disk=JSON.stringify(fakeHA.config)})()`);
+await onHA(`reopenPanel()`); await refindFrame(); await ordered();
+check("Order: a Low and High already outside Min..Max when the panel opens are stored as Min and Max", same(await edges("garden", oP), [Number(oHeld[0]), Number(oHeld[2])]), [oLoadLo, oLoadHi, await edges("garden", oP)]);
+oBack = await oPutBack();
+check("Order: Garden is put back once more", oBack === "ok" && same((await diskZone("garden")).bands, oDisk.bands), oBack);
 /* A reading with no Target: Low between Min and Max, High between Low and Max. */
-const vP = await ev(`period(zoneById("veg"))`), vDisk = clone202(await diskZone("veg")), vHelp = ["min_threshold", "max_threshold"].map((s) => `input_number.veg_${vP}_temperature_${s}`), vHeld = await onHA(`${JSON.stringify(vHelp)}.map(e=>fakeHA.states[e].state)`);
+const vP = await ev(`period(zoneById("veg"))`), vDisk = JSON.parse(JSON.stringify(await diskZone("veg"))), vHelp = ["min_threshold", "max_threshold"].map((s) => `input_number.veg_${vP}_temperature_${s}`), vHeld = await onHA(`${JSON.stringify(vHelp)}.map(e=>fakeHA.states[e].state)`);
 const vNo = await evp(`saveConfig(()=>{const z=zoneById("veg");for(const p of ["day","night"])for(const k of ["temperature","humidity","vpd"]){z.bands[p][k][2]=null;delete z.helpers.bands[p][k].target}}).then(r=>r.error||"ok")`);
 const [, vLo, , vHi] = vDisk.bands[vP].temperature, vMin = tenth(vLo + 0.5), vMax = tenth(vHi - 1);
-await haSet([[vHelp[0], vMin], [vHelp[1], vMax]]);
+await haSet([[vHelp[0], vMin], [vHelp[1], vMax]]); await ordered();
 await ev(`ui.screen="overview";render()`); await sleep(60);
 const vCard = await barOf(`.zone-card[data-zone="veg"] .mrow`);
-check("Order: with no Target, Low is pulled into Min..Max and High into Low..Max, and the bar agrees with its pill", vNo === "ok" && same(await ev(`zoneById("veg").bands["${vP}"].temperature`), [vMin, vMin, null, vMax, vMax]) && vCard.inOrder && vCard.agrees, [vNo, await ev(`zoneById("veg").bands["${vP}"].temperature`), vCard]);
-await openT("veg"); await ev(`ui.vpdw.period="${vP}";render()`); await sleep(40);
-check("Order: and Targets says so, in the order a zone with no Target runs", (await ev(`(document.querySelector("#t-pulled")||{}).textContent||""`)).includes("to keep Min, Low, High, Max in order"), await ev(`(document.querySelector("#t-pulled")||{}).textContent||""`));
-await ev(`ui.td=null;ui.sched=null;ui.vpdw=null;ui.screen="overview";render()`);
-await haSet(vHelp.map((e, i) => [e, vHeld[i]]));
+check("Order: with no Target, a Low below Min and a High above Max are stored as Min and Max, and the bar agrees with its pill", vNo === "ok" && same(await edges("veg", vP), [vMin, vMax]) && same(await ev(`zoneById("veg").bands["${vP}"].temperature`), [vMin, vMin, null, vMax, vMax]) && vCard.inOrder && vCard.agrees, [vNo, await edges("veg", vP), vCard]);
+await haSet(vHelp.map((e, i) => [e, vHeld[i]])); await ordered();
 /* Putting back a target link that was dropped asks the host again, as any newly linked helper does. */
 const vBackP = evp(`saveConfig(()=>{const z=zoneById("veg"),d=${JSON.stringify(vDisk)};z.bands=d.bands;z.helpers=d.helpers}).then(r=>r.error||"ok")`);
 await sleep(1300); if ((await hostDialog()).open) { await hostClick("allow"); await sleep(150); }
@@ -3742,7 +3753,7 @@ check("Remove: and the first zone is back on Overview", (await see("overview")).
 
 // ---------- Storage: setup is written by the backend, and survives restarts, power cuts and updates
 /* Reopening the panel builds a new frame, so the tests follow it to its new context. */
-const refindFrame = async () => {
+async function refindFrame() {
   await sleep(700);
   for (const c of [...contexts].reverse()) {
     const r = await rawSend("Runtime.evaluate", { expression: "window.self!==window.top && typeof ui==='object' && Array.isArray(zones)", returnByValue: true, contextId: c.id });
