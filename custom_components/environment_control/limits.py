@@ -143,6 +143,19 @@ def clean_log(raw: Any, at: float) -> dict[str, Any]:
     return {**raw, "since": since, "entries": entries}
 
 
+def check_revision(log: dict[str, Any], config: dict[str, Any], at: float) -> dict[str, Any]:
+    """The log as far as it can be trusted beside the setup it was loaded with.
+
+    Every write of the log carries the setup's revision. A log at another revision missed a save (HA stopped between
+    the two writes, the log's write failed, or a restore brought back one file and not the other), and nothing says
+    what that save changed, so every zone is known only from `at`. The entries stay: they are still true before it.
+    """
+    if log.get("revision") == config.get("revision"):
+        return log
+    since = {**log.get("since", {}), **dict.fromkeys(_zones(config), at)}
+    return {**log, "revision": config.get("revision"), "since": since}
+
+
 def record_changes(
     log: dict[str, Any], before: dict[str, Any], after: dict[str, Any], now: float, started: float
 ) -> dict[str, Any]:

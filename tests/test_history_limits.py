@@ -293,3 +293,42 @@ async def test_a_fault_in_the_log_never_fails_a_save(
     assert r["success"], r
     assert r["result"]["revision"] == 1
     assert hass_storage[DOMAIN]["data"]["revision"] == 1
+
+
+async def test_a_log_a_save_behind_the_setup_is_known_only_from_the_load(
+    hass: HomeAssistant, hass_ws_client, hass_storage, freezer, now
+) -> None:
+    # Day High 26 was saved as 27 twenty hours ago (logged), then as 28 ten hours ago with the log's write lost.
+    entry = {"t": (now - 20 * H).timestamp(), "zone": "garden", "what": "day.temperature.high"}
+    entry |= {"old": {"value": 26}, "new": {"value": 27}}
+    hass_storage[DOMAIN] = _stored(DOMAIN, {**_high(_room(), 28), "revision": 3})
+    log = {"revision": 2, "since": {"garden": (now - 30 * H).timestamp()}, "entries": [entry]}
+    hass_storage[CHANGES] = _stored(CHANGES, log)
+    freezer.move_to(now - 2 * H)
+    await _start(hass)
+    freezer.move_to(now)
+    r = await _history(await hass_ws_client(hass), zone="garden", metric="temperature")
+    assert r["success"], r
+    limits = r["result"]["limits"]
+    # Not 26 then 28 from twenty hours ago: 27 never shows and 28 would be drawn ten hours early.
+    assert limits["day"]["high"] == [[r["result"]["start"], 28]]
+    assert limits["known_from"] == (now - 2 * H).timestamp()
+
+
+async def test_a_save_the_log_missed_is_found_at_the_next_load(
+    hass: HomeAssistant, hass_ws_client, monkeypatch, freezer, now
+) -> None:
+    freezer.move_to(now - 30 * H)
+    store = await _start(hass)
+    await _save(store, 0, _room())
+    freezer.move_to(now - 10 * H)
+    monkeypatch.setattr(store._changes, "async_save", AsyncMock(side_effect=OSError))
+    await _save(store, 1, _high(_room(), 27))
+    freezer.move_to(now - 2 * H)
+    assert await hass.config_entries.async_reload(hass.config_entries.async_entries(DOMAIN)[0].entry_id)
+    await hass.async_block_till_done()
+    freezer.move_to(now)
+    r = await _history(await hass_ws_client(hass), zone="garden", metric="temperature")
+    assert r["success"], r
+    assert r["result"]["limits"]["day"]["high"] == [[r["result"]["start"], 27]]
+    assert r["result"]["limits"]["known_from"] == (now - 2 * H).timestamp()
