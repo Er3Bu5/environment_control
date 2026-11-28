@@ -348,3 +348,21 @@ async def test_a_zone_not_saved_since_the_log_began_stays_known_from_the_first_l
     r = await _history(await hass_ws_client(hass), zone="garden", metric="temperature")
     assert r["success"], r
     assert r["result"]["limits"]["known_from"] == (now - 4 * H).timestamp()
+
+
+async def test_the_log_survives_a_restart_and_the_restart_does_not_move_since(
+    hass: HomeAssistant, hass_ws_client, freezer, now
+) -> None:
+    freezer.move_to(now - 6 * H)
+    store = await _start(hass)
+    await _save(store, 0, _room())
+    freezer.move_to(now - 3 * H)
+    await _save(store, 1, _high(_room(), 27))
+    freezer.move_to(now - H)
+    assert await hass.config_entries.async_reload(hass.config_entries.async_entries(DOMAIN)[0].entry_id)
+    await hass.async_block_till_done()
+    freezer.move_to(now)
+    r = await _history(await hass_ws_client(hass), zone="garden", metric="temperature")
+    assert r["success"], r
+    assert r["result"]["limits"]["day"]["high"] == [[r["result"]["start"], 26], [(now - 3 * H).timestamp(), 27]]
+    assert r["result"]["limits"]["known_from"] == (now - 6 * H).timestamp()

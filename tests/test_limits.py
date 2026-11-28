@@ -187,3 +187,68 @@ def test_a_helper_that_changed_hundreds_of_times_is_capped_at_its_latest_steps()
     steps = merge([start + i, float(i)] for i in range(1000))
     assert len(steps) == MAX_STEPS
     assert steps[0] == [start, 1000.0 - MAX_STEPS] and steps[-1] == [start + 999, 999.0]
+
+
+DETECTED_ROWS = {
+    "switch.a": [(DAY0 - H, "on"), (DAY0 + 3 * H, "off"), (DAY0 + 9 * H, "on")],
+    "switch.b": [(DAY0 - 2 * H, "off"), (DAY0 + 5 * H, "on"), (DAY0 + 7 * H, "unavailable")],
+}
+
+
+def test_a_detected_photoperiod_follows_its_switches_from_before_the_range_by_any_or_all() -> None:
+    start, end = DAY0, DAY0 + 24 * H
+    log = {"since": {}, "entries": []}
+    zone = _zone(periodMode="detected", lights=["switch.a", "switch.b"])
+    ans = _answer(zone, "temperature", log, start, end, since=start - H, rows=DETECTED_ROWS)
+    # A switch gone unavailable counts as neither on nor off.
+    h = [start + k * H for k in (3, 5, 7, 9)]
+    assert ans["period"] == [[start, "day"], [h[0], "night"], [h[1], "day"], [h[2], "night"], [h[3], "day"]]
+    ans = _answer({**zone, "rule": "all"}, "temperature", log, start, end, since=start - H, rows=DETECTED_ROWS)
+    assert ans["period"] == [[start, "night"], [h[3], "day"]]
+
+
+def test_a_detected_photoperiod_with_no_switch_reporting_is_null() -> None:
+    start, end = DAY0, DAY0 + 24 * H
+    zone = _zone(periodMode="detected", lights=["switch.a"])
+    rows = {"switch.a": [(start - H, "unavailable")]}
+    ans = _answer(zone, "temperature", {"since": {}, "entries": []}, start, end, since=start - H, rows=rows)
+    assert ans["period"] == [[start, None]]
+
+
+def test_a_change_logged_before_the_range_is_the_value_at_its_start() -> None:
+    start, end = DAY0, DAY0 + 24 * H
+    z0 = _zone()
+    z1 = _with(z0, "day", "temperature", [20, 22, 24, 27, 28])
+    log = record_changes({}, _setup(z0), _setup(z1), start - 2 * H, started=start - 5 * H)
+    ans = _answer(z1, "temperature", log, start, end)
+    assert ans["day"]["high"] == [[start, 27]]
+    assert ans["known_from"] is None
+
+
+def test_a_limit_moved_from_a_helper_back_to_a_stored_value_is_stitched_at_the_save() -> None:
+    start, end = DAY0, DAY0 + 24 * H
+    z0 = {**_zone(), "helpers": {"bands": {"day": {"temperature": {"max": "input_number.day_max"}}}}}
+    z1 = _zone()
+    log = record_changes({}, _setup(z0), _setup(z1), start + 10 * H, started=start - H)
+    rows = {"input_number.day_max": [(start - H, "31"), (start + 4 * H, "33")]}
+    ans = _answer(z1, "temperature", log, start, end, rows=rows)
+    assert ans["day"]["max"] == [[start, 31.0], [start + 4 * H, 33.0], [start + 10 * H, 28]]
+    assert ans["known_from"] is None
+
+
+def test_a_photoperiod_moved_from_fixed_to_helpers_to_detected_in_one_range() -> None:
+    start, end = DAY0, DAY0 + 24 * H
+    z0 = _zone()
+    z1 = {**z0, "periodMode": "helper", "helpers": {"day": "input_datetime.on", "night": "input_datetime.off"}}
+    z2 = {**z1, "periodMode": "detected", "lights": ["switch.a"]}
+    log = record_changes({}, _setup(z0), _setup(z1), start + 8 * H, started=start - H)
+    log = record_changes(log, _setup(z1), _setup(z2), start + 16 * H, started=start - H)
+    rows = {
+        "input_datetime.on": [(start - 24 * H, "07:00:00")],
+        "input_datetime.off": [(start - 24 * H, "12:00:00")],
+        "switch.a": [(start + 15 * H, "off"), (start + 20 * H, "on")],
+    }
+    ans = _answer(z2, "temperature", log, start, end, rows=rows)
+    # Fixed 06:00 to 18:00 until 08:00, the helpers' 07:00 to 12:00 until 16:00, then the switch.
+    h = [start + k * H for k in (6, 12, 20)]
+    assert ans["period"] == [[start, "night"], [h[0], "day"], [h[1], "night"], [h[2], "day"]]
