@@ -1409,6 +1409,10 @@ await key("Escape", 27);
     await ev(`ui.screen="zone";ui.zone="garden";render();window.scrollTo(0,0)`); await sleep(40);
     off.push(await sideways(MORE, `${w} more`));
   }
+  /* A menu left open while the window narrows is held inside it too, as the panel's is. */
+  await phone(1024, 800); await setupNow(); await ev(`document.querySelector('[data-zmenu="garden"]').click()`);
+  await phone(320, 800); await sleep(80);
+  off.push(await ev(`(()=>{const m=document.getElementById("zmenu-garden"),r=m.getBoundingClientRect(),w=document.documentElement.clientWidth,out=m.hidden||r.left<8||r.right>w-8?{at:"1024 to 320 garden",l:r.left,r:r.right,w}:null;closeMenus();return out})()`));
   check("Menu: every menu opens inside the screen from 320 px up (#103)", off.every((x) => !x), off.filter(Boolean));
   await phone(390, 844); await setupNow();
 }
