@@ -106,6 +106,43 @@ def _zones(config: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return {z["id"]: z for z in zones or [] if isinstance(z, dict) and isinstance(z.get("id"), str)}
 
 
+def _finite(v: Any) -> bool:
+    return isinstance(v, int | float) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def _usable(e: Any) -> bool:
+    return (
+        isinstance(e, dict)
+        and _finite(e.get("t"))
+        and isinstance(e.get("zone"), str)
+        and isinstance(e.get("what"), str)
+        and all(k in e and (e[k] is None or isinstance(e[k], dict)) for k in ("old", "new"))
+    )
+
+
+def clean_log(raw: Any, at: float) -> dict[str, Any]:
+    """The log as read from disk, with whatever this code could not have written left out.
+
+    The log is an accessory to the setup: a hand edit, a bad restore or a bug must never stop a save or an answer.
+    An entry left out is a change missed, so the zone it names is known only from `at`; one that names no zone could
+    be any zone's, so then nothing is kept.
+    """
+    if not isinstance(raw, dict):
+        return {"since": {}, "entries": []}
+    since_raw = raw.get("since") if isinstance(raw.get("since"), dict) else {}
+    since = {z: t for z, t in since_raw.items() if isinstance(z, str) and _finite(t)}
+    entries_raw = raw.get("entries") if isinstance(raw.get("entries"), list) else []
+    entries = []
+    for e in entries_raw:
+        if _usable(e):
+            entries.append(e)
+        elif isinstance(e, dict) and isinstance(e.get("zone"), str):
+            since[e["zone"]] = at
+        else:
+            return {"since": {}, "entries": []}
+    return {**raw, "since": since, "entries": entries}
+
+
 def record_changes(
     log: dict[str, Any], before: dict[str, Any], after: dict[str, Any], now: float, started: float
 ) -> dict[str, Any]:
@@ -190,7 +227,7 @@ def limit_steps(segments: list[tuple[float, Any]], end: float, read: Callable[[s
     steps: list[list[Any]] = []
     for i, (a, src) in enumerate(segments):
         b = segments[i + 1][0] if i + 1 < len(segments) else end
-        if not isinstance(src, dict) or "entity" not in src:
+        if not isinstance(src, dict) or not isinstance(src.get("entity"), str):
             steps.append([a, _number(src.get("value")) if isinstance(src, dict) else None])
             continue
         rows = read(src["entity"])
@@ -299,7 +336,8 @@ def period_steps(
         b = segments[i + 1][0] if i + 1 < len(segments) else end
         mode = src.get("mode") if isinstance(src, dict) else None
         if mode == "detected":
-            steps += detected_periods({e: read(e) for e in src["lights"]}, src["rule"], a, b)
+            lights = [e for e in src.get("lights") if isinstance(e, str)] if isinstance(src.get("lights"), list) else []
+            steps += detected_periods({e: read(e) for e in lights}, src.get("rule"), a, b)
             continue
         if mode == "helper":
             rows = [read(src[k]) if isinstance(src.get(k), str) else [] for k in ("day", "night")]

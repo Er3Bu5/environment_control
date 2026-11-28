@@ -2,6 +2,7 @@
 
 import copy
 from datetime import timedelta
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from homeassistant.core import HomeAssistant
@@ -9,6 +10,7 @@ from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 from pytest_homeassistant_custom_component.components.recorder.common import async_wait_recording_done
 
+from custom_components.environment_control import store as store_module
 from custom_components.environment_control.const import DOMAIN
 from custom_components.environment_control.limits import clock_periods, merge
 
@@ -20,6 +22,7 @@ def auto_enable_custom_integrations(recorder_mock, enable_custom_integrations):
 
 
 H = timedelta(hours=1)
+CHANGES = f"{DOMAIN}.changes"
 ZONE = {
     "id": "garden",
     "name": "Garden",
@@ -47,6 +50,15 @@ async def _start(hass):
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     return entry.runtime_data
+
+
+def _stored(key, data, version=1):
+    return {"version": version, "minor_version": 1, "key": key, "data": data}
+
+
+def _high(room, value):
+    room["zones"][0]["bands"]["day"]["temperature"][3] = value
+    return room
 
 
 async def _save(store, revision, config):
@@ -210,3 +222,74 @@ async def test_limits_are_for_admins_only(hass: HomeAssistant, hass_ws_client, h
     r = await _history(client, zone="garden", metric="temperature")
     assert not r["success"]
     assert r["error"]["code"] == "unauthorized"
+
+
+@pytest.mark.parametrize(
+    "log",
+    [
+        {"since": {}, "entries": ["x"]},
+        {"since": {}, "entries": [{"zone": "garden", "what": "day.temperature.high", "old": None, "new": None}]},
+        {"since": {"garden": "soon"}, "entries": []},
+        {"since": ["garden"], "entries": {"t": 1}},
+    ],
+    ids=["entry-not-a-dict", "entry-without-a-time", "since-not-a-number", "parts-not-a-dict-or-list"],
+)
+async def test_a_log_of_the_wrong_shape_never_stops_a_save_or_a_history_answer(
+    hass: HomeAssistant, hass_ws_client, hass_storage, freezer, now, log
+) -> None:
+    freezer.move_to(now - 2 * H)
+    hass_storage[DOMAIN] = _stored(DOMAIN, {**_room(), "revision": 1})
+    hass_storage[CHANGES] = _stored(CHANGES, log)
+    store = await _start(hass)
+    await _save(store, 1, _high(_room(), 27))
+    assert hass_storage[DOMAIN]["data"]["revision"] == 2
+    freezer.move_to(now)
+    r = await _history(await hass_ws_client(hass), zone="garden", metric="temperature")
+    assert r["success"], r
+    # What the log held is unusable, so the zone is known from the load, and the save after it is logged.
+    t = (now - 2 * H).timestamp()
+    assert r["result"]["limits"]["day"]["high"] == [[r["result"]["start"], 26], [t, 27]]
+    assert r["result"]["limits"]["known_from"] == t
+
+
+async def test_the_log_has_its_own_storage_version_so_a_setup_migration_cannot_break_it(
+    hass: HomeAssistant, hass_storage, monkeypatch, now
+) -> None:
+    monkeypatch.setattr(store_module, "STORAGE_VERSION", 2)
+    hass_storage[DOMAIN] = _stored(DOMAIN, {**_room(), "revision": 1}, version=2)
+    entry = {"t": (now - 3 * H).timestamp(), "zone": "garden", "what": "day.temperature.high", "old": {"value": 25}}
+    entry["new"] = {"value": 26}
+    since = (now - 5 * H).timestamp()
+    hass_storage[CHANGES] = _stored(CHANGES, {"revision": 1, "since": {"garden": since}, "entries": [entry]})
+    store = await _start(hass)
+    assert store.zone_changes("garden") == ([entry], since)
+
+
+async def test_a_log_stored_at_a_version_this_code_cannot_read_loads_as_empty(
+    hass: HomeAssistant, hass_storage, freezer, now
+) -> None:
+    freezer.move_to(now)
+    hass_storage[DOMAIN] = _stored(DOMAIN, {**_room(), "revision": 1})
+    entry = {"t": (now - 3 * H).timestamp(), "zone": "garden", "what": "day.temperature.high", "old": None, "new": None}
+    hass_storage[CHANGES] = _stored(CHANGES, {"revision": 1, "since": {}, "entries": [entry]}, version=99)
+    store = await _start(hass)
+    assert store.zone_changes("garden") == ([], now.timestamp())
+    await _save(store, 1, _high(_room(), 27))
+    assert hass_storage[DOMAIN]["data"]["revision"] == 2
+
+
+@pytest.mark.parametrize("fault", ["building-the-log", "writing-the-log"])
+async def test_a_fault_in_the_log_never_fails_a_save(
+    hass: HomeAssistant, hass_ws_client, hass_storage, monkeypatch, fault
+) -> None:
+    store = await _start(hass)
+    if fault == "building-the-log":
+        monkeypatch.setattr(store_module, "record_changes", Mock(side_effect=ValueError))
+    else:
+        monkeypatch.setattr(store._changes, "async_save", AsyncMock(side_effect=OSError))
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id({"type": f"{DOMAIN}/config/save", "revision": 0, "config": _room()})
+    r = await client.receive_json()
+    assert r["success"], r
+    assert r["result"]["revision"] == 1
+    assert hass_storage[DOMAIN]["data"]["revision"] == 1

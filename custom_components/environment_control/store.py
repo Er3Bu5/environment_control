@@ -7,16 +7,19 @@ on, and a save from a stale copy is refused rather than merged, so one open pane
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import Any
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from .const import CHANGES_STORAGE_KEY, STORAGE_KEY, STORAGE_VERSION
+from .const import CHANGES_STORAGE_KEY, CHANGES_STORAGE_VERSION, STORAGE_KEY, STORAGE_VERSION
 from .leaf_links import check_leaf_links
-from .limits import record_changes
+from .limits import clean_log, record_changes
 from .validation import unlink_removed_parents, validate_config
+
+_LOGGER = logging.getLogger(__name__)
 
 
 class RevisionConflict(Exception):
@@ -30,7 +33,9 @@ class ConfigStore:
         self._hass = hass
         self._store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, STORAGE_KEY, atomic_writes=True)
         self.data: dict[str, Any] = {"revision": 0, "zones": [], "devices": []}
-        self._changes: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, CHANGES_STORAGE_KEY, atomic_writes=True)
+        self._changes: Store[dict[str, Any]] = Store(
+            hass, CHANGES_STORAGE_VERSION, CHANGES_STORAGE_KEY, atomic_writes=True
+        )
         self.changes: dict[str, Any] = {"since": {}, "entries": []}
         self.started = dt_util.utcnow().timestamp()
         # The write to disk yields, and self.data moves on only after it, so without this a second save at the same
@@ -44,9 +49,13 @@ class ConfigStore:
             self.data = stored
         # A setup saved before the log existed has none; its zones are known from now, when this code started.
         self.started = dt_util.utcnow().timestamp()
-        changes = await self._changes.async_load()
-        if isinstance(changes, dict):
-            self.changes = changes
+        # An unreadable log costs its history, never the setup.
+        try:
+            raw = await self._changes.async_load()
+        except Exception:
+            _LOGGER.warning("The limits change log could not be read, so it starts again empty", exc_info=True)
+            raw = None
+        self.changes = clean_log(raw, self.started)
 
     async def async_save(self, revision: int, config: dict[str, Any]) -> dict[str, Any]:
         """Check the setup and its revision, then write it with the revision moved on."""
@@ -58,14 +67,18 @@ class ConfigStore:
             # A new offset link decides what a calibration can write, so it is checked against HA's registry too.
             check_leaf_links(self._hass, self.data, config)
             nxt = {**config, "revision": self.data["revision"] + 1}
-            changes = record_changes(self.changes, self.data, nxt, dt_util.utcnow().timestamp(), self.started)
+            before = self.data
             await self._store.async_save(nxt)
             self.data = nxt
             # Written after the setup, so a crash between the two loses a change from the log rather than logging
-            # one that was never saved.
-            if changes != self.changes:
-                await self._changes.async_save(changes)
-                self.changes = changes
+            # one that was never saved. The setup is saved by now, so nothing in the log may fail the save.
+            try:
+                changes = record_changes(self.changes, before, nxt, dt_util.utcnow().timestamp(), self.started)
+                if changes != self.changes:
+                    self.changes = changes
+                    await self._changes.async_save(changes)
+            except Exception:
+                _LOGGER.warning("The limits change log could not record a save", exc_info=True)
             return nxt
 
     def zone_changes(self, zone_id: str) -> tuple[list[dict[str, Any]], float]:

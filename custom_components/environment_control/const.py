@@ -29,3 +29,5 @@ MAX_LOOKBACK_HOURS = 168
 # The log of changes to limits and times stored here, beside the setup rather than in it: the setup is sent to the
 # panel and checked on every save, and the log is neither.
 CHANGES_STORAGE_KEY = f"{DOMAIN}.changes"
+# Its own, so a migration of the setup never has to know about the log, or the log about it.
+CHANGES_STORAGE_VERSION = 1
