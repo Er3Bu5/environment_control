@@ -2,6 +2,7 @@
    Assistant only answers the design mock's request by day, so this plays the real one, a page of a local day by its
    start and end in seconds, newest first, cut at a row limit with the rest read up to next_end. The clock is UTC so each
    entry's time on the page is its place in the day. */
+import { readFileSync } from "node:fs";
 import { type Frame, type Page, expect, test } from "@playwright/test";
 import { PAGE, app, goTo, moreButton, panelFrame, zoneMenu } from "./helpers";
 
@@ -345,5 +346,30 @@ test("a sensor row names its reading as the rest of the panel does", async ({ pa
     "Soil 1 moisture (VWC) stopped reporting",
     "Environment under humidity came back",
     "Environment under some reading stopped reporting",
+  ]);
+});
+
+/* The panel's icons by their drawn path, so a row's icon can be named. */
+const ICON_BY_PATH = Object.fromEntries([...readFileSync(new URL("../../src/frame/icons.ts", import.meta.url), "utf8").matchAll(/^\s+(\w+): "([^"]+)"/gm)].map(([, name, d]) => [d, name]));
+
+test("a device row shows the icon the rest of the panel gives that device's type, faded when it went unavailable", async ({ page }) => {
+  const frame = await open(page, {
+    days: { ...SPEC.days, 0: [...TODAY, device("switch.not_in_setup", "Mystery plug", "on", at(6), { type: "none" })] },
+  });
+  await dialog(frame).getByRole("button", { name: "Earlier", exact: true }).click();
+  await expect(dialog(frame).locator(".act-loading")).toHaveCount(0);
+  const icons = await dialog(frame).evaluate((d) =>
+    [...d.querySelectorAll("#act-body .act-row")].map((r) => {
+      const ic = r.querySelector(".ic") as HTMLElement;
+      return [r.querySelector(".act-text")?.textContent, ic.querySelector("path")?.getAttribute("d") ?? "", ic.style.getPropertyValue("--c")];
+    }),
+  );
+  expect(icons.map(([text, d, c]) => [text, ICON_BY_PATH[d as string], c]).filter(([text]) => !/ ran | fired | reporting| came back|switched/.test(` ${text}`))).toEqual([
+    ["Air conditioner exhaust fan went unavailable", "fan", "var(--dead)"],
+    ["Dehumidifier turned on", "drop", "var(--primary)"],
+    ["Lights on: 4 devices", "sun", "var(--sun)"],
+    ["Mystery plug turned on", "plug", "var(--primary)"],
+    ["Heater turned off", "thermo", "var(--primary)"],
+    ["Red lights turned on", "sun", "var(--sun)"],
   ]);
 });

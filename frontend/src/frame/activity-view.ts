@@ -48,8 +48,8 @@ export interface ActivityDialogView {
 }
 
 const ic = (name: IconName, c: string) => html`<span class="ic" style="--c:${c}">${icon(name)}</span>`;
-const entryIcon = (e: ActEntry, k: ActKind) => {
-  const look = actIcon(e, k);
+const entryIcon = (ctx: ActContext, e: ActEntry, k: ActKind) => {
+  const look = actIcon(ctx, e, k);
   return ic(look.icon, look.c);
 };
 /* The first row a page added to a day takes focus when that page came from Earlier, so the list doesn't jump back up.
@@ -59,7 +59,7 @@ const freshIndex = (groups: ActGroup[], day: ActDay) => (day.fresh > 0 ? groups.
 function row(o: ActivityDialogView, g: ActGroup, fresh: boolean) {
   const e = g.e, sub = actSub(o.ctx, e);
   return html`<div class="act-row${unavailable(e) ? " unavail" : ""}" data-kind=${g.k} tabindex=${fresh ? "-1" : nothing} ?data-fresh=${fresh}>
-    <span class="act-time">${atClock(e.when)}</span>${entryIcon(e, g.k)}
+    <span class="act-time">${atClock(e.when)}</span>${entryIcon(o.ctx, e, g.k)}
     <div><div class="act-text">${actText(o.ctx, e)}</div>${sub ? html`<div class="act-by">${sub}</div>` : nothing}</div>
   </div>`;
 }
@@ -67,7 +67,7 @@ function row(o: ActivityDialogView, g: ActGroup, fresh: boolean) {
 function groupRow(o: ActivityDialogView, g: ActGroup, key: string, fresh: boolean) {
   const open = !!o.open[key], lights = g.parts.every((p) => p.k === "lights"), allGone = g.parts.every((p) => unavailable(p.e));
   return html`<div class="act-row act-group${allGone ? " unavail" : ""}" data-kind=${lights ? "lights" : "device"} tabindex=${fresh ? "-1" : nothing} ?data-fresh=${fresh}>
-    <span class="act-time">${atClock(g.e.when)}</span>${entryIcon(g.e, g.k)}
+    <span class="act-time">${atClock(g.e.when)}</span>${entryIcon(o.ctx, g.e, g.k)}
     <div>
       <button class="act-open" data-agroup=${key} aria-expanded=${open ? "true" : "false"} @click=${() => o.onToggle(key)}>
         <span class="act-text">${groupText(g)}</span><span class="act-chev" aria-hidden="true">${icon("down")}</span>
@@ -75,7 +75,7 @@ function groupRow(o: ActivityDialogView, g: ActGroup, key: string, fresh: boolea
       <div class="act-by">${g.e.kind === "device" ? causeWords(o.ctx, g.e.cause) : ""}</div>
       ${open
         ? html`<ul class="act-parts">
-            ${g.parts.map((p) => html`<li class="act-part${unavailable(p.e) ? " unavail" : ""}">${entryIcon(p.e, p.k)}<span>${actText(o.ctx, p.e)}</span></li>`)}
+            ${g.parts.map((p) => html`<li class="act-part${unavailable(p.e) ? " unavail" : ""}">${entryIcon(o.ctx, p.e, p.k)}<span>${actText(o.ctx, p.e)}</span></li>`)}
           </ul>`
         : nothing}
     </div>

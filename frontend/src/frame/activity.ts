@@ -3,6 +3,7 @@
    and activity-view.ts draws it. */
 import { GROUP, suggestGroup } from "./automations";
 import type { IconName } from "./icons";
+import { look } from "./map-view";
 import { SLOT_NAME } from "./mapping";
 import type { ActCause, ActEntry, ActTrigger } from "./messages";
 import type { AutomationGroup } from "./model";
@@ -151,8 +152,10 @@ export function actSub(ctx: ActContext, e: ActEntry): string {
   return causeWords(ctx, e.cause);
 }
 export const unavailable = (e: ActEntry) => e.kind === "device" && e.state === "unavailable";
-export function actIcon(e: ActEntry, k: ActKind): { icon: IconName; c: string } {
-  return { icon: ACT_KIND[k].icon, c: unavailable(e) ? "var(--dead)" : ACT_KIND[k].c };
+/* A device row shows the icon the panel gives the device's type everywhere else, as the mock does, in its kind's colour. */
+export function actIcon(ctx: ActContext, e: ActEntry, k: ActKind): { icon: IconName; c: string } {
+  const own = e.kind === "device" ? look({ id: e.entity, name: "", kind: "device", pos: null, type: ctx.device(e.entity)?.type }).icon : ACT_KIND[k].icon;
+  return { icon: own, c: unavailable(e) ? "var(--dead)" : ACT_KIND[k].c };
 }
 
 /* One action is often many entries in one second: lights on is every plug and controller at once. Device changes in the
