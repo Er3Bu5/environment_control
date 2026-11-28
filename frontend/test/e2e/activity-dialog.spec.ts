@@ -1,0 +1,258 @@
+/* A zone's View activity dialog, read against a stand-in for the backend's Activity command: the shared fake Home
+   Assistant only answers the design mock's request by day, so this plays the real one, a page of a local day by its
+   start and end in seconds, newest first, cut at a row limit with the rest read up to next_end. The clock is UTC so each
+   entry's time on the page is its place in the day. */
+import { type Frame, type Page, expect, test } from "@playwright/test";
+import { PAGE, app, goTo, moreButton, panelFrame, zoneMenu } from "./helpers";
+
+test.use({ timezoneId: "UTC" });
+
+const H = 3600, M = 60, DAY = 86400;
+type Spec = { days: Record<number, Record<string, unknown>[]>; earliestDays?: number; limit?: Record<number, number> };
+
+/* Each entry's `at` is seconds after its day's midnight, and a run's `firstAt` its first; `days` is keyed by how many days
+   before today. A page holds every row of its last second, as the backend's does, so next_end never splits a second. */
+async function fakeActivity(page: Page, spec: Spec): Promise<void> {
+  await page.evaluate(`(() => {
+    window.activitySent = [];
+    window.actSpec = ${JSON.stringify(spec)};
+    const send = fakeHA.command.bind(fakeHA);
+    fakeHA.command = async (msg) => {
+      if (!msg || msg.type !== "environment_control/activity") return send(msg);
+      window.activitySent.push(msg);
+      const s = window.actSpec;
+      if (s.delayMs) await new Promise((r) => setTimeout(r, s.delayMs));
+      if (s.hold) return new Promise(() => {});
+      if (s.fail) { const e = new Error(s.fail.message); e.code = s.fail.code; throw e; }
+      const today = new Date(); today.setHours(0, 0, 0, 0);
+      const t0 = today.getTime() / 1000, back = Math.round((t0 - msg.start) / 86400), earliest = t0 - (s.earliestDays ?? 2) * 86400 + 6 * 3600;
+      const all = (s.days[back] || []).map(({ at, firstAt, ...e }) => ({ ...e, when: msg.start + at, ...(e.kind === "run" ? { first: msg.start + (firstAt ?? at), last: msg.start + at } : {}) }))
+        .sort((a, b) => b.when - a.when).filter((e) => e.when < msg.end);
+      let n = Math.min(all.length, (s.limit || {})[back] ?? Infinity);
+      while (n > 0 && n < all.length && all[n].when === all[n - 1].when) n++;
+      const entries = all.slice(0, n), more = all.length > n;
+      return { zone: msg.zone, start: msg.start, end: msg.end, earliest, more, next_end: more ? entries[entries.length - 1].when : null, entries };
+    };
+  })()`);
+}
+const sent = (page: Page) => page.evaluate<{ zone: string; start: number; end: number }[]>("window.activitySent");
+const setSpec = (page: Page, patch: Record<string, unknown>) => page.evaluate((p) => Object.assign((window as unknown as { actSpec: object }).actSpec, p), patch);
+
+const at = (h: number, m = 0, s = 0) => h * H + m * M + s;
+const timer = { kind: "time_pattern" }, setTime = { kind: "time" }, humidity = { kind: "numeric_state", name: "Garden Environment Average Humidity" };
+const device = (entity: string, name: string, state: string, when: number, cause: Record<string, unknown>) => ({ kind: "device", at: when, entity, name, state, cause });
+const lightsOn = { type: "automation", name: "Garden Lights On", entity: "automation.garden_lights_on", trigger: setTime };
+const TODAY = [
+  { kind: "run", at: at(13, 28), entity: "automation.failsafe_garden_lights_recovery", name: "Failsafe Garden Lights Recovery", trigger: timer, count: 405, firstAt: 0 },
+  device("switch.air_conditioner_exhaust_fan", "AC Exhaust", "unavailable", at(12), { type: "none" }),
+  device("humidifier.garden_dehumidifier", "Garden Dehumidifier", "on", at(11), { type: "automation", name: "Day Humidity Upper Limit", trigger: humidity }),
+  { kind: "sensor", at: at(10, 30), sensor: "s1", name: "Environment under", reading: "all", state: "back", since: 0 },
+  { kind: "sensor", at: at(10), sensor: "s1", name: "Environment under", reading: "humidity", state: "stopped" },
+  { kind: "automation", at: at(9, 20), entity: "automation.critical_garden_humidity_low_day", name: "Critical Garden Humidity Low Day", state: "off", cause: { type: "person", name: "Sam" } },
+  { kind: "run", at: at(9, 14), entity: "automation.critical_garden_humidity_low_day", name: "Critical Garden Humidity Low Day", trigger: humidity, count: 790, firstAt: at(7, 2) },
+  ...["light.garden_light_controller_overhead", "switch.garden_lights_1", "switch.garden_lights_2", "light.garden_light_controller_under_canopy"].map((e) => device(e, e, "on", at(7), lightsOn)),
+];
+const YESTERDAY = [
+  device("switch.heater_mains", "Heater Mains", "off", at(20), { type: "none" }),
+  { kind: "sensor", at: at(3, 1), sensor: "s1", name: "Environment under", reading: "all", state: "stopped", cause: { type: "startup" } },
+  device("switch.garden_lights_red", "Red", "on", at(6), { type: "person", name: "Sam" }),
+];
+const EARLIEST = [{ kind: "run", at: at(8), entity: "automation.garden_lights_on", name: "Garden Lights On", trigger: setTime, count: 1 }];
+/* The local midnight the panel asks from, in the test's UTC clock. */
+function todayStart(): number {
+  const n = new Date();
+  return Date.UTC(n.getUTCFullYear(), n.getUTCMonth(), n.getUTCDate()) / 1000;
+}
+const SPEC: Spec = { days: { 0: TODAY, 1: YESTERDAY, 2: EARLIEST } };
+
+const dialog = (frame: Frame) => app(frame).getByRole("dialog");
+const rows = (frame: Frame) =>
+  dialog(frame).evaluate((d) =>
+    [...d.querySelectorAll("#act-body .act-row")].map((r) => ({
+      day: r.closest(".act-day")?.querySelector("h3")?.textContent ?? "",
+      kind: (r as HTMLElement).dataset.kind,
+      time: r.querySelector(".act-time")?.textContent,
+      text: r.querySelector(".act-text")?.textContent,
+      by: r.querySelector(".act-by")?.textContent ?? "",
+      un: r.classList.contains("unavail"),
+    })),
+  );
+const headings = (frame: Frame) => dialog(frame).locator(".act-day h3").allTextContents();
+
+async function open(page: Page, spec: Spec): Promise<Frame> {
+  await page.goto(PAGE);
+  const frame = await panelFrame(page);
+  await fakeActivity(page, spec);
+  await goTo(frame, "Garden");
+  await zoneMenu(frame, "View activity");
+  await expect(dialog(frame).locator(".act-loading")).toHaveCount(0);
+  return frame;
+}
+
+test("View activity opens the zone's day, newest first, each entry naming its cause, and Close hands focus back", async ({ page }) => {
+  const frame = await open(page, SPEC);
+  await expect(dialog(frame).getByRole("heading", { name: "Activity: Garden", exact: true })).toBeVisible();
+  await expect(dialog(frame).getByRole("group", { name: "Activity type" }).getByRole("button")).toHaveText(["All", "Devices", "Lights", "Automations", "Climate", "Sensors"]);
+  await expect(dialog(frame).locator(".dlgfoot").getByRole("button")).toHaveText(["Close"]);
+  const t0 = todayStart();
+  expect(await sent(page)).toEqual([{ type: "environment_control/activity", zone: "garden", start: t0, end: t0 + DAY }]);
+  expect(await headings(frame)).toEqual(["Today"]);
+  const r = await rows(frame);
+  expect(r.map((x) => [x.time, x.text, x.by])).toEqual([
+    ["13:28", "Failsafe Garden Lights Recovery ran 405 times, 00:00 to 13:28", "On a timer"],
+    ["12:00", "Air conditioner exhaust fan went unavailable", "No cause recorded"],
+    ["11:00", "Dehumidifier turned on", "By Day Humidity Upper Limit, when Garden Environment Average Humidity crossed a limit"],
+    ["10:30", "Environment under came back", ""],
+    ["10:00", "Environment under humidity stopped reporting", ""],
+    ["09:20", "Critical Garden Humidity Low Day switched off", "By Sam"],
+    ["09:14", "Critical Garden Humidity Low Day fired 790 times, 07:02 to 09:14", "When Garden Environment Average Humidity crossed a limit"],
+    ["07:00", "Lights on: 4 devices", "By Garden Lights On, at a set time"],
+  ]);
+  /* A device going unavailable is its own style: a dashed rule and the faded colour, on that row only. */
+  expect(r.filter((x) => x.un).map((x) => x.text)).toEqual(["Air conditioner exhaust fan went unavailable"]);
+  const gone = dialog(frame).locator(".act-row.unavail");
+  expect(await gone.evaluate((el) => getComputedStyle(el).borderLeftStyle)).toBe("dashed");
+  /* Lights switched on in one second by one cause are one row that opens to list each, and keeps focus. */
+  const group = dialog(frame).locator("[data-agroup]");
+  await expect(group).toHaveAttribute("aria-expanded", "false");
+  await group.click();
+  await expect(group).toHaveAttribute("aria-expanded", "true");
+  await expect(group).toBeFocused();
+  await expect(dialog(frame).locator(".act-part")).toHaveText(["Overhead light controller turned on", "Overhead lights 1 turned on", "Overhead lights 2 turned on", "Under canopy light controller turned on"]);
+  await group.click();
+  await expect(dialog(frame).locator(".act-part")).toHaveCount(0);
+  await dialog(frame).getByRole("button", { name: "Close" }).click();
+  await expect(dialog(frame)).toHaveCount(0);
+  await expect(moreButton(frame)).toBeFocused();
+});
+
+test("Earlier reads the rest of a day cut off at the row limit under the same heading, then the day before, back to the earliest", async ({ page }) => {
+  const frame = await open(page, { ...SPEC, limit: { 0: 3 } });
+  const t0 = todayStart();
+  expect((await rows(frame)).map((x) => x.time)).toEqual(["13:28", "12:00", "11:00"]);
+  await setSpec(page, { delayMs: 400 });
+  const earlier = dialog(frame).getByRole("button", { name: "Earlier", exact: true });
+  await earlier.click();
+  await expect(dialog(frame).getByRole("status")).toHaveText("Reading more of today from Home Assistant...");
+  await expect(dialog(frame).locator(".act-loading")).toHaveCount(0);
+  expect(await headings(frame)).toEqual(["Today"]);
+  expect((await rows(frame)).map((x) => x.time)).toEqual(["13:28", "12:00", "11:00", "10:30", "10:00", "09:20"]);
+  /* Focus goes to the first row the page added, so the list doesn't jump back up to the day's heading. */
+  await expect(dialog(frame).locator("[data-fresh]")).toBeFocused();
+  await expect(dialog(frame).locator("[data-fresh] .act-time")).toHaveText("10:30");
+  await earlier.click();
+  await expect(dialog(frame).locator(".act-loading")).toHaveCount(0);
+  await earlier.click();
+  await expect(dialog(frame).locator(".act-loading")).toHaveCount(0);
+  expect(await headings(frame)).toEqual(["Today", "Yesterday"]);
+  await expect(dialog(frame).locator('.act-day h3').last()).toBeFocused();
+  await earlier.click();
+  await expect(dialog(frame).locator(".act-loading")).toHaveCount(0);
+  const h = await headings(frame);
+  expect(h.slice(0, 2)).toEqual(["Today", "Yesterday"]);
+  expect(h[2]).toMatch(/^[A-Z][a-z]+day \d{1,2} [A-Z][a-z]+$/);
+  await expect(earlier).toHaveCount(0);
+  await expect(dialog(frame).locator("#act-end")).toHaveText(new RegExp(`^History goes no further back\\. Home Assistant keeps it from ${h[2]} at 06:00\\.$`));
+  const asked = await sent(page);
+  expect(asked.map((m) => [m.start - t0, m.end - t0])).toEqual([
+    [0, DAY],
+    [0, at(11)],
+    [0, at(9, 20)],
+    [-DAY, 0],
+    [-2 * DAY, -DAY],
+  ]);
+  const r = await rows(frame);
+  expect(r.filter((x) => x.day === "Yesterday").map((x) => [x.text, x.by])).toEqual([
+    ["Heater turned off", "No cause recorded"],
+    ["Red lights turned on", "By Sam"],
+    ["Environment under stopped reporting", "After a restart"],
+  ]);
+  expect(r.filter((x) => x.day === h[2]).map((x) => x.text)).toEqual(["Garden Lights On ran at 08:00"]);
+});
+
+test("each filter chip shows only its kind across every day read, keeps focus, and says when a day has none", async ({ page }) => {
+  const frame = await open(page, SPEC);
+  const earlier = dialog(frame).getByRole("button", { name: "Earlier", exact: true });
+  for (let i = 0; i < 2; i++) {
+    await earlier.click();
+    await expect(dialog(frame).locator(".act-loading")).toHaveCount(0);
+  }
+  expect(await headings(frame)).toHaveLength(3);
+  for (const [kind, label] of [["device", "Devices"], ["lights", "Lights"], ["automation", "Automations"], ["sensor", "Sensors"]]) {
+    const chip = dialog(frame).getByRole("button", { name: label, exact: true });
+    await chip.click();
+    await expect(chip).toHaveAttribute("aria-pressed", "true");
+    await expect(chip).toBeFocused();
+    const r = await rows(frame);
+    expect(r.length, label).toBeGreaterThan(0);
+    expect(r.every((x) => x.kind === kind), label).toBe(true);
+    expect(await headings(frame), label).toHaveLength(3);
+  }
+  await dialog(frame).getByRole("button", { name: "Lights", exact: true }).click();
+  await expect(dialog(frame).locator(".act-day").last().locator("p")).toHaveText("Nothing of this kind on this day.");
+  /* The backend sends no climate entries yet, so Climate is empty on every day, and says so. */
+  const climate = dialog(frame).getByRole("button", { name: "Climate", exact: true });
+  await climate.click();
+  await expect(climate).toBeFocused();
+  await expect(dialog(frame).locator(".act-row")).toHaveCount(0);
+  await expect(dialog(frame).locator(".act-day p")).toHaveText(Array(3).fill("Nothing of this kind on this day."));
+  await dialog(frame).getByRole("button", { name: "All", exact: true }).click();
+  expect((await rows(frame)).length).toBe(12);
+});
+
+test("a day with nothing in it says so, under its heading", async ({ page }) => {
+  const frame = await open(page, { days: {} });
+  expect(await headings(frame)).toEqual(["Today"]);
+  await expect(dialog(frame).locator(".act-day p")).toHaveText("Nothing recorded on this day.");
+  await expect(dialog(frame).getByRole("button", { name: "Earlier", exact: true })).toBeVisible();
+});
+
+test("the recorder being busy, slow or unable to answer says so, with Try again, which then reads the day", async ({ page }) => {
+  await page.goto(PAGE);
+  const frame = await panelFrame(page);
+  await fakeActivity(page, SPEC);
+  await setSpec(page, { fail: { code: "busy", message: "The logbook is busy" } });
+  await goTo(frame, "Garden");
+  await zoneMenu(frame, "View activity");
+  const notice = dialog(frame).getByRole("alert");
+  await expect(notice).toContainText("Home Assistant was busy and couldn't read today.");
+  expect(await headings(frame)).toEqual([]);
+  await setSpec(page, { fail: { code: "no_logbook", message: "No logbook" } });
+  const retry = dialog(frame).getByRole("button", { name: "Try again" });
+  await retry.click();
+  await expect(notice).toContainText("Today couldn't be read from Home Assistant.");
+  await expect(retry).toBeFocused();
+  await setSpec(page, { fail: null });
+  await retry.click();
+  await expect(dialog(frame).locator(".act-row")).toHaveCount(8);
+  await expect(dialog(frame).locator(".act-day h3")).toBeFocused();
+  /* No answer at all in time is a retry too, under the days already read. */
+  await app(frame).evaluate((el) => ((el as unknown as { activityTimeoutMs: number }).activityTimeoutMs = 300));
+  await setSpec(page, { hold: true });
+  await dialog(frame).getByRole("button", { name: "Earlier", exact: true }).click();
+  await expect(notice).toContainText("Home Assistant took too long to read yesterday.");
+  expect(await headings(frame)).toEqual(["Today"]);
+  await setSpec(page, { hold: false });
+  await retry.click();
+  await expect.poll(() => headings(frame)).toEqual(["Today", "Yesterday"]);
+});
+
+test("a device's, a person's and an automation's name from Home Assistant is drawn as text, never as markup", async ({ page }) => {
+  const evil = '<img src=x onerror="window.pwned=1"><b>Bold</b>';
+  const frame = await open(page, {
+    days: {
+      0: [
+        device("switch.not_in_setup", evil, "on", at(9), { type: "person", name: "<i>Eve</i>" }),
+        device("switch.also_not_in_setup", "Plug", "off", at(8), { type: "automation", name: "<script>window.pwned=2</script>", trigger: { kind: "state", name: "<u>x</u>" } }),
+        { kind: "run", at: at(7), entity: "automation.not_linked", name: "<em>Run</em>", trigger: setTime, count: 1 },
+      ],
+    },
+  });
+  expect((await rows(frame)).map((x) => [x.text, x.by])).toEqual([
+    [`${evil} turned on`, "By <i>Eve</i>"],
+    ["Plug turned off", "By <script>window.pwned=2</script>, when <u>x</u> changed"],
+    ["<em>Run</em> ran at 07:00", "At a set time"],
+  ]);
+  expect(await dialog(frame).evaluate((d) => d.querySelectorAll("#act-body img, #act-body b, #act-body i, #act-body script, #act-body u, #act-body em").length)).toBe(0);
+  expect(await frame.evaluate(() => (window as unknown as { pwned?: number }).pwned)).toBeUndefined();
+});

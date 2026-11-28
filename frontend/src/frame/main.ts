@@ -261,6 +261,7 @@ import {
   autoState,
   autosReported,
   chipViews,
+  autoName,
   linkName,
   notHereText,
   parentFailsafeNotice,
@@ -289,6 +290,8 @@ import {
   otherZoneText,
   toggleLink,
 } from "./automations";
+import { type ActChip, type ActContext, type ActDay, type ActWant, dayKey, dayWant, earlierWant } from "./activity";
+import { activityDialog } from "./activity-view";
 import { alertsCard, automationsDialog, failsafeNoticeView, linkPage, parentFailsafeNoticeView } from "./automations-view";
 import { placeOpenDrop } from "./droplist";
 import { LIGHT_LINE, RANGES, type Point, chartGutters, combinedLine, endingNow, entitiesFor, extremes, keptNote, lineColor, niceTicks, periodRuns, sensorLine, tickWords, timeTicks, whenWords, yRange } from "./chart";
@@ -351,9 +354,17 @@ interface TargetsView {
   zoneId: string;
 }
 
+/* What the Activity dialog has read, a day at a time, newest first. Each day is asked for only when it's wanted: a real
+   Home Assistant takes seconds to read one from its logbook. `seq` drops an answer for a read that has since moved on. */
 interface ActivityView {
   kind: "activity";
   zoneId: string;
+  days: ActDay[];
+  status: "" | "loading" | "error";
+  error: string;
+  want: ActWant | null;
+  seq: number;
+  open: Record<string, boolean>;
 }
 
 /* The page menu's own id among the menus. A zone's id is letters, digits and underscores, so it can't be one. */
@@ -428,6 +439,7 @@ export class EcApp extends LitElement {
     now: { state: true },
     picked: { state: true },
     linkFilter: { state: true },
+    actChip: { state: true },
     moreOpen: { state: true },
     guide: { state: true },
     modal: { state: true },
@@ -500,6 +512,9 @@ export class EcApp extends LitElement {
   declare private now: number;
   declare private picked: string | null;
   declare private linkFilter: string;
+  declare private actChip: ActChip;
+  /* An Activity read with no answer by then shows a retry rather than waiting for ever. */
+  activityTimeoutMs = 20_000;
   private clock: ReturnType<typeof setInterval> | undefined;
   private layFromGuide = false;
   declare private moreOpen: Set<string>;
@@ -559,6 +574,7 @@ export class EcApp extends LitElement {
     this.now = Date.now();
     this.picked = null;
     this.linkFilter = "all";
+    this.actChip = "all";
     this.moreOpen = new Set();
     this.guide = null;
     this.modal = null;
@@ -3169,7 +3185,7 @@ export class EcApp extends LitElement {
       </button>
       <div class="menu drop" id="zmenu-${MORE}" role="menu" data-align="end" ?hidden=${!open}>
         ${item("View targets", () => this.viewTargets(z.id))}
-        ${item("View activity", () => (this.modal = { kind: "activity", zoneId: z.id }))}
+        ${item("View activity", () => this.openActivity(z.id))}
         ${item("View automations", () => this.openAutos(z.id, "alert"))}
       </div>
     </div>`;
@@ -4716,6 +4732,61 @@ export class EcApp extends LitElement {
     this.modal = { kind: "targets", zoneId };
   }
 
+  /* Opening it again starts from today. */
+  private openActivity(zoneId: string): void {
+    this.modal = { kind: "activity", zoneId, days: [], status: "", error: "", want: null, seq: 0, open: {} };
+    void this.loadActivity(dayWant(dayKey(Date.now() / 1000)));
+  }
+
+  private actContext(z: Zone): ActContext {
+    const devices = this.stored?.devices ?? [], links = [z, parentOf(this.zones, z)].flatMap((x) => x?.automations ?? []);
+    const str = (v: unknown) => (typeof v === "string" ? v : "");
+    return {
+      device: (entity) => {
+        const d = devices.find((x): x is Record<string, unknown> => typeof x === "object" && x !== null && (x as { entity?: unknown }).entity === entity);
+        return d ? { name: str(d.name), type: str(d.type) } : undefined;
+      },
+      link: (entity, haName) => {
+        const a = links.find((x) => (entity ? x.entity === entity : !!haName && autoName(x.entity, this.states[x.entity]) === haName));
+        return a ? { name: linkName(a, this.states[a.entity]), group: a.group } : undefined;
+      },
+    };
+  }
+
+  private actFocus(selector: string, preventScroll = false): void {
+    (this.shadowRoot?.querySelector(`#act-body ${selector}`) as HTMLElement | null ?? (this.shadowRoot?.querySelector("#dlg-title") as HTMLElement | null))?.focus({ preventScroll });
+  }
+
+  /* Asks the host for one day, or the rest of one. Only the list redraws, so the heading and chips stay put, and focus
+     that was in the list moves to what took its place: the loading line, then the new day's heading or the first row
+     the rest of a day added, or the retry. */
+  private async loadActivity(want: ActWant): Promise<void> {
+    const m = this.modal;
+    if (m?.kind !== "activity") return;
+    const seq = m.seq + 1, inList = () => !!this.shadowRoot?.activeElement?.closest("#act-body");
+    const had = inList();
+    this.modal = { ...m, status: "loading", error: "", want, seq };
+    if (had) void this.updateComplete.then(() => this.actFocus(".act-loading", true));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<Result>((resolve) => (timer = setTimeout(() => resolve({ type: "result", req: -1, ok: false, error: "", code: "timeout" }), this.activityTimeoutMs)));
+    const r = await Promise.race([this.ask("activity", { zone: m.zoneId, start: want.start, end: want.end }), late]);
+    clearTimeout(timer);
+    const now = this.modal;
+    if (now?.kind !== "activity" || now.seq !== seq || now.zoneId !== m.zoneId) return;
+    const focused = inList(), p = r.ok ? r.activity : undefined;
+    if (!p) {
+      this.modal = { ...now, status: "error", error: r.code ?? "" };
+      if (focused) void this.updateComplete.then(() => this.actFocus("[data-aretry]"));
+      return;
+    }
+    const page = { earliest: p.earliest, more: p.more, nextEnd: p.nextEnd };
+    const days = want.rest
+      ? now.days.map((d) => (d.day === want.day ? { ...d, ...page, fresh: d.entries.length, entries: [...d.entries, ...p.entries] } : d))
+      : [...now.days, { day: want.day, start: want.start, end: want.end, ...page, fresh: 0, entries: p.entries }];
+    this.modal = { ...now, days, status: "", error: "", want: null };
+    if (focused) void this.updateComplete.then(() => this.actFocus(want.rest ? "[data-fresh]" : `[data-day="${want.day}"] h3`));
+  }
+
   private targetsTable(z: Zone) {
     const raw = this.eff(z.id), b = liveBands(raw, this.states), onHelpers = Object.values(storedLinks(raw)).some(Boolean), dark = this.noLight(z.id);
     const t = this.takes(z.id), from = t.sensor ? String(t.parent?.name ?? "") : "";
@@ -4904,13 +4975,25 @@ export class EcApp extends LitElement {
       const z = this.zoneById(m.zoneId);
       if (!z) return nothing;
       return html`<div class="modal" @click=${(e: Event) => e.target === e.currentTarget && this.closeModal()}>
-        <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlg-title" aria-describedby="dlg-text">
-          <h2 id="dlg-title" tabindex="-1">Activity: ${z.name}</h2>
-          <p class="muted" id="dlg-text">Activity arrives in a release that follows.</p>
-          <div class="dlgfoot">
-            <button class="btn" @click=${() => this.closeModal()}>Close</button>
-          </div>
-        </div>
+        ${activityDialog({
+          zoneName: z.name,
+          ctx: this.actContext(z),
+          nowMs: this.now,
+          chip: this.actChip,
+          days: m.days,
+          status: m.status,
+          error: m.error,
+          want: m.want,
+          open: m.open,
+          onChip: (c) => (this.actChip = c),
+          onToggle: (key) => (this.modal = { ...m, open: { ...m.open, [key]: !m.open[key] } }),
+          onEarlier: () => {
+            const next = earlierWant(m.days[m.days.length - 1]);
+            if (next) void this.loadActivity(next);
+          },
+          onRetry: () => m.want && void this.loadActivity(m.want),
+          onClose: () => this.closeModal(),
+        })}
       </div>`;
     }
     const n = m.changes.length;
