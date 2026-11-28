@@ -338,7 +338,9 @@ body { display: block; min-height: 100vh; background: var(--bg); color: var(--fg
   .track { position: relative; height: 14px; border-bottom: 1px solid var(--off); min-width: 0; }
   .track .bandc { position: absolute; top: 3px; bottom: 0; left: 0; right: 0; background: var(--tcrit); }
   .track.unset .bandc { background: var(--line); }
-  .track .bandr { position: absolute; top: 3px; bottom: 0; background: var(--tramp); }
+  /* Outside the ideal zone but not critical is the warning colour, so the bar reads red, yellow, green like the
+     zone's state dot (#192). */
+  .track .bandr { position: absolute; top: 3px; bottom: 0; background: var(--warn); }
   .track .bandi { position: absolute; top: 3px; bottom: 0; background: var(--tnom); }
   .track .tick { position: absolute; top: 3px; bottom: 0; width: 1px; background: var(--fg); }
   .track .dot { position: absolute; bottom: -5px; width: 9px; height: 9px; margin-left: -6px; border-radius: 50%; border: 2px solid var(--card); box-sizing: content-box; background: var(--fg); }

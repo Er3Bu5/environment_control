@@ -1933,12 +1933,18 @@ await ev(`ui.screen="zone";ui.zone=zones[0].id;render()`); await sleep(60); awai
 await phone(390, 844); await reset(); await sleep(60);
 const parts = await ev(`(()=>{const t=document.querySelector("#main .zone-card .track"),box=(c)=>{const e=t.querySelector(c),r=e.getBoundingClientRect();return {l:r.left,r:r.right,bg:getComputedStyle(e).backgroundColor}};return {c:box(".bandc"),g:box(".bandr"),n:box(".bandi"),green:getComputedStyle(document.documentElement).getPropertyValue("--tnom"),w:{left:t.getBoundingClientRect().left,right:t.getBoundingClientRect().right}}})()`);
 check("Track: red runs the full width", Math.abs(parts.c.l - parts.w.left) < 1 && Math.abs(parts.c.r - parts.w.right) < 1, parts);
-check("Track: grey sits inside the red, with red showing both ends", parts.g.l > parts.c.l && parts.g.r < parts.c.r, parts);
-check("Track: green sits inside the grey", parts.n.l >= parts.g.l && parts.n.r <= parts.g.r, parts);
-check("Track: green, grey and red are three different colours", new Set([parts.c.bg, parts.g.bg, parts.n.bg]).size === 3, parts);
+check("Track: yellow sits inside the red, with red showing both ends", parts.g.l > parts.c.l && parts.g.r < parts.c.r, parts);
+check("Track: green sits inside the yellow", parts.n.l >= parts.g.l && parts.n.r <= parts.g.r, parts);
+check("Track: green, yellow and red are three different colours", new Set([parts.c.bg, parts.g.bg, parts.n.bg]).size === 3, parts);
 check("Track: green is green", (() => { const [r, g, b] = parts.n.bg.match(/\d+/g).map(Number); return g > r && g > b; })(), parts.n.bg);
 check("Track: red is red", (() => { const [r, g, b] = parts.c.bg.match(/\d+/g).map(Number); return r > g && r > b; })(), parts.c.bg);
-check("Track: grey is grey", (() => { const [r, g, b] = parts.g.bg.match(/\d+/g).map(Number); return r === g && g === b; })(), parts.g.bg);
+/* #192: the bar takes the traffic light colours, read off the tokens in both themes so a retuned token can't split them. */
+for (const theme of ["light", "dark"]) {
+  const tc = await ev(`(()=>{const r=document.documentElement,was=r.dataset.theme;r.dataset.theme="${theme}";const t=document.querySelector("#main .zone-card .track"),bg=(e)=>getComputedStyle(e).backgroundColor,p=document.createElement("i");document.body.append(p);const tok=(v)=>(p.style.background="var("+v+")",bg(p));const o={c:bg(t.querySelector(".bandc")),g:bg(t.querySelector(".bandr")),n:bg(t.querySelector(".bandi")),crit:tok("--tcrit"),warn:tok("--warn"),nom:tok("--tnom")};p.remove();if(was)r.dataset.theme=was;else delete r.dataset.theme;return o})()`);
+  check(`Track, ${theme}: red, yellow and green are the critical, warning and ideal tokens`, tc.c === tc.crit && tc.g === tc.warn && tc.n === tc.nom && tc.warn !== tc.crit && tc.warn !== tc.nom, tc);
+}
+const zoneBars = await ev(`(()=>{ui.screen="zone";ui.zone=zones[0].id;render();const p=document.createElement("i");document.body.append(p);p.style.background="var(--warn)";const w=getComputedStyle(p).backgroundColor;p.remove();const g=[...document.querySelectorAll("#main .track:not(.unset) .bandr")].map((e)=>getComputedStyle(e).backgroundColor);ui.screen="overview";render();return {w,g}})()`);
+check("Track: the zone page's tiles draw the same yellow", zoneBars.g.length === 3 && zoneBars.g.every((c) => c === zoneBars.w), zoneBars);
 const dotAt = await ev(`(()=>{const z=zones[0],out=[];for(const k of ["temperature","humidity","vpd"]){const [mn,,,,mx]=z.bands[period(z)][k],pad=(mx-mn)*0.35,a=mn-pad,b=mx+pad;out.push([z.now[k],parseFloat(track(z,k).match(/class="dot[^"]*" style="left:([0-9.]+)%/)[1]),((z.now[k]-a)/(b-a))*100])}return out})()`);
 check("Track: each dot sits at the zone's combined reading", dotAt.every(([, got, wanted]) => Math.abs(got - wanted) < 0.01), dotAt);
 const overview = await ev(`(()=>{const c=document.querySelector("#main .zone-card");return {text:c.textContent,rows:c.querySelectorAll(".mrow").length,tracks:c.querySelectorAll(".track").length}})()`);
