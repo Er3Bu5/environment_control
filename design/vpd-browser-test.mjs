@@ -2493,7 +2493,8 @@ check("Chart: Min stays the whole window's", (await ev(`document.querySelector('
 await shot("chart-hover-phone");
 await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: chartBox.x + 4, y: chartBox.y + chartBox.h + 80 }); await sleep(80);
 check("Chart: leaving goes back to now", (await ev(`document.querySelector("#cs-at").textContent`)) === "Now" && (await ev(`document.querySelector("#cs-v0").textContent`)) === nowText && (await ev(`!document.querySelector("#chart-hover line")`)) === true);
-await ev(`document.querySelector("#chart svg").focus({preventScroll:true})`); await key("ArrowLeft", 37); await key("ArrowLeft", 37); await sleep(40);
+/* Newer Chromium ignores focus() from inside the sandboxed frame until the frame has had a real tap, so tap beside the chart first, as a person would before reaching it. */
+await tap("#chart-note"); await ev(`document.querySelector("#chart svg").focus({preventScroll:true})`); await key("ArrowLeft", 37); await key("ArrowLeft", 37); await sleep(40);
 check("Chart: the arrow keys read it too", (await ev(`chartNow.at===chartNow.n-2`)) === true, await ev(`chartNow.at`));
 await key("Escape", 27); await sleep(40);
 check("Chart: Escape goes back to now", (await ev(`chartNow.at===null`)) === true);
