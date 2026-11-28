@@ -4079,7 +4079,11 @@ function closeMenus(refocus) {
 function openMenu(btn) {
   closeMenus(); closeDrop();
   const m = document.getElementById(btn.getAttribute("aria-controls"));
-  m.hidden = false; m.classList.remove("up"); btn.setAttribute("aria-expanded", "true");
+  m.hidden = false; m.classList.remove("up"); m.style.translate = ""; btn.setAttribute("aria-expanded", "true");
+  /* On a narrow screen a zone's row wraps and its menu button drops to the left, where a menu lined up with the
+     button's right edge hangs off the screen (#103). It's held 8 px inside either edge, as the panel's droplist.ts does. */
+  const r = m.getBoundingClientRect(), shift = Math.max(8 - r.left, 0) || Math.min(innerWidth - 8 - r.right, 0);
+  if (shift) m.style.translate = `${shift}px 0`;
   /* The last zone sits near the foot of the page, so its menu opens upwards when there's no room below. */
   if (m.getBoundingClientRect().bottom > innerHeight - 8 && btn.getBoundingClientRect().top > m.offsetHeight + 8) m.classList.add("up");
   m.querySelector("button").focus({ preventScroll: true });
