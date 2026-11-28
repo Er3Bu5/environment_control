@@ -92,7 +92,9 @@ zones = [
      "sensors": [env("v-env", "Veg environment", "Veg env", "veg_environment", [0.5, 0.5], "above")]},
     {"id": "nursery", "name": "Nursery", "dayAt": toMin("input_datetime.veg_day_time"), "nightAt": toMin("input_datetime.veg_night_time"), "bands": bands("nursery", "veg"), "linked": True, "lightLimits": limits("nursery"),
      "layout": {"w": 1.2, "d": 0.6, "units": 8, "rows": 2, "cols": 4},
-     "sensors": [env("n-env", "Nursery environment", "Nursery env", "nursery_environment", [0.5, 1.5], "in")]},
+     "sensors": [env("n-env", "Nursery environment", "Nursery env", "nursery_environment", [0.5, 1.5], "in")],
+     # HA's states can't carry the panel's own links, and in this room Nursery is linked to Veg, so the link is set here.
+     "parent": "veg"},
     {"id": "breeding", "name": "Breeding", "dayAt": toMin("input_datetime.breeding_day_time"), "nightAt": toMin("input_datetime.breeding_night_time"), "bands": bands("breeding", "bulk"), "linked": True, "lightLimits": limits("breeding"),
      "layout": {"w": 1.2, "d": 1.2, "units": 4, "rows": 2, "cols": 2},
      "sensors": [env("br-env", "Breeding environment", "Breeding env", "breeding_environment", [0.5, 0.5], "in")]},
