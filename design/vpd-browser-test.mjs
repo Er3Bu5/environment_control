@@ -185,11 +185,15 @@ if (process.env.SMOKE) {
   if (autoSnap) for (const page of ["alert", "failsafe", "control"]) {
     const listed = new Set(Object.values(autoSnap.links).flat().filter((x) => onPage(x, page)).map((x) => x.entity));
     let shown = 0;
+    const own = {};
     for (const id of ["garden", "veg", "nursery", "breeding"]) {
       await go(`ui.autos=null;renderModal();ui.linkw=null;ui.screen="zone";ui.zone="${id}";render();openAutos("${id}","${page}")`);
-      const rows = await ev(`document.querySelectorAll("#modal [data-autorow]").length`), want = (autoSnap.links[id] || []).filter((x) => onPage(x, page) && owner[x.entity] === id).length;
-      shown += rows;
+      /* A linked zone also lists its parent's, read only under From Zone: those are the parent's, so they count there once. */
+      const r = await ev(`({rows:document.querySelectorAll("#modal [data-autorow]").length,parent:zoneById("${id}").parent||null,fromParent:document.querySelectorAll("#modal [data-fromzone] [data-autorow]").length})`);
+      const rows = r.rows - r.fromParent, want = (autoSnap.links[id] || []).filter((x) => onPage(x, page) && owner[x.entity] === id).length;
+      own[id] = rows; shown += rows;
       check(`${id}: the ${page} chip lists every one on its dashboard`, rows === want, [rows, want]);
+      if (r.parent) check(`${id}: the ${page} chip also lists every one of Zone: ${r.parent}'s, from it`, r.fromParent === own[r.parent], [r.fromParent, own[r.parent]]);
       if (id === "garden" && page === "alert") await shot("real-alerts");
     }
     check(`every ${page} on a dashboard is listed, in one zone`, shown === listed.size && listed.size > 0, [shown, listed.size]);
