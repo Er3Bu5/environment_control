@@ -102,6 +102,10 @@ body { display: block; min-height: 100vh; background: var(--bg); color: var(--fg
   .zdot.warn { background: var(--warn); }
   .zdot.crit { background: var(--crit); }
   .zdot.dead, .zdot.unset { background: none; border: 2px solid var(--dead); }
+  /* On a zone's own page the dot hangs in padding as wide on the name's right as on its left, so the name stays centred
+     where it was, and anything else that keeps it centred the same way can sit beside it without moving it. */
+  .ztitle { display: inline-block; position: relative; padding-inline: .85em; }
+  .ztitle > .zdot { position: absolute; left: 0; top: 50%; transform: translateY(-50%); }
   .cardnote { margin-left: auto; text-align: right; min-width: 0; align-self: baseline; }
   /* While sorting, the family's own arrows sit on a strip joined to the top of its cards. */
   .fambar { display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 12px; background: var(--tile); border: 1px solid var(--line); border-bottom: 0; border-radius: 12px 12px 0 0; }
@@ -1710,7 +1714,7 @@ function renderZone() {
   const unfinished = left.length ? `<button class="notice fix" data-guide="${z.id}"><span>Not set up yet. Still to confirm: ${esc(left.map(([, title]) => title).join(", "))}.</span><span class="fixgo">Continue setup &rsaquo;</span></button>` : "";
   /* Since #33: History, then the map and Controls. The targets and Activity moved behind the menu in the heading. The map's
      card is Zone map here and Device placement only in Setup, where it's the step that puts things on it. */
-  return `<div class="wrap"><div class="pagehead"><div><h1>${esc(z.name)}</h1>${z.description ? `<p class="muted zdesc">${esc(z.description)}</p>` : ""}${linkLine(z)}<p class="muted small">${z.layout.w} x ${z.layout.d} m, ${plural(z.layout.units, "unit")}</p></div>${zoneMore(z)}</div>
+  return `<div class="wrap"><div class="pagehead"><div><h1><span class="ztitle">${esc(z.name)}${stateDot(z)}</span></h1>${z.description ? `<p class="muted zdesc">${esc(z.description)}</p>` : ""}${linkLine(z)}<p class="muted small">${z.layout.w} x ${z.layout.d} m, ${plural(z.layout.units, "unit")}</p></div>${zoneMore(z)}</div>
     ${unfinished}<div class="autonotes" id="z-autonotes">${autosNotice(z)}${parentFailsafeNotice(z)}</div>${periodBlock(z)}
     <div class="tiles">${["temperature", "humidity", "vpd"].map((k) => tile(z, k)).join("")}${lightCards(z)}</div>
     <section class="card"><div class="card-head"><h2>History</h2><div class="row segs">${segChips("data-metric", ui.metric, metricsOf(z).map((k) => [k, M[k].short]), "Metric")}${segChips("data-range", ui.range, RANGES, "Range")}</div></div>
