@@ -2,19 +2,55 @@
 import { spawn, execFileSync } from "node:child_process";
 import { writeFileSync, readFileSync, rmSync, existsSync } from "node:fs";
 import { createServer } from "node:net";
+import { availableParallelism } from "node:os";
+import { fileURLToPath } from "node:url";
+import { partsOf, runParts } from "./run-parts.mjs";
 
 /* MOCK_PORT lets runs in different worktrees go side by side; each run needs its own DevTools port. */
 const port = Number(process.env.MOCK_PORT || 9347);
 if (!Number.isInteger(port) || port < 1024 || port > 65535) { console.log(`Error MOCK_PORT must be a whole number from 1024 to 65535, not "${process.env.MOCK_PORT}"`); process.exit(2); }
 /* A port another run's Chromium already holds would hand this run that browser's DevTools, and the two runs would drive one page. */
 await new Promise((ok) => { const probe = createServer().once("error", () => { console.log(`Error port ${port} is in use: another run may hold it, so pick a free one with MOCK_PORT`); process.exit(2); }).listen(port, "127.0.0.1", () => probe.close(ok)); });
-const dir = process.argv[2], profile = `${dir}/chromium-profile`;
-process.on("uncaughtException", (e) => { console.log("Error", e.message); browser.kill(); process.exit(2); });
+const dir = process.argv[2], profile = `${dir}/chromium-profile/${port}`;
+/* A full sample run is cut into parts that each start from a fresh page, and runs them side by side in browsers of their
+   own (#197). MOCK_PART runs one part, or several in one page (a,b), on its own; MOCK_WORKERS=1 takes every part in turn
+   in one page, as the suite always ran. */
+const part = process.env.MOCK_PART || "", script = fileURLToPath(import.meta.url);
+const runs = (name) => !part || part.split(",").includes(name);
+const buildPage = () => {
+  execFileSync("python3", [`${dir}/build-mock.py`, dir, process.env.MOCK_FILE || (process.env.SMOKE ? "snapshot-ui.html" : "environment-control-source.html"), process.env.SEED_FILE || (process.env.SMOKE ? "snapshot-seed.js" : "sample-seed.js"), "mock-dev.html"]);
+  writeFileSync(`${dir}/mock-page.html`, `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head><body>${readFileSync(`${dir}/mock-dev.html`, "utf8")}</body></html>`);
+};
+if (part && (process.env.SMOKE || !part.split(",").every((p) => partsOf(script).includes(p)))) { console.log(`Error MOCK_PART is one of ${partsOf(script).join(", ")} and only for the sample run, not "${part}"`); process.exit(2); }
+if (!process.env.SMOKE && !part) {
+  const workers = Number(process.env.MOCK_WORKERS || availableParallelism());
+  if (!Number.isInteger(workers) || workers < 1) { console.log(`Error MOCK_WORKERS must be a whole number from 1, not "${process.env.MOCK_WORKERS}"`); process.exit(2); }
+  if (workers > 1) await runParts({ script, dir, port, workers, build: buildPage });
+}
+/* A declaration inside one runs() block can't be seen from another part, and a check that reads one stops its whole part. */
+const unseen = (e) => e instanceof ReferenceError && /is not defined|before initialization/.test(e.message)
+  ? ` (in part ${part || "of a run in sequence"}: declared only inside another part's runs() block? Move it between the blocks)` : "";
+process.on("uncaughtException", (e) => { console.log("Error", e.message + unseen(e)); browser.kill(); process.exit(2); });
 /* CHROMIUM_FLAGS adds flags for one machine, such as --no-sandbox on CI runners where Chromium's own sandbox can't start. */
 const extraFlags = (process.env.CHROMIUM_FLAGS || "").split(" ").filter(Boolean);
 const browser = spawn("chromium", [...extraFlags, "--headless=new", `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, "--no-first-run", "--disable-gpu", "--disable-features=IsolateSandboxedIframes", "--disable-site-isolation-trials", "about:blank"], { stdio: "ignore" });
+/* chromium can be a wrapper (a flatpak, say) that leaves the browser running when it is killed, so whatever ends the run
+   also stops every process holding this run's DevTools port. */
+process.on("exit", () => {
+  const holding = `remote-debugging-port=${port}( |$)`;
+  try { execFileSync("pkill", ["-f", holding]); } catch {}
+  /* It still writes its profile while it shuts down, so the profile goes only once nothing holds the port. */
+  for (let n = 0; n < 50; n++) { try { execFileSync("pgrep", ["-f", holding]); } catch { break; } Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100); }
+  rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+});
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => process.exit(130));
 /* Chromium keeps writing its profile for a moment after the kill, so wait for it to exit before removing it. */
-const finish = async () => { const gone = new Promise((r) => browser.once("exit", r)); browser.kill(); await gone; rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); process.exit(fail ? 1 : 0); };
+const finish = async () => {
+  const gone = new Promise((r) => browser.once("exit", r));
+  try { const b = new WebSocket((await (await fetch(`http://127.0.0.1:${port}/json/version`)).json()).webSocketDebuggerUrl); await new Promise((r) => { b.onopen = r; }); b.send(JSON.stringify({ id: 1, method: "Browser.close" })); } catch {}
+  await Promise.race([gone, sleep(5000)]);
+  process.exit(fail ? 1 : 0);
+};
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let info;
 for (let n = 0; n < 50 && !info; n++) { await sleep(200); try { info = await (await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: "PUT" })).json(); } catch {} }
@@ -60,8 +96,7 @@ await phone(390, 844);
 /* The page plays Home Assistant: the fake HA and the host element sit on it, and the UI runs in the host's sandboxed frame, as it will in HA. */
 /* SMOKE compares against the snapshot, so on the sample room every reading check fails and reads as a fault in the build. */
 const smoke = process.env.SMOKE;
-execFileSync("python3", [`${dir}/build-mock.py`, dir, process.env.MOCK_FILE || (smoke ? "snapshot-ui.html" : "environment-control-source.html"), process.env.SEED_FILE || (smoke ? "snapshot-seed.js" : "sample-seed.js"), "mock-dev.html"]);
-writeFileSync(`${dir}/mock-page.html`, `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head><body>${readFileSync(`${dir}/mock-dev.html`, "utf8")}</body></html>`);
+if (!process.env.MOCK_BUILT) buildPage();
 await send("Page.navigate", { url: `file://${dir}/mock-page.html` });
 await sleep(1200);
 let topContext;
@@ -74,11 +109,20 @@ for (const c of contexts) {
 const onHA = async (expression) => { const r = await send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true, contextId: topContext }); if (r.result.exceptionDetails) throw new Error(expression + " -> " + JSON.stringify(r.result.exceptionDetails.exception?.description)); return r.result.result.value; };
 frameOffset = await onHA(`(()=>{const r=document.querySelector("environment-control-panel").getBoundingClientRect();return {x:r.left,y:r.top}})()`);
 console.log("IN FRAME:", await ev(`window.self !== window.top`), "origin:", await ev(`location.origin + " / " + self.origin`));
+/* Newer Chromium ignores focus() from inside the sandboxed frame until the frame has had a real tap. In sequence an
+   earlier section always gave it one; a part on its own page hadn't, and its focus checks failed on CI's Chromium only.
+   So a part starts on a page a person has touched, tapping a blank square that nothing handles. */
+if (part) {
+  await ev(`(()=>{const b=document.createElement("div");b.id="touched";b.style.cssText="position:fixed;left:0;bottom:0;width:8px;height:8px;z-index:99999";document.body.append(b)})()`);
+  await tap("#touched"); await ev(`document.querySelector("#touched").remove()`);
+}
+if (runs("keyboard")) {
 /* The frame holds the whole UI, so it's where a bad dependency or an injected name would run. It must reach nothing. */
 const escaped = await (async () => { const r = await send("Runtime.evaluate", { expression: `(async()=>{const r={};try{parent.document.title;r.parent="read"}catch{r.parent="blocked"}try{localStorage.length;r.storage="read"}catch{r.storage="blocked"}try{document.cookie;r.cookie="read"}catch{r.cookie="blocked"}try{await fetch("data:text/plain,x");r.fetch="sent"}catch{r.fetch="blocked"}const s=document.createElement("script");s.textContent="window.__injected=1";document.head.append(s);await new Promise(r=>setTimeout(r,50));r.script=window.__injected?"ran":"blocked";return r})()`, returnByValue: true, awaitPromise: true, contextId: frameContext }); return r.result.result.value; })();
 check("Sandbox: the frame can't reach HA's page, storage or cookies, can't fetch, and an injected script doesn't run", JSON.stringify(escaped) === JSON.stringify({ parent: "blocked", storage: "blocked", cookie: "blocked", fetch: "blocked", script: "blocked" }), escaped);
 const sandboxed = await onHA(`(()=>{const p=document.querySelector("environment-control-panel");return {shadowClosed:p.shadowRoot===null,frames:document.querySelectorAll("iframe").length}})()`);
 check("Sandbox: the frame sits in the host's closed shadow root, out of the page's reach", sandboxed.shadowClosed && sandboxed.frames === 0, sandboxed);
+}
 
 /* #187: Overview's zone cards row by row at a width, each card's distance from the grid's left and right edges, and the
    width a column has there, for checking that a row the cards don't fill is centred and a full one isn't moved. */
@@ -242,6 +286,23 @@ if (process.env.SMOKE) {
 
 // Keyboard: heights taken from the user's foldable (41% of the screen), plus margin
 const KEYBOARD = { portrait: 0.5, landscape: 0.62 };
+/* From here the suite is runs(part) blocks, one or more per part, and a part run on its own skips the rest. Helpers
+   that a later part calls sit between the blocks, and dlg and bt are assigned in more than one part. */
+let dlg, bt;
+/* HA's own colours, as the host sends them for its light and dark themes; the attribute alone leaves HA's colours in place. */
+const LEAF_THEMES = { light: { card: "#FFFFFF", fg: "#212121", muted: "#727272" }, dark: { card: "#1C1C1C", fg: "#E1E1E1", muted: "#9B9B9B" } };
+/* Reopening the panel builds a new frame, so the tests follow it to its new context. */
+async function refindFrame() {
+  await sleep(700);
+  for (const c of [...contexts].reverse()) {
+    const r = await rawSend("Runtime.evaluate", { expression: "window.self!==window.top && typeof ui==='object' && Array.isArray(zones)", returnByValue: true, contextId: c.id });
+    if (r.result && r.result.result && r.result.result.value === true) { frameContext = c.id; return; }
+  }
+};
+const onDisk = () => onHA(`JSON.parse(fakeHA.disk).zones.map(z=>z.name)`);
+const names = () => ev(`zones.map(z=>z.name)`);
+const reviewErrors = () => ev(`ui.review ? ui.review.errors : null`);
+if (runs("keyboard")) {
 for (const [w, h, name, kb] of [[800, 1000, "foldable", KEYBOARD.portrait], [390, 844, "phone", KEYBOARD.portrait], [320, 640, "small phone", KEYBOARD.portrait], [844, 390, "landscape", KEYBOARD.landscape]]) {
   await phone(w, h); await open(); await sleep(80);
   const hidden = [];
@@ -421,12 +482,14 @@ for (const [w, h] of [[390, 844], [320, 640]]) {
   check(`${w}px: box text is 16px so iOS won't zoom`, fit.size === "16px", fit.size);
 }
 // ---------- Controls
+}
 /* The pages are in the page menu since #37, so going to one is picking it there. */
 const menuItems = () => ev(`[...document.querySelectorAll("#zmenu-nav [role=menuitem]")].map(b=>b.textContent)`);
 const goTab = async (name) => { await ev(`[...document.querySelectorAll("#zmenu-nav [role=menuitem]")].find(b=>b.textContent==="${name}").click()`); await sleep(60); };
 const reset = () => ev(`ui.autos=null;ui.linkw=null;ui.review=null;ui.guard=null;ui.tview=null;ui.aview=null;renderModal();ui.leafw=null;ui.sched=null;ui.td=null;ui.vpdw=null;ui.mapw=null;ui.wiz=null;ui.picked=null;ui.zone="garden";ui.screen="overview";render();window.scrollTo(0,0)`);
 const groupNames = () => ev(`[...document.querySelectorAll("[data-cgroup] .dev-name")].map(e=>e.textContent)`);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+if (runs("controls")) {
 await phone(390, 844); await reset(); await goTab("Garden");
 check("Controls: there's no Controls page in the menu", same(await menuItems(), ["Overview", "Garden", "Veg", "Nursery", "Devices", "Setup"]), await menuItems());
 check("Controls: History, then the Zone map and Controls, as the panel has had them since #33", (await ev(`(()=>{const s=document.querySelector(".split");return s.previousElementSibling.querySelector("h2").textContent==="History"&&s.firstElementChild.querySelector("h2").textContent==="Zone map"&&s.lastElementChild.id==="controls"})()`)) === true);
@@ -443,11 +506,13 @@ check("Controls: shared device names who shares it", (await ev(`[...document.que
 await goTab("Nursery");
 check("Controls: nursery devices", same(await groupNames(), ["Auxiliary dehumidifier", "Heater", "Oscillating fans", "Tent light controller", "Tent lights"]), await groupNames());
 await goTab("Garden");
+}
 /* Controls go through the host to the fake Home Assistant, which reports a moment later, drops what it's told to and runs failsafes. */
 const evp = async (expression) => { const r = await send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true, contextId: frameContext }); if (r.result.exceptionDetails) throw new Error(expression + " -> " + JSON.stringify(r.result.exceptionDetails.exception?.description)); return r.result.result.value; };
 const haCalls = () => onHA(`fakeHA.calls.map(c=>[c.domain+"."+c.service,c.data.entity_id,c.data.brightness_pct??c.data.mode??c.data.humidity??null])`);
 const devRow = (id) => ev(`(()=>{const r=document.querySelector('[data-devrow="${id}"]');if(!r)return null;const s=r.querySelector(".sw"),t=r.querySelector(".ctl-status");return {on:s.getAttribute("aria-checked")==="true",disabled:s.disabled,status:t?t.textContent:"",cls:t?t.className:"",text:r.textContent}})()`);
 const REPORT = 600 + 300, GIVE_UP_CTL = 4000 + 300;
+if (runs("controls")) {
 check("Controls: nothing is marked Preview", (await ev(`!document.querySelector("#controls .pill.preview, #controls [data-preview]")`)) === true);
 const before = (await haCalls()).length;
 await tap('[data-devrow="heater"] .sw');
@@ -553,6 +618,7 @@ for (const [box, name] of [[HIST_BOX, "History card"], [OPENS_BOX, "Setup's Hist
 await phone(390, 844);
 
 // ---------- Sorting Overview's cards: the stored order of zones, changed through a draft and a review like any other edit
+} if (runs("sorting")) {
 {
   const panelEl = `document.querySelector("environment-control-panel")`;
   const cardNames = () => ev(`[...document.querySelectorAll("#main .zone-card h2")].map(h=>h.textContent)`);
@@ -815,6 +881,7 @@ await phone(390, 844);
 }
 
 // ---------- Confirmation: a device becomes controllable only once a person says yes, in a dialog the frame can't reach
+}
 /* Page scripts can't see into the host's closed shadow root, but the test can, through DevTools, and clicks it as a person would. */
 await rawSend("DOM.enable");
 async function hostDialog() {
@@ -840,6 +907,7 @@ async function hostClick(which) {
   for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await rawSend("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
   await sleep(150);
 }
+if (runs("sorting")) {
 const spareMapped = () => ev(`devices.find(d=>d.id==="spare-plug").zones.join()`);
 const addSpare = async () => {
   await ev(`ui.review=null;ui.guard=null;renderModal();ui.screen="setup";openMap("garden");ui.mapw.roles.plug="Heater";ui.mapw.step=2;render()`); await sleep(40);
@@ -896,12 +964,14 @@ await ev(`ui.review=null;ui.mapw=null;renderModal();devices.find(d=>d.id==="plug
 await tap("#main .notice.fix");
 /* Since #36 a device's type is said in Device identification, so the notice opens its Devices step at that device. */
 check("Controls: an unidentified plug's notice lands on it in Device identification", (await ev(`ui.screen==="setup" && !!ui.mapw && ui.mapw.step===2 && !!document.querySelector("#md-plug")`)) === true && (await ev(`(()=>{const r=document.querySelector("#md-plug").getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight})()`)) === true);
+}
 const plugRole = async (role) => {
   await ev(`(()=>{const s=document.querySelector('[data-mrole="plug"]');s.value="${role}";s.dispatchEvent(new Event("change",{bubbles:true}))})()`); await sleep(30);
   await ev(`document.querySelector('[data-mstep="next"]').click()`); await sleep(50);
   await ev(`document.querySelector('[data-mstep="next"]').click()`); await sleep(60);
   await ev(`document.querySelector("[data-rapply]").click()`); await sleep(250);
 };
+if (runs("sorting")) {
 await plugRole("Other"); await goTab("Garden");
 check("Controls: a plug marked Other stays out and the notice goes", !(await groupNames()).includes("Plug 7") && (await ev(`document.querySelectorAll("#main .notice.fix").length`)) === 0, await groupNames());
 await ev(`devices.find(d=>d.id==="plug").type=null;render()`); await sleep(30);
@@ -912,11 +982,13 @@ await ev(`devices.find(d=>d.id==="plug").type=null;render()`);
 
 // ---------- The zone page's menu: View targets, View activity and View automations, behind one button in the heading
 await phone(390, 844); await reset(); await goTab("Garden");
+}
 const MORE = '[data-zmenu="-more"]';
 const moreOpen = () => ev(`!document.querySelector("#zmenu--more").hidden && document.querySelector('${MORE}').getAttribute("aria-expanded")==="true"`);
 const moreFocused = () => ev(`document.activeElement.dataset.zmenu==="-more"`);
 const moreClosed = () => ev(`(()=>{const m=document.querySelector("#zmenu--more"),b=document.querySelector('${MORE}');return !!m&&!!b&&m.hidden&&b.getAttribute("aria-expanded")==="false"})()`);
 const tellBack = () => onHA(`document.querySelector("environment-control-panel").post({type:"back"})`).then(() => sleep(60));
+if (runs("sorting")) {
 const moreBtn = await ev(`(()=>{const b=document.querySelector('${MORE}'),n=document.querySelector(".navmenu .burger"),r=b.getBoundingClientRect(),q=n.getBoundingClientRect();return {label:b.getAttribute("aria-label"),pop:b.getAttribute("aria-haspopup"),exp:b.getAttribute("aria-expanded"),dots:b.querySelector("svg path").getAttribute("d")===ICON.dots,cls:b.className===n.className,w:r.width,h:r.height,nw:q.width,nh:q.height,inHead:!!b.closest(".pagehead"),right:r.right,wrapRight:document.querySelector("#main .wrap").getBoundingClientRect().right}})()`);
 check("Zone menu: the heading's button is More, a menu button showing three dots", moreBtn.label === "More" && moreBtn.pop === "menu" && moreBtn.exp === "false" && moreBtn.dots && moreBtn.inHead, moreBtn);
 check("Zone menu: it's the page menu's button in size and look, at the right of the heading", moreBtn.cls && moreBtn.w === moreBtn.nw && moreBtn.h === moreBtn.nh && Math.abs(moreBtn.right - moreBtn.wrapRight) < 1, moreBtn);
@@ -956,8 +1028,10 @@ check("Activity: the zone page has no Activity card", (await ev(`[...document.qu
 /* The fake's entries are fixed NZ times, so the dialog is read in NZ time wherever the suite runs. */
 await send("Emulation.setTimezoneOverride", { timezoneId: "Pacific/Auckland" });
 await onHA(`fakeHA.knobs.activityMs=400;fakeHA.activityCalls=[];window.actAsked=[];if(!window.actHooked){window.actHooked=true;addEventListener("message",(e)=>{if(e.data&&e.data.type==="activity")window.actAsked.push(e.data)})}`);
+}
 const openAct = async (zone = "garden") => { await tap(MORE); await tap(`#zmenu--more [data-viewactivity="${zone}"]`); };
 const actIdle = async () => { for (let n = 0; n < 40 && (await ev(`!!document.querySelector("#act-body .act-loading")`)); n++) await sleep(100); };
+if (runs("sorting")) {
 await openAct();
 const actDlg = () => ev(`(()=>{const d=document.querySelector("#modal .dialog");return d && {role:d.getAttribute("role"),modal:d.getAttribute("aria-modal"),title:d.querySelector("#dlg-title").textContent,named:d.getAttribute("aria-labelledby"),chips:[...d.querySelectorAll("[data-activity]")].map(b=>b.textContent+(b.getAttribute("aria-pressed")==="true"?"*":"")),group:d.querySelector(".seg").getAttribute("aria-label"),bar:[...d.querySelectorAll(".dlgfoot button")].map(b=>b.textContent),days:[...d.querySelectorAll(".act-day h3")].map(h=>h.textContent),loading:(d.querySelector(".act-loading")||{}).textContent||"",rows:[...d.querySelectorAll(".act-row")].map(r=>({kind:r.dataset.kind,text:r.querySelector(".act-text").textContent,by:(r.querySelector(".act-by")||{}).textContent||"",un:r.classList.contains("unavail"),day:r.closest(".act-day").dataset.day})),earlier:!!d.querySelector("[data-aearlier]"),end:(d.querySelector("#act-end")||{}).textContent||"",error:(d.querySelector("#act-error span")||{}).textContent||"",retry:!!d.querySelector("[data-aretry]")}})()`);
 let ad = await actDlg();
@@ -1051,8 +1125,10 @@ await openAct(); await actIdle(); await tap('[data-day="2026-11-17"] [data-agrou
 await send("Emulation.setEmulatedMedia", { features: [] }); await send("Emulation.setTimezoneOverride", { timezoneId: "" }); await onHA(`fakeHA.knobs.activityMs=300`);
 await phone(390, 844); await reset(); await goTab("Garden");
 await tap(MORE); await tap('#zmenu--more [data-autos="alert"]');
+}
 /* Since #113 View automations opens a dialog over the zone's page, as View targets and View activity do. */
 const autosDlg = () => ev(`(()=>{const d=document.querySelector("#modal [data-autosdlg]");return d && {role:d.getAttribute("role"),modal:d.getAttribute("aria-modal"),title:d.querySelector("#autos-title").textContent,named:d.getAttribute("aria-labelledby"),bar:[...d.querySelectorAll(".dlgfoot button:not([hidden])")].map(b=>b.textContent),shown:!document.querySelector("#modal").hidden,under:document.querySelector("#main").inert&&ui.screen==="zone"&&!!document.querySelector("#main .zone-head, #main h1")&&document.querySelector("#main h1").textContent.includes("Garden")}})()`);
+if (runs("sorting")) {
 let adl = await autosDlg();
 check("Zone menu: View automations opens Garden's automations on Alerts in a dialog, the zone's page still under it", (await ev(`ui.zone==="garden" && ui.autos.page==="alert"`)) === true && !!adl && adl.shown && adl.under && adl.role === "dialog" && adl.modal === "true" && adl.named === "autos-title" && adl.title === "Automations: Garden" && (await ev(`document.activeElement.id`)) === "autos-title", adl);
 check("Automations: built as the Targets and Activity dialogs are, its Close in the foot bar inside the dialog", !!adl && same(adl.bar, ["Close"]) && (await ev(`!!document.querySelector("#modal [data-autosdlg] > .dlgfoot [data-uclose]") && document.querySelector("#modal [data-autosdlg]").classList.contains("dialog")`)) === true, adl);
@@ -1067,12 +1143,15 @@ await tap(MORE); await tap('#zmenu--more [data-autos="alert"]'); await ev(`docum
 check("Automations: a tap outside the dialog shuts it", (await ev(`document.querySelector("#modal").hidden && !ui.autos`)) === true);
 
 // ---------- Automation switches: Home Assistant runs them, and the panel switches them through the host, never assumed
+} if (runs("automations")) {
 await ev(`ui.review=null;ui.guard=null;ui.autos=null;renderModal();ui.screen="zone";ui.zone="garden";ui.linkw=null;render()`); await sleep(40);
+}
 const autoRowOf = (entity, zone = "garden") => ev(`(()=>{const r=document.querySelector('[data-autorow="${entity}"][data-zone="${zone}"]');if(!r)return null;const s=r.querySelector(".sw"),t=r.querySelector(".ctl-status");return {on:s.getAttribute("aria-checked")==="true",disabled:s.disabled,status:t?t.textContent:"",cls:t?t.className:"",text:r.textContent}})()`);
 const diskZone = (id) => onHA(`JSON.parse(fakeHA.disk).zones.find(z=>z.id==="${id}")`);
 const VPD_NIGHT = "automation.critical_garden_vpd_low_night", RED_FS = "automation.failsafe_garden_red_lights_recovery";
 /* Opens the dialog the way a test needs it, over the zone's page. */
 const openAutosAt = async (zone, page) => { await ev(`ui.review=null;ui.guard=null;ui.autos=null;renderModal();ui.linkw=null;ui.screen="zone";ui.zone="${zone}";render();openAutos("${zone}","${page}")`); await sleep(40); };
+if (runs("automations")) {
 check("Automations: the zone page has no Automations card, only the menu's way there", (await ev(`!document.querySelector("#z-autos") && ![...document.querySelectorAll("#main h2")].some(h=>h.textContent==="Automations") && [...document.querySelectorAll("#main [data-autos], #main [data-linkautos], #main [data-autocount]")].every(b=>b.closest(".menu"))`)) === true);
 check("Automations: with every failsafe on, the zone page has no failsafe warning", (await ev(`[...document.querySelectorAll("#main .notice.fix")].some(n=>n.dataset.autos)`)) === false);
 await tap(MORE); await tap('#zmenu--more [data-autos="alert"]');
@@ -1292,7 +1371,9 @@ for (const [w, h] of [[390, 844], [320, 640]]) {
 }
 
 // ---------- Leaf temperature offset
+} if (runs("leaf")) {
 await phone(390, 844); await reset();
+}
 const L = { rows: (id) => `ui.leafw.rows["${id}"]` };
 const openL = async (zone = "garden") => { await ev(`ui.review=null;ui.guard=null;renderModal();ui.leafw=null;ui.vpdw=null;ui.td=null;ui.sched=null;ui.mapw=null;ui.wiz=null;ui.screen="setup";openCalibration("${zone}");render();window.scrollTo(0,0)`); await sleep(50); };
 const ACK = 900, GIVE_UP = 1620;
@@ -1306,6 +1387,7 @@ const sends = () => ev(`leafSends.map(x=>x.entity_id+"="+x.value)`);
 const board = (id) => ev(`zones.flatMap(z=>z.sensors).find(s=>s.id==="${id}").leafLive`);
 const row = (id) => ev(`ui.leafw.rows["${id}"]`);
 const saved = (id) => ev(`leafOf(zones.flatMap(z=>z.sensors).find(s=>s.id==="${id}"))`);
+if (runs("leaf")) {
 await openL();
 check("Leaf: every environment sensor listed", same(await ev(`[...document.querySelectorAll(".lrow-top strong")].map(e=>e.textContent)`), ["Environment left", "Environment right", "Environment under"]), await ev(`[...document.querySelectorAll(".lrow-top strong")].map(e=>e.textContent)`));
 check("Leaf: a board shows where its offset comes from", (await ev(`document.querySelector("#lr-g-left").textContent`)).includes("number.environment_left_leaf_temperature_offset"));
@@ -1422,16 +1504,20 @@ await ev(`document.querySelector("[data-gdiscard]")?.click()`); await sleep(40);
 check("Leaf: leaving by a tab drops the screen and saves nothing", (await ev(`!ui.leafw && ui.screen==="overview"`)) === true && (await saved("g-under")) === -0.5);
 await ev(`document.activeElement&&document.activeElement.blur()`);
 
+}
 // Sensor Calibration comes before Targets and holds the leaf temperature offset
 const setupNow = async () => { await ev(`ui.review=null;ui.guard=null;renderModal();ui.leafw=null;ui.vpdw=null;ui.td=null;ui.sched=null;ui.mapw=null;ui.wiz=null;ui.screen="setup";render();window.scrollTo(0,0)`); await sleep(40); };
 const setupButtons = (zone) => ev(`[...document.querySelectorAll('#zmenu-${zone} button')].map(b=>b.textContent)`);
 const calibrate = async (zone = "garden") => { await setupNow(); await ev(`document.querySelector('[data-calw="${zone}"]').click()`); await sleep(50); };
+if (runs("leaf")) {
 await setupNow();
 check("Order: Sensor Calibration comes before Targets", same(await setupButtons("garden"), ["Zone details", "Device identification", "Zone layout", "Device placement", "Sensor Calibration", "Targets, day and night", "Automations", "Remove zone"]), await setupButtons("garden"));
 check("Order: and it's there in every zone", same(await setupButtons("veg"), ["Zone details", "Device identification", "Zone layout", "Device placement", "Sensor Calibration", "Targets, day and night", "Automations", "Remove zone"]) && same(await setupButtons("nursery"), ["Zone details", "Device identification", "Zone layout", "Device placement", "Sensor Calibration", "Targets, day and night", "Automations", "Remove zone"]), await setupButtons("veg"));
 // The zone's setup steps sit behind a menu button, and Add zone is the bigger button with a plus
 await setupNow();
+}
 const rowButtons = (zone) => ev(`[...document.querySelector('[data-zmenu="${zone}"]').closest(".zacts").children].filter(x=>x.matches("button")).map(b=>b.textContent)`);
+if (runs("leaf")) {
 const menuOpen = (zone) => ev(`!document.querySelector("#zmenu-${zone}").hidden && document.querySelector('[data-zmenu="${zone}"]').getAttribute("aria-expanded")==="true"`);
 check("Menu: a zone's row shows no step buttons, only the menu and Continue setup", (await ev(`zones.every(z=>[...document.querySelector('[data-zmenu="'+z.id+'"]').closest(".zacts").querySelectorAll("button")].filter(b=>!b.closest(".menu")).every(b=>b.dataset.zmenu||b.dataset.guide))`)) === true, await rowButtons("garden"));
 check("Menu: it's closed until asked, and says it's a menu", (await ev(`zones.every(z=>document.querySelector("#zmenu-"+z.id).hidden && document.querySelector('[data-zmenu="'+z.id+'"]').getAttribute("aria-haspopup")==="menu")`)) === true);
@@ -1604,8 +1690,6 @@ await open();
 check("Chart: mixed offsets say they're an average", (await ev(`document.querySelector("#main").textContent`)).includes("the average of 3 sensors"), await ev(`ui.vpdw.leaf`));
 check("Chart: uses the average of the counted sensors", (await ev(`ui.vpdw.leaf`)) === -0.8, await ev(`ui.vpdw.leaf`));
 // The leaf offset line is in the accent colour, words and button alike, and readable on the card in both themes (#159)
-/* HA's own colours, as the host sends them for its light and dark themes; the attribute alone leaves HA's colours in place. */
-const LEAF_THEMES = { light: { card: "#FFFFFF", fg: "#212121", muted: "#727272" }, dark: { card: "#1C1C1C", fg: "#E1E1E1", muted: "#9B9B9B" } };
 const leafLook = (theme, accent) => ev(`(()=>{const r=document.documentElement;r.dataset.theme="${theme}";r.style.setProperty("--primary","${accent}");Object.entries(${JSON.stringify(LEAF_THEMES[theme])}).forEach(([k,v])=>r.style.setProperty("--"+k,v));
 const rgb=(c)=>{const n=c.match(/[0-9.]+/g).map(Number);return c.startsWith("color(")?n.slice(0,3).map((x)=>x*255):n.slice(0,3)},lin=(v)=>(v/=255)<=0.03928?v/12.92:((v+0.055)/1.055)**2.4,lum=(c)=>{const [a,g,b]=rgb(c);return 0.2126*lin(a)+0.7152*lin(g)+0.0722*lin(b)},ratio=(a,b)=>{const x=lum(a),y=lum(b);return (Math.max(x,y)+0.05)/(Math.min(x,y)+0.05)};
 const w=document.querySelector("#vleaf"),t=w.querySelector("span"),b=w.querySelector(".vleafbtn"),cs=getComputedStyle,p=document.createElement("i");let card=w,bg;
@@ -1708,7 +1792,9 @@ check("VPD tile: offsets that differ say per sensor", (await leafLink()) === "Le
 await ev(`envOf(zones[0]).forEach((s,i)=>{[s.leafLive,s.leaf]=window.__lk[i]});render()`);
 // ---------- Map devices: sensor classes
 await phone(390, 844); await reset();
+}
 const mOpen = async (id) => { await ev(`ui.screen="setup";ui.wiz=null;openMap("${id}");render()`); await sleep(40); };
+if (runs("leaf")) {
 /* Choices are radio chips since #24, so a value is picked by checking its chip. */
 const mChange = async (sel, v) => { await ev(`(()=>{let e=document.querySelector('${sel}');if(e.type==="radio"){e=document.querySelector('${sel}[value="'+${JSON.stringify(String(v))}+'"]');e.checked=true}else if(e.type==="checkbox")e.checked=${JSON.stringify(v)};else e.value=${JSON.stringify(v)};e.dispatchEvent(new Event("change",{bubbles:true}))})()`); await sleep(40); };
 const slotNames = (id) => ev(`[...document.querySelectorAll("#ms-${id} fieldset.chips legend")].map(e=>e.textContent.replace(", pick one",""))`);
@@ -1763,9 +1849,11 @@ check("Ident: applied, the name, extra mode, modes and virtual device are saved,
 await ev(`(()=>{const h=devices.find(d=>d.id==="heater");h.name="Heater";delete h.haName;const d=devices.find(d=>d.id==="dehu");delete d.nudgeMode;delete d.hiddenModes;delete zones[0].virtual;devices.find(d=>d.id==="plug").type=null;ui.mapw=null;render()})()`); await sleep(20);
 
 // ---------- Sharing asks first: something another zone has joins this one only once a person says so
+}
 const shareAsk = () => ev(`(()=>{const d=document.querySelector("#modal .dialog");return d && !document.querySelector("#modal").hidden ? {role:d.getAttribute("role"),title:d.querySelector("#dlg-title").textContent,text:d.querySelector("#dlg-text").textContent,more:d.querySelector("#dlg-more")?.textContent ?? null,described:d.getAttribute("aria-describedby"),buttons:[...d.querySelectorAll(".dlgfoot button")].map(b=>b.textContent),red:[...d.querySelectorAll(".dlgfoot button")].some(b=>b.classList.contains("danger")),primary:d.querySelector("[data-gdiscard]").className,focus:document.activeElement.id} : null})()`);
 const noAsk = async () => (await shareAsk()) === null && (await ev(`!ui.guard`)) === true;
 const DEHU_ASK = { role: "alertdialog", title: "Dehumidifier", text: "This device is already associated to Zone: Garden. Are you sure you want to duplicate it here?", more: "This means that controls are in sync in both zones. Automations from Garden may affect the device state.", described: "dlg-text dlg-more", buttons: ["Cancel", "Add"], red: false, primary: "btn primary", focus: "dlg-title" };
+if (runs("sharing")) {
 await phone(390, 844); await reset(); await mOpen("nursery"); await ev(`ui.mapw.step=2;render()`); await sleep(30);
 await tap('[data-mdevice="dehu"]');
 check("Share: ticking a device another zone has asks first, under its name, in two paragraphs, in the panel's own dialog, with its primary button and not the red one", same(await shareAsk(), DEHU_ASK) && (await ev(`!ui.mapw.pickD.dehu`)) === true && (await hostDialog()).open === false, await shareAsk());
@@ -1864,6 +1952,7 @@ const storedShare = await onHA(`(()=>{const z=(c,id)=>c.zones.find(o=>o.id===id)
 check("Share: the backend lets a share stored before linked zones be saved as it is and shrink a zone at a time, and refuses it growing", same(storedShare, ["ok", "ok", "ok", "Veg environment is in Zone: Garden, Veg, Nursery and Shelf. A sensor can only be shared between a zone and the zones linked to it."]), storedShare);
 await ev(`ui.mapw=null;ui.screen="setup";render()`); await sleep(30);
 // ---------- One zone per automation: another zone's are hidden in Link automations, and can't be ticked when shown
+}
 const linkSearch = async (text) => { await ev(`(()=>{const i=document.querySelector("#link-q");i.value=${JSON.stringify(text)};i.dispatchEvent(new Event("input",{bubbles:true}))})()`); await sleep(40); };
 const linkNow = () => ev(`(()=>{const t=document.querySelector("[data-lothers]");return {rows:[...document.querySelectorAll("[data-lpick]")].map(b=>b.dataset.lpick),toggle:t&&{text:t.textContent,pressed:t.getAttribute("aria-pressed"),tag:t.tagName+"."+t.className,near:t.closest(".card")===document.querySelector("#link-q").closest(".card")},hidden:(document.querySelector("#link-hidden")||{}).textContent||null}})()`);
 const okAsk = () => ev(`(()=>{const d=document.querySelector("#modal .dialog");return d && !document.querySelector("#modal").hidden ? {role:d.getAttribute("role"),title:d.querySelector("#dlg-title").textContent,text:d.querySelector("#dlg-text").textContent,buttons:[...d.querySelectorAll(".dlgfoot button")].map(b=>b.textContent+"|"+b.className),focus:document.activeElement.id} : null})()`);
@@ -1871,6 +1960,7 @@ const linkRowOf = (e) => ev(`(()=>{const b=document.querySelector('[data-lpick="
 const TENT_ON = "automation.tent_lights_on", TENT = ["automation.failsafe_tent_lights_recovery", "automation.tent_lights_off", TENT_ON];
 /* Link automations is reached through Setup only (#111). */
 const linkFromSetup = async (id) => { await ev(`ui.autos=null;ui.guard=null;ui.review=null;renderModal();ui.linkw=null;ui.screen="setup";ui.guide=null;render();window.scrollTo(0,0)`); await sleep(30); await tap(`[data-zmenu="${id}"]`); await tap(`#zmenu-${id} [data-linkautos="${id}"]`); await sleep(300); };
+if (runs("sharing")) {
 const toggleShots = async (name) => { await shot(`${name}-phone`); await send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false }); await shot(`${name}-desktop`); await phone(390, 844); };
 await linkFromSetup("nursery");
 let ln = await linkNow();
@@ -1882,8 +1972,6 @@ await tap("[data-lothers]"); ln = await linkNow();
 check("One zone: the toggle on lists them where they fall, pressed and keeping focus, with no count line", same(ln.rows, TENT) && ln.toggle.pressed === "true" && ln.hidden === null && (await ev(`document.activeElement.matches("[data-lothers]")`)) === true, ln);
 check("One zone: such a row reads as unavailable, has no tick, says which zone has it, and can still be reached", same(await linkRowOf(TENT_ON), { disabled: "true", pressed: "false", tick: "", sub: "In Zone: Veg", focusable: true }), await linkRowOf(TENT_ON));
 await toggleShots("onezone-toggle-on");
-/* Zone details' refused parent (#189) has to show the same pointer as this row. */
-const refusedAutoCursor = await ev(`getComputedStyle(document.querySelector('[data-lpick="${TENT_ON}"]')).cursor`);
 await tap(`[data-lpick="${TENT_ON}"]`);
 check("One zone: tapping it explains in the panel's dialog, with one ordinary OK button, and ticks nothing", same(await okAsk(), { role: "alertdialog", title: "Tent Lights On", text: "This automation is already associated to Zone: Veg. Please remove it before associating it with a new zone.", buttons: ["OK|btn primary"], focus: "dlg-title" }) && (await ev(`ui.linkw.pick["${TENT_ON}"]`)) === undefined, await okAsk());
 await toggleShots("onezone-dialog");
@@ -2196,12 +2284,16 @@ await ev(`${NL}.sensors.forEach((s,i)=>{s.t=window.__nl.t[i]});${NL}.lightLimits
 await shot("overview-light-graph");
 await phone(800, 1200); await sleep(60); await shot("overview-light-graph-foldable"); await phone(390, 844);
 
+}
 const setupOnly = async () => { await ev(`ui.sched=null;ui.td=null;ui.leafw=null;ui.vpdw=null;ui.td=null;ui.sched=null;ui.mapw=null;ui.wiz=null;ui.screen="setup";render();window.scrollTo(0,0)`); await sleep(40); };
 const cClick = async (sel) => { await ev(`document.querySelector('${sel}').click()`); await sleep(50); };
 
 // ---------- Adding and naming a zone
+if (runs("zones")) {
 await phone(390, 844); await setupOnly();
+}
 const wizNext = () => cClick(`[data-wiz="next"]`), nextOff = () => ev(`document.querySelector('[data-wiz="next"]').disabled`);
+if (runs("zones")) {
 const zoneCount = await ev(`zones.length`);
 await cClick("[data-addzone]");
 check("Zone: Add zone asks for its name and a description first", (await ev(`ui.wiz.step===0 && !ui.wiz.id && document.querySelector("#main h1").textContent==="Add zone" && !!document.querySelector("#wiz-name") && !!document.querySelector("#wiz-desc")`)) === true);
@@ -2369,11 +2461,13 @@ await reset();
 
 // Confirm edits: nothing moves until it's reviewed and applied, as PHASE does it
 await phone(390, 844);
+}
 const modalText = () => ev(`document.querySelector("#modal").textContent`);
 const modalOpen = () => ev(`!document.querySelector("#modal").hidden`);
 const barOn = () => ev(`!document.querySelector("#draftbar").hidden`);
 const toastNow = () => ev(`(()=>{const t=document.querySelector("#toast");return t && !t.hidden ? t.textContent : ""})()`);
 const clearToast = () => ev(`(()=>{const t=document.querySelector("#toast");if(t){t.hidden=true;t.textContent=""}})()`);
+if (runs("zones")) {
 const barText = () => ev(`document.querySelector("#draftbar").textContent`);
 const reviewBtn = () => ev(`document.querySelector("[data-dreview]").disabled`);
 const openT = async (id) => { await ev(`ui.review=null;ui.guard=null;renderModal();ui.leafw=null;ui.mapw=null;ui.wiz=null;ui.screen="setup";openVpd("${id}");render();window.scrollTo(0,0)`); await sleep(50); };
@@ -2876,6 +2970,7 @@ await ev(`ui.metric="temperature";ui.range=24;render();document.querySelector("#
 await phone(390, 844);
 
 // ---------- Lights in Controls
+} if (runs("controls")) {
 await reset(); await goTab("Garden");
 check("Lights: last group, beside the light reading", (await ev(`[...document.querySelectorAll("[data-cgroup]")].at(-1).dataset.cgroup`)) === "Lights" && (await ev(`document.querySelector('[data-cgroup="Lights"] .ctl-reading').textContent`)).includes("lx"));
 check("Lights: a controller shows its brightness", (await ev(`[...document.querySelectorAll('[data-cgroup="Lights"] .dev')][0].textContent`)).includes("On, 60%") && (await ev(`document.querySelector('[data-cgroup="Lights"] .dev input[type=range]').value`)) === "60");
@@ -2892,8 +2987,11 @@ check("Lights: Map devices lists them and offers Light as a type", (await ev(`!!
 await ev(`ui.mapw=null;render()`);
 
 // ---------- Day and night
+} if (runs("schedule")) {
 await phone(390, 844); await reset(); await setupOnly();
+}
 const setBox = async (k, v) => { await ev(`(()=>{const e=document.querySelector("#sin-${k}");e.value=${JSON.stringify(v)};e.dispatchEvent(new Event("change",{bubbles:true}))})()`); await sleep(40); };
+if (runs("schedule")) {
 const schedOpen = async (id) => { await setupOnly(); await clickIt(`[data-vpd="${id}"]`); };
 const schedModal = () => ev(`document.querySelector("#modal").textContent`);
 const schedSent = () => ev(`schedSends.length`);
@@ -3467,6 +3565,13 @@ check("Placement: the backend refuses a spot off the map, between half-steps, or
 await reset();
 
 // ---------- Linked zones: a zone linked to a parent shows what it shares with the parent read only, and never goes there
+} if (runs("linked")) {
+/* The Automation switches part has this too, and a part run on its own doesn't reach it. */
+const backTo = () => ev(`(()=>{const d=document.querySelector("#modal [data-autosdlg]");return {same:d===window.autosWas&&!d.inert,over:!!document.querySelector("#modal > .modal.over"),top:document.querySelector("#autos-scroll").scrollTop,was:window.autosTop,chip:ui.autos.page,focus:document.activeElement.closest("[data-autorow]")?.dataset.autorow||document.activeElement.id}})()`);
+/* Zone details' refused parent (#189) has to show the same pointer as a refused row in Link automations. The sharing
+   part reads that row in its dialog, but a part on its own page can't see what another read, and which automations are
+   another zone's depends on what ran before. So this part builds a refused row with the dialog's own code. */
+const refusedAutoCursor = await ev(`(()=>{const o=zones.find((y)=>(y.automations||[]).length),z=o&&zones.find((y)=>y.id!==o.id);if(!z)return null;const w=document.createElement("div");w.innerHTML=linkRow({pick:{}},z,{entity:o.automations[0].entity,attributes:{}});document.body.append(w);const b=w.querySelector('.pickrow[aria-disabled="true"]'),c=b?getComputedStyle(b).cursor:null;w.remove();return c})()`);
 {
 const both = async (name) => {
   await ev(`(()=>{const t=document.querySelector("#toast");if(t)t.hidden=true})()`);
@@ -3836,6 +3941,7 @@ check("Linked: and the sample room is as it was, Nursery still linked to Veg", s
 await reset(); await setupOnly();
 
 // ---------- Dialogs: a dialog's buttons are its own foot, and the bar pinned to the window is for pages
+}
 /* The dialog on top: a question asked from the Automations dialog sits over it. */
 const dlgFit = () => ev(`(()=>{const m=document.querySelector("#modal"),d=m&&!m.hidden&&(m.querySelector(":scope > .modal.over .dialog")||m.querySelector(".dialog")),b=d&&d.querySelector(".dlgfoot"),t=d&&d.querySelector("#dlg-title, #autos-title");if(!b)return null;const r=d.getBoundingClientRect(),q=b.getBoundingClientRect(),h=t.getBoundingClientRect(),bs=[...b.querySelectorAll("button:not([hidden])")],k=bs.map(x=>x.getBoundingClientRect());return {title:t.textContent,inside:k.every(x=>x.left>=r.left-0.5&&x.right<=r.right+0.5&&x.top>=r.top-0.5&&x.bottom<=r.bottom+0.5),last:d.lastElementChild===b,foot:Math.abs(r.bottom-q.bottom-parseFloat(getComputedStyle(d).paddingBottom)-parseFloat(getComputedStyle(d).borderBottomWidth))<1.5,bg:getComputedStyle(b).backgroundColor,dbg:getComputedStyle(d).backgroundColor,position:getComputedStyle(b).position,onScreen:r.top>=0&&r.bottom<=innerHeight&&r.left>=0&&r.right<=innerWidth,titleShown:h.top>=r.top&&h.bottom<=r.bottom,buttons:bs.map(x=>x.textContent),leaveFirst:bs[0].className==="btn"&&(bs.length<2||["btn primary","btn danger"].includes(bs[1].className))}})()`);
 const dlgOk = (f) => !!f && f.inside && f.last && f.foot && f.position === "static" && f.onScreen && f.titleShown && f.leaveFirst;
@@ -3846,6 +3952,7 @@ const dlgLookOk = (l) => !!l && l.divider && l.leaveBorder && l.leaveText >= 4.5
 const barLook = () => ev(`(()=>{${LOOK_JS}const b=[...document.querySelectorAll(".draftbar")].find(e=>!e.hidden&&e.getBoundingClientRect().height>0);if(!b)return null;const bg=cs(b).backgroundColor,body=cs(document.body),go=b.querySelector(".draft-review"),n=b.querySelector(".draft-count");return {bg,fg:body.color,page:body.backgroundColor,prim,goBg:go&&cs(go).backgroundColor,goText:go&&ratio(cs(go).color,cs(go).backgroundColor),text:ratio(cs(b).color,bg),plain:[...b.querySelectorAll(".draft-discard")].map(p=>ratio(cs(p).color,bg)),count:n&&ratio(cs(n).color,cs(n).backgroundColor),edge:cs(b).boxShadow.includes("0px 0px 0px 1px")}})()`);
 const withAccent = (c) => ev(`(()=>{const r=document.documentElement;window.__acc=[r.style.getPropertyValue("--primary"),r.style.getPropertyValue("--on-primary")];r.style.setProperty("--primary","${c}");r.style.setProperty("--on-primary",onColor("${c}"))})()`);
 const restoreAccent = () => ev(`(()=>{const r=document.documentElement,a=window.__acc||["",""];[["--primary",a[0]],["--on-primary",a[1]]].forEach(([k,v])=>v?r.style.setProperty(k,v):r.style.removeProperty(k))})()`);
+if (runs("dialogs")) {
 /* 45 minutes, a value the helper doesn't hold at any point in the suite, so typing it is always a draft. */
 const typeRepeat = (v) => ev(`(()=>{const i=document.querySelector("#repeat-in");i.value="${v}";i.dispatchEvent(new Event("input",{bubbles:true}));i.blur()})()`);
 const DIALOGS = [
@@ -3883,6 +3990,7 @@ await send("Emulation.setEmulatedMedia", { features: [] });
 await phone(390, 844); await reset();
 
 // ---------- The bar pinned to the foot of the window: its own grey in both themes, the going-on button in the accent colour
+} if (runs("removal")) {
 const BARS = [
   ["wizard", async () => { await ev(`ui.screen="setup";openWizard("garden",[1,2]);render();window.scrollTo(0,0)`); await sleep(60); }],
   ["draft", async () => { await linkFromSetup("garden"); await tap('[data-lpick]:not([aria-disabled="true"])'); await sleep(60); }],
@@ -4057,17 +4165,6 @@ await cClick("[data-rapply]"); await sleep(80); await ev(`ui.guide=null;render()
 check("Remove: and the first zone is back on Overview", (await see("overview")).includes("Fresh start"));
 
 // ---------- Storage: setup is written by the backend, and survives restarts, power cuts and updates
-/* Reopening the panel builds a new frame, so the tests follow it to its new context. */
-async function refindFrame() {
-  await sleep(700);
-  for (const c of [...contexts].reverse()) {
-    const r = await rawSend("Runtime.evaluate", { expression: "window.self!==window.top && typeof ui==='object' && Array.isArray(zones)", returnByValue: true, contextId: c.id });
-    if (r.result && r.result.result && r.result.result.value === true) { frameContext = c.id; return; }
-  }
-};
-const onDisk = () => onHA(`JSON.parse(fakeHA.disk).zones.map(z=>z.name)`);
-const names = () => ev(`zones.map(z=>z.name)`);
-const reviewErrors = () => ev(`ui.review ? ui.review.errors : null`);
 const rename = async (name) => { await ev(`ui.review=null;ui.guard=null;renderModal();ui.mapw=null;openWizard(zones[0].id,[0]);ui.wiz.name=${JSON.stringify(name)};ui.screen="setup";render()`); await sleep(30); await cClick('[data-wiz="next"]'); };
 const rev0 = await ev(`configRevision`);
 await rename("Flower room"); await cClick("[data-rapply]"); await sleep(150);
@@ -4144,6 +4241,7 @@ await sideClick("/lovelace");
 check("Leaving: with nothing unsaved, the sidebar changes page without asking", (await haRoute()) === "/lovelace" && (await hostDialog()).open === false);
 await sideClick("/environment-control"); await refindFrame();
 
+}
 check("no script errors", exceptions.length === 0, exceptions);
 
 console.log(`\n${pass} passed, ${fail} failed`);
