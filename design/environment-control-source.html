@@ -985,9 +985,18 @@ const ZONE_STATE = { crit: "Critical", warn: "Outside ideal zone", ok: "Ideal", 
 const JUDGED = ["temperature", "humidity", "vpd"];
 const readingWord = (k) => (k === "vpd" ? M.vpd.label : M[k].label.toLowerCase());
 const STATE_TEST = { crit: (x) => x.startsWith("crit"), warn: (x) => x === "low" || x === "high", dead: (x) => x === "dead" };
-function zoneVerdict(z) {
+/* Overview's banners list the same causes the dot is judged on, so a red dot always has its line under Critical. A
+   sensor's problem that the zone's combined figure already has, or has worse the same way, is the zone's one problem
+   and is listed once, as the zone's. */
+const COVERS = { critlow: ["critlow", "low"], crithigh: ["crithigh", "high"], low: ["low"], high: ["high"], dead: ["dead"] };
+function zoneCauses(z) {
   const rows = JUDGED.map((k) => bandState(z, k));
   const own = countedEnv(z).map((s) => [s, JUDGED.map((k) => bandState(z, k, sensorValue(z, s, k) ?? null))]);
+  const causes = JUDGED.flatMap((k, i) => [{ k, st: rows[i], sensor: null }, ...own.map(([s, st]) => ({ k, st: st[i], sensor: s })).filter((c) => !(COVERS[rows[i]] || []).includes(c.st))]);
+  return { rows, own, causes };
+}
+function zoneVerdict(z) {
+  const { rows, own } = zoneCauses(z);
   const all = [...rows, ...own.flatMap(([, st]) => st)];
   const state = ["crit", "warn", "dead"].find((c) => all.some(STATE_TEST[c])) || (all.every((x) => x === "ok") ? "ok" : JUDGED.some((k) => z.now[k] !== null && z.now[k] !== undefined) ? "unset" : "dead");
   const word = ZONE_STATE[state];
@@ -1032,7 +1041,14 @@ function renderChrome() {}
 
 function renderOverview() {
   if (!zones.length) return `<div class="wrap"><div><h1>Overview</h1></div><section class="card"><h2>No zones yet</h2><p class="muted">Add a zone, then map its sensors and devices from Home Assistant.</p><div class="row"><button class="btn primary add" data-addzone>${icon("plus")}Add a zone</button></div></section></div>`;
-  const states = zones.filter((z) => envOf(z).length).flatMap((z) => ["temperature", "humidity", "vpd"].filter((k) => !["ok", "unset"].includes(bandState(z, k))).map((k) => [`${z.name} ${M[k].short} ${ISSUE[bandState(z, k)]}`, bandState(z, k).startsWith("crit"), z.id, k]));
+  /* A reading with no data is listed only for the zone's combined figure, as before the dot judged each sensor. With one
+     sensor the zone's figure is that sensor's, so naming it would only repeat the zone. */
+  const states = zones.filter((z) => envOf(z).length).flatMap((z) => {
+    const many = countedEnv(z).length > 1;
+    const lines = zoneCauses(z).causes.filter((c) => (c.sensor ? STATE_TEST.crit(c.st) || STATE_TEST.warn(c.st) : !["ok", "unset", "none"].includes(c.st)))
+      .map((c) => [`${z.name} ${c.sensor && many ? `${c.sensor.short || c.sensor.name} ` : ""}${M[c.k].short} ${ISSUE[c.st]}`, c.st.startsWith("crit"), z.id, c.k]);
+    return lines.filter((l, i) => lines.findIndex((m) => m[0] === l[0]) === i);
+  });
   const link = ([text, , id, k]) => `<button class="fixlink" data-go="zone" data-zone="${id}" data-gometric="${k}">${esc(text)} &rsaquo;</button>`;
   const group = (list, title, cls) => (list.length ? `<div class="notice ${cls}"><strong>${title}</strong>${list.map(link).join("")}</div>` : "");
   const judgedAny = zones.some((z) => targetsSet(targetsOf(z)) && envOf(z).length);
