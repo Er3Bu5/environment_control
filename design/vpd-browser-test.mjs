@@ -3186,6 +3186,11 @@ await evp(`saveConfig(()=>{zoneById("garden").virtual=[{id:"v-drain_tank",name:"
 await ev(`openWizard("garden");ui.wiz.step=3;ui.wiz.pick=null;render()`); await sleep(40);
 check("Placement: placing only places, with a way to Device identification for adding", (await ev(`!document.querySelector("#wiz-vname") && !!document.querySelector("[data-weditdevs]")`)) === true);
 check("Placement: the way to Device identification is a red button, so it stands out", (await ev(`(()=>{const b=document.querySelector("[data-weditdevs]"),p=document.createElement("i");p.style.background="var(--crit)";b.parentNode.appendChild(p);const same=getComputedStyle(b).backgroundColor===getComputedStyle(p).backgroundColor;p.remove();return same})()`)) === true);
+await ev(`openWizard("garden");ui.wiz.step=2;render()`); await sleep(40);
+// The stakeholder reads the grid across, then deep (#186), like the spacing line under it
+{ const row = await ev(`document.querySelector("#main [data-suggest]").closest(".row").textContent.replace(/\\s+/g," ")`), order = await ev(`[...document.querySelectorAll("#main .row [data-grid]")].map((b)=>b.dataset.grid).filter((g,k,a)=>a.indexOf(g)===k).join()`);
+  check("Units and labels: Columns comes before Rows, then Suggest a grid", order === "cols,rows" && /^Columns\s*-\s*\d+\s*\+\s*Rows\s*-\s*\d+\s*\+\s*Suggest a grid$/.test(row.trim()), `${order} | ${row}`); }
+await ev(`openWizard("garden");ui.wiz.step=3;ui.wiz.pick=null;render()`); await sleep(40);
 check("Placement: a virtual device from Device identification is listed with its type, needing a place", (await ev(`document.querySelector('[data-pick="v-drain_tank"]').textContent`)).includes("Drain tank Tank") && (await ev(`document.querySelector('[data-pick="v-drain_tank"]').textContent`)).includes("Needs placing"));
 await clickIt('[data-pick="v-drain_tank"]');
 check("Placement: it has to be placed before saving", (await nextOff()) === true && (await ev(`document.querySelector('.fixlink[data-pick]')?.textContent || ""`)).includes("Place Drain tank to save") && (await spotLabel("3,3")) === "Outside the wall, by unit 12", await spotLabel("3,3"));
