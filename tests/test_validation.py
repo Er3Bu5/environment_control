@@ -2,10 +2,16 @@
 
 import copy
 import re
+from types import SimpleNamespace
 
 import pytest
 
-from custom_components.environment_control.validation import InvalidConfig, unlink_removed_parents, validate_config
+from custom_components.environment_control.validation import (
+    InvalidConfig,
+    helper_number,
+    unlink_removed_parents,
+    validate_config,
+)
 
 
 def test_the_sample_room_is_valid(sample_config) -> None:
@@ -890,3 +896,31 @@ def test_a_stored_setup_with_limits_linked_in_an_unknown_shape_still_judges_the_
     validate_config(_tent([18, 19, 24, 26, 30]), before, _held({}))
     with pytest.raises(InvalidConfig, match=r"Day Temperature Low has to be between Min and Target"):
         validate_config(_tent([18, 17, 24, 26, 30]), before, _held({}))
+
+
+@pytest.mark.parametrize("state", [None, "unavailable", "unknown", "nan", "inf", "-inf", ""])
+def test_a_helper_with_no_number_to_give_holds_nothing(state) -> None:
+    assert helper_number(None if state is None else SimpleNamespace(state=state)) is None
+    assert helper_number(SimpleNamespace(state="21.5")) == 21.5
+
+
+def test_a_newly_linked_helper_with_no_number_is_judged_at_the_value_the_save_sends() -> None:
+    before = _tent([18, 20, 24, 26, 30])
+    c = _tent([18, 20, 24, 26, 30], {"min": "input_number.tent_day_min"})
+    validate_config(c, before, _held({}))
+    c["zones"][0]["bands"]["day"]["temperature"][1] = 17
+    with pytest.raises(InvalidConfig, match=r"Day Temperature Low has to be between Min and Target"):
+        validate_config(c, before, _held({}))
+
+
+def test_night_and_other_readings_are_judged_on_their_own_after_a_helper_drifted() -> None:
+    """Made-up numbers: the day temperature Min helper moved above the stored Low; edits elsewhere are judged alone."""
+    before = _tent([18, 20, 24, 26, 30], {"min": "input_number.tent_day_min"})
+    drifted = _held({"input_number.tent_day_min": 22})
+    c = copy.deepcopy(before)
+    c["zones"][0]["bands"]["night"]["temperature"] = [16, 17, 20, 22, 24]
+    c["zones"][0]["bands"]["day"]["humidity"] = [42, 50, 55, 60, 70]
+    validate_config(c, before, drifted)
+    c["zones"][0]["bands"]["night"]["temperature"] = [16, 21, 20, 22, 24]
+    with pytest.raises(InvalidConfig, match=r"^Zone: Tent's Night Temperature Low has to be between Min and Target\."):
+        validate_config(c, before, drifted)

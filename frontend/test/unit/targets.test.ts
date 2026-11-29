@@ -431,6 +431,14 @@ describe("limits in order", () => {
     expect(r.bands.day.temperature).toEqual(bands().day.temperature);
   });
 
+  it("stores nothing while a helper is unavailable, or once it comes back to the same number", () => {
+    for (const s of [at({ [MIN]: "unavailable", [MAX]: "unavailable" }), states]) {
+      const r = ordered(linked(), s);
+      expect(r.moved).toBe(false);
+      expect(r.bands).toEqual(bands());
+    }
+  });
+
   it("listens only to the helpers a zone's limits sit on", () => {
     expect([...limitEntities([linked()])].sort()).toEqual([MIN, MAX, NMIN, NMAX, TGT].sort());
     expect(limitEntities([here()]).size).toBe(0);
