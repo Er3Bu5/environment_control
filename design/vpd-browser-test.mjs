@@ -185,11 +185,15 @@ if (process.env.SMOKE) {
   if (autoSnap) for (const page of ["alert", "failsafe", "control"]) {
     const listed = new Set(Object.values(autoSnap.links).flat().filter((x) => onPage(x, page)).map((x) => x.entity));
     let shown = 0;
+    const own = {};
     for (const id of ["garden", "veg", "nursery", "breeding"]) {
       await go(`ui.autos=null;renderModal();ui.linkw=null;ui.screen="zone";ui.zone="${id}";render();openAutos("${id}","${page}")`);
-      const rows = await ev(`document.querySelectorAll("#modal [data-autorow]").length`), want = (autoSnap.links[id] || []).filter((x) => onPage(x, page) && owner[x.entity] === id).length;
-      shown += rows;
+      /* A linked zone also lists its parent's, read only under From Zone: those are the parent's, so they count there once. */
+      const r = await ev(`({rows:document.querySelectorAll("#modal [data-autorow]").length,parent:zoneById("${id}").parent||null,fromParent:document.querySelectorAll("#modal [data-fromzone] [data-autorow]").length})`);
+      const rows = r.rows - r.fromParent, want = (autoSnap.links[id] || []).filter((x) => onPage(x, page) && owner[x.entity] === id).length;
+      own[id] = rows; shown += rows;
       check(`${id}: the ${page} chip lists every one on its dashboard`, rows === want, [rows, want]);
+      if (r.parent) check(`${id}: the ${page} chip also lists every one of Zone: ${r.parent}'s, from it`, r.fromParent === own[r.parent], [r.fromParent, own[r.parent]]);
       if (id === "garden" && page === "alert") await shot("real-alerts");
     }
     check(`every ${page} on a dashboard is listed, in one zone`, shown === listed.size && listed.size > 0, [shown, listed.size]);
@@ -971,6 +975,11 @@ check("Activity: Try again then reads that day", same(ad.days, ["Today", "Yester
 await tap("[data-aclose]");
 await openAct(); await actIdle(); await ev(`ui.act.open={}`);
 check("Activity: opening it again starts from today", same((await actDlg()).days, ["Today"]));
+const actOnce = (await actDlg()).rows.length;
+await tap("[data-aclose]"); await onHA(`fakeHA.knobs.activityMs=2000`); await openAct(); await tap("[data-aclose]"); await openAct(); await onHA(`fakeHA.knobs.activityMs=400`);
+for (let n = 0; n < 40 && (await ev(`!!document.querySelector("#act-body .act-loading")`)); n++) await sleep(100);
+await sleep(2000); ad = await actDlg();
+check("Activity: closing and reopening it while a day is read shows that day once, each row once", same(ad.days, ["Today"]) && ad.rows.length === actOnce && (await ev(`document.querySelectorAll("#act-body .act-day").length`)) === 1, { days: ad.days, rows: ad.rows.length, once: actOnce });
 await key("Escape", 27);
 check("Activity: Escape shuts it", (await ev(`document.querySelector("#modal").hidden`)) === true && (await moreFocused()));
 const actShown = () => ev(`!!ui.aview && !document.querySelector("#modal").hidden && document.querySelector("#dlg-title").textContent==="Activity: Garden"`);
@@ -1398,6 +1407,25 @@ await tap(`[data-zmenu="${lastZone}"]`);
 const lastBox = await ev(`(()=>{const r=document.querySelector("#zmenu-${lastZone}").getBoundingClientRect();return {t:r.top,b:r.bottom,h:innerHeight}})()`);
 check("Menu: the last zone's menu still fits on screen", lastBox.t >= 0 && lastBox.b <= lastBox.h, lastBox);
 await key("Escape", 27);
+/* At 320 px a zone's row wraps, its button drops to the left, and a menu lined up with the button's right edge hung off
+   the screen (#103). Every zone's Setup menu, the zone's More and the page menu, from 320 px up. */
+{
+  const off = [];
+  const sideways = (sel, at) => ev(`(()=>{const b=document.querySelector('${sel}');b.click();const m=document.getElementById(b.getAttribute("aria-controls")),r=m.getBoundingClientRect(),w=document.documentElement.clientWidth,out=m.hidden||r.left<0||r.right>w?{at:"${at}",l:r.left,r:r.right,w}:null;b.click();return out})()`);
+  for (const w of [320, 340, 360, 390, 414, 480, 600, 768, 1024, 1280]) {
+    await phone(w, 800); await setupNow();
+    for (const id of await ev(`zones.map(z=>z.id)`)) off.push(await sideways(`[data-zmenu="${id}"]`, `${w} ${id}`));
+    off.push(await sideways(`[data-zmenu="nav"]`, `${w} nav`));
+    await ev(`ui.screen="zone";ui.zone="garden";render();window.scrollTo(0,0)`); await sleep(40);
+    off.push(await sideways(MORE, `${w} more`));
+  }
+  /* A menu left open while the window narrows is held inside it too, as the panel's is. */
+  await phone(1024, 800); await setupNow(); await ev(`document.querySelector('[data-zmenu="garden"]').click()`);
+  await phone(320, 800); await sleep(80);
+  off.push(await ev(`(()=>{const m=document.getElementById("zmenu-garden"),r=m.getBoundingClientRect(),w=document.documentElement.clientWidth,out=m.hidden||r.left<8||r.right>w-8?{at:"1024 to 320 garden",l:r.left,r:r.right,w}:null;closeMenus();return out})()`));
+  check("Menu: every menu opens inside the screen from 320 px up (#103)", off.every((x) => !x), off.filter(Boolean));
+  await phone(390, 844); await setupNow();
+}
 await tap('[data-zmenu="veg"]'); await tap('#zmenu-veg [data-details]');
 check("Menu: a step in it opens that step for its zone", (await ev(`!!ui.wiz && ui.wiz.id==="veg" && ui.wiz.step===0`)) === true, await ev(`ui.wiz && [ui.wiz.id, ui.wiz.step]`));
 await setupNow();
@@ -1934,12 +1962,31 @@ await ev(`ui.screen="zone";ui.zone=zones[0].id;render()`); await sleep(60); awai
 await phone(390, 844); await reset(); await sleep(60);
 const parts = await ev(`(()=>{const t=document.querySelector("#main .zone-card .track"),box=(c)=>{const e=t.querySelector(c),r=e.getBoundingClientRect();return {l:r.left,r:r.right,bg:getComputedStyle(e).backgroundColor}};return {c:box(".bandc"),g:box(".bandr"),n:box(".bandi"),green:getComputedStyle(document.documentElement).getPropertyValue("--tnom"),w:{left:t.getBoundingClientRect().left,right:t.getBoundingClientRect().right}}})()`);
 check("Track: red runs the full width", Math.abs(parts.c.l - parts.w.left) < 1 && Math.abs(parts.c.r - parts.w.right) < 1, parts);
-check("Track: grey sits inside the red, with red showing both ends", parts.g.l > parts.c.l && parts.g.r < parts.c.r, parts);
-check("Track: green sits inside the grey", parts.n.l >= parts.g.l && parts.n.r <= parts.g.r, parts);
-check("Track: green, grey and red are three different colours", new Set([parts.c.bg, parts.g.bg, parts.n.bg]).size === 3, parts);
+check("Track: yellow sits inside the red, with red showing both ends", parts.g.l > parts.c.l && parts.g.r < parts.c.r, parts);
+check("Track: green sits inside the yellow", parts.n.l >= parts.g.l && parts.n.r <= parts.g.r, parts);
+check("Track: green, yellow and red are three different colours", new Set([parts.c.bg, parts.g.bg, parts.n.bg]).size === 3, parts);
 check("Track: green is green", (() => { const [r, g, b] = parts.n.bg.match(/\d+/g).map(Number); return g > r && g > b; })(), parts.n.bg);
 check("Track: red is red", (() => { const [r, g, b] = parts.c.bg.match(/\d+/g).map(Number); return r > g && r > b; })(), parts.c.bg);
-check("Track: grey is grey", (() => { const [r, g, b] = parts.g.bg.match(/\d+/g).map(Number); return r === g && g === b; })(), parts.g.bg);
+/* #192: the bar takes the traffic light colours, read off the tokens in both themes so a retuned token can't split them. */
+for (const theme of ["light", "dark"]) {
+  const tc = await ev(`(()=>{const r=document.documentElement,was=r.dataset.theme;r.dataset.theme="${theme}";const t=document.querySelector("#main .zone-card .track"),bg=(e)=>getComputedStyle(e).backgroundColor,p=document.createElement("i");document.body.append(p);const tok=(v)=>(p.style.background="var("+v+")",bg(p));const o={c:bg(t.querySelector(".bandc")),g:bg(t.querySelector(".bandr")),n:bg(t.querySelector(".bandi")),crit:tok("--tcrit"),warn:tok("--warn"),nom:tok("--tnom")};p.remove();if(was)r.dataset.theme=was;else delete r.dataset.theme;return o})()`);
+  check(`Track, ${theme}: red, yellow and green are the critical, warning and ideal tokens`, tc.c === tc.crit && tc.g === tc.warn && tc.n === tc.nom && tc.warn !== tc.crit && tc.warn !== tc.nom, tc);
+}
+const zoneBars = await ev(`(()=>{ui.screen="zone";ui.zone=zones[0].id;render();const p=document.createElement("i");document.body.append(p);p.style.background="var(--warn)";const w=getComputedStyle(p).backgroundColor;p.remove();const g=[...document.querySelectorAll("#main .track:not(.unset) .bandr")].map((e)=>getComputedStyle(e).backgroundColor);ui.screen="overview";render();return {w,g}})()`);
+check("Track: the zone page's tiles draw the same yellow", zoneBars.g.length === 3 && zoneBars.g.every((c) => c === zoneBars.w), zoneBars);
+/* #192: Low and High pills and the track's marker take the row's traffic light colour too, read off the tokens on
+   Overview and every zone page (tiles and controls), in both themes, with Home Assistant's card and text colours for each as the leaf checks set them. */
+for (const theme of ["light", "dark"]) {
+  const lit = await ev(`(()=>{const r=document.documentElement,was=r.dataset.theme,css=r.style.cssText;r.dataset.theme="${theme}";Object.entries(${JSON.stringify(LEAF_THEMES[theme])}).forEach(([k,v])=>r.style.setProperty("--"+k,v));const p=document.createElement("i");document.body.append(p);const tok=(v)=>(p.style.background=v,getComputedStyle(p).backgroundColor);const t={warn:tok("var(--warn)"),tint:tok("color-mix(in srgb, var(--warn) 22%, var(--card))"),ok:tok("var(--ok)"),crit:tok("var(--crit)"),nom:tok("var(--tnom)")};p.remove();const lum=(c)=>{const [a,b,d]=c.match(/[0-9.]+/g).slice(0,3).map(Number).map((n)=>{if(!c.startsWith("color("))n/=255;return n<=0.03928?n/12.92:((n+0.055)/1.055)**2.4});return 0.2126*a+0.7152*b+0.0722*d};const pills=[],dots=[];const grab=(where)=>{for(const e of document.querySelectorAll("#main .pill.ok, #main .pill.low, #main .pill.high, #main .pill.critlow, #main .pill.crithigh")){if(!["Ideal","Low","High","Critical"].includes(e.textContent))continue;const cs=getComputedStyle(e),l1=lum(cs.color),l2=lum(cs.backgroundColor.startsWith("rgba(0, 0, 0, 0)")?getComputedStyle(document.body).backgroundColor:cs.backgroundColor);pills.push({where,s:e.className.split(" ")[1],c:cs.color,bg:cs.backgroundColor,bd:cs.borderTopColor,cr:(Math.max(l1,l2)+0.05)/(Math.min(l1,l2)+0.05)})}for(const e of document.querySelectorAll("#main .track .dot"))dots.push({where,s:e.className.split(" ")[1],bg:getComputedStyle(e).backgroundColor,ring:getComputedStyle(e).borderTopColor,rw:getComputedStyle(e).borderTopWidth})};ui.screen="overview";render();grab("overview");for(const z of zones){ui.screen="zone";ui.zone=z.id;render();grab(z.id)}ui.screen="overview";render();const card=getComputedStyle(document.querySelector("#main .zone-card")).backgroundColor;if(was)r.dataset.theme=was;else delete r.dataset.theme;r.style.cssText=css;return {t,pills,dots,card}})()`);
+  const want = { ok: lit.t.nom, low: lit.t.warn, high: lit.t.warn, critlow: lit.t.crit, crithigh: lit.t.crit };
+  const warnPills = lit.pills.filter((x) => x.s === "low" || x.s === "high");
+  check(`Pills, ${theme}: Low and High are drawn in the warning token, as the state dot's amber`, warnPills.length > 0 && warnPills.every((x) => x.bd === lit.t.warn && x.bg === lit.t.tint), { t: lit.t, warnPills });
+  check(`Pills, ${theme}: the text on a Low or High pill reads clearly on its fill`, warnPills.length > 0 && warnPills.every((x) => x.cr >= 4.5), warnPills.map((x) => x.cr));
+  check(`Pills, ${theme}: Ideal stays the ideal token and Critical the critical one`, lit.pills.some((x) => x.s === "ok") && lit.pills.some((x) => x.s.startsWith("crit")) && lit.pills.every((x) => (x.s === "ok" ? x.c === lit.t.ok : x.s.startsWith("crit") ? x.bg === lit.t.crit : true)), lit.pills.filter((x) => x.s === "ok" || x.s.startsWith("crit")));
+  const seen = new Set(lit.dots.map((x) => want[x.s] && (x.s.startsWith("crit") ? "crit" : x.s === "ok" ? "ok" : "warn")));
+  check(`Marker, ${theme}: the marker takes its row's state colour, ideal, warning and critical alike`, ["ok", "warn", "crit"].every((k) => seen.has(k)) && lit.dots.filter((x) => want[x.s]).every((x) => x.bg === want[x.s]), { want, dots: lit.dots });
+  check(`Marker, ${theme}: a ring in the card's colour keeps it apart from the band it sits on`, lit.dots.length > 0 && lit.dots.every((x) => x.ring === lit.card && parseFloat(x.rw) >= 2), lit.dots.slice(0, 3));
+}
 const dotAt = await ev(`(()=>{const z=zones[0],out=[];for(const k of ["temperature","humidity","vpd"]){const [mn,,,,mx]=z.bands[period(z)][k],pad=(mx-mn)*0.35,a=mn-pad,b=mx+pad;out.push([z.now[k],parseFloat(track(z,k).match(/class="dot[^"]*" style="left:([0-9.]+)%/)[1]),((z.now[k]-a)/(b-a))*100])}return out})()`);
 check("Track: each dot sits at the zone's combined reading", dotAt.every(([, got, wanted]) => Math.abs(got - wanted) < 0.01), dotAt);
 const overview = await ev(`(()=>{const c=document.querySelector("#main .zone-card");return {text:c.textContent,rows:c.querySelectorAll(".mrow").length,tracks:c.querySelectorAll(".track").length}})()`);
@@ -2045,6 +2092,12 @@ check("Zone: a step can wait, and that's saved too", (await onHA(`JSON.parse(fak
 await cClick("[data-gfinish]");
 check("Zone: Finish for now lands on the zone, which says what's left", (await ev(`ui.screen==="zone" && ui.zone==="${newId}" && !ui.guide`)) === true && (await ev(`document.querySelector("#main [data-guide]").textContent`)).includes("Device identification, Zone layout, Device placement, Sensor Calibration, Targets, day and night"), await ev(`document.querySelector("#main [data-guide]")?.textContent`));
 check("Zone: its page shows the description, as text", (await ev(`document.querySelector("#main .zdesc")?.textContent`)) === "Flowering tent <b>bold</b>" && (await ev(`!document.querySelector("#main .zdesc b")`)) === true);
+await ev(`ui.mapw=null;ui.screen="overview";render()`); await sleep(90);
+{ const o = await ev(`(()=>{const c=document.querySelector('#main .zone-card[data-zone="${newId}"]'),after=(k)=>k.querySelector(".card-head").nextElementSibling.getBoundingClientRect().top,ct=c.getBoundingClientRect().top,n=[...document.querySelectorAll("#main .cards.zones .zone-card")].find(k=>k!==c&&Math.abs(k.getBoundingClientRect().top-ct)<1);return {text:c.textContent.includes("Flowering tent"),level:n?Math.abs((after(c)-ct)-(after(n)-n.getBoundingClientRect().top))<1:null};})()`);
+  check("Overview: a zone's card leaves its description out, and its rows stay level with its neighbour's", o.text === false && o.level !== false, o); }
+await ev(`ui.screen="setup";render()`); await sleep(40); await ev(`document.querySelector('[data-details="${newId}"]').click()`); await sleep(40);
+check("Zone: Zone details still shows the description to edit", (await ev(`document.querySelector("#wiz-desc").value`)) === "Flowering tent <b>bold</b>");
+await ev(`ui.wiz=null;ui.screen="zone";ui.zone="${newId}";render()`); await sleep(40);
 const newScreens = [];
 for (const [e, name] of [[`ui.mapw=null;ui.screen="overview";render()`, "overview"], [`ui.screen="zone";ui.zone="${newId}";render()`, "zone"], [`ui.screen="devices";render()`, "devices"], [`ui.screen="setup";render()`, "setup"], [`openVpd("${newId}");render()`, "targets"], [`ui.vpdw=null;ui.td=null;ui.sched=null;render()`, "setup again"]]) {
   await ev(e); await sleep(60);
@@ -2576,7 +2629,8 @@ check("Chart: Min stays the whole window's", (await ev(`document.querySelector('
 await shot("chart-hover-phone");
 await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: chartBox.x + 4, y: chartBox.y + chartBox.h + 80 }); await sleep(80);
 check("Chart: leaving goes back to now", (await ev(`document.querySelector("#cs-at").textContent`)) === "Now" && (await ev(`document.querySelector("#cs-v0").textContent`)) === nowText && (await ev(`!document.querySelector("#chart-hover line")`)) === true);
-await ev(`document.querySelector("#chart svg").focus({preventScroll:true})`); await key("ArrowLeft", 37); await key("ArrowLeft", 37); await sleep(40);
+/* Newer Chromium ignores focus() from inside the sandboxed frame until the frame has had a real tap, so tap beside the chart first, as a person would before reaching it. */
+await tap("#chart-note"); await ev(`document.querySelector("#chart svg").focus({preventScroll:true})`); await key("ArrowLeft", 37); await key("ArrowLeft", 37); await sleep(40);
 check("Chart: the arrow keys read it too", (await ev(`chartNow.at===chartNow.n-2`)) === true, await ev(`chartNow.at`));
 await key("Escape", 27); await sleep(40);
 check("Chart: Escape goes back to now", (await ev(`chartNow.at===null`)) === true);
@@ -2597,6 +2651,57 @@ for (const [w, h] of [[390, 844], [320, 640]]) {
   check(`Chart ${w}px: no sideways scroll on 7d`, await ev(`document.documentElement.scrollWidth<=innerWidth`), await ev(`document.documentElement.scrollWidth`));
 }
 await phone(390, 844); await ev(`ui.range=24;ui.metric="vpd";render();document.querySelector("#chart").scrollIntoView({block:"start"})`); await shot("chart-phone");
+/* #148: the bands are drawn as the limits were, stepping where one changed and at lights on and off. Garden's day Max went
+   28.5 to 28 at 09:30, its day Low 23 to 24 at 11:00, its day target was gone from 10:00 to 15:30 yesterday, and Low and
+   High are known only from 31 Oct 08:00. The chart's now is 14:20, chart minutes count from today's midnight. */
+{
+await onHA(`fakeHA.historyCalls=[];window.histAsked=[];if(!window.histHooked){window.histHooked=true;addEventListener("message",(e)=>{if(e.data&&e.data.type==="history")window.histAsked.push(e.data)})}`);
+await ev(`window.forgetLimits&&forgetLimits();ui.metric="temperature";ui.range=24;render()`); await sleep(250);
+/* The band's or line's outline as points, the first subpath's top edge for a band (to the plot's right end), every subpath for a line. */
+const edge = (band, all) => ev(`(()=>{const p=document.querySelector('#chart path[data-band="${band}"]');if(!p)return null;const c=chartNow,right=c.L+c.PW,subs=[];let x=0,y=0,cur=null;
+  for(const [,k,a,b] of p.getAttribute("d").matchAll(/([MHVZ])([-\\d.]*)\\s*([-\\d.]*)/g)){if(k==="Z"){cur=null;continue;}if(k==="M"){x=+a;y=+b;subs.push(cur=[]);}else if(k==="H")x=+a;else y=+a;cur.push([x,y]);}
+  if(${!!all})return subs;const top=[];for(const q of subs[0]){top.push(q);if(q[0]>=right-0.01)break;}return top;})()`);
+const at = (t, v) => ev(`chartNow.XT?[chartNow.XT(${t}),chartNow.Y(${v})]:[NaN,NaN]`);
+/* A vertical in the edge at about x, from the y before to the y after. */
+const stepAt = (pts, x, y0, y1) => !!pts && pts.some((q, i) => i > 0 && Math.abs(q[0] - x) <= 2 && Math.abs(pts[i - 1][0] - q[0]) < 0.01 && Math.abs(pts[i - 1][1] - y0) < 0.6 && Math.abs(q[1] - y1) < 0.6);
+const asked = await onHA(`window.histAsked.map(m=>({keys:Object.keys(m).sort().join(),zone:m.zone,metric:m.metric,hours:m.hours}))`), toHA = await onHA(`(fakeHA.historyCalls||[]).map(m=>Object.keys(m).sort().join())`);
+check("Limits: the chart asks for a zone, a metric and a range, and never an entity", asked.length > 0 && asked.every((m) => m.keys === "hours,metric,req,type,v,zone" && m.zone === "garden" && m.metric === "temperature" && m.hours === 24) && toHA.length > 0 && toHA.every((k) => k === "hours,metric,type,zone"), { asked, toHA });
+let top = await edge("range"), [xMax, yOld] = await at(570, 28.5), [, yNew] = await at(570, 28);
+check("Limits 24h: the Max edge steps from 28.5 to 28 at 09:30, where the helper changed", stepAt(top, xMax, yOld, yNew), { xMax, yOld, yNew, top });
+const [xOff, yDay] = await at(-300, 28.5), [, yNight] = await at(-300, 26), [xOn] = await at(420, 28.5);
+check("Limits 24h: at lights off it steps to the night Max, and at lights on back to the day's", stepAt(top, xOff, yDay, yNight) && stepAt(top, xOn, yNight, yDay), { xOff, xOn, yDay, yNight, top });
+const ideal = await edge("ideal"), [, yHi] = await at(660, 27);
+check("Limits 24h: the ideal band's High holds through the Low change", !!ideal && ideal.filter((q) => q[0] > xOn + 1).every((q) => Math.abs(q[1] - yHi) < 0.6), ideal);
+let tg = await edge("target", true);
+check("Limits 24h: the target starts at 15:30 yesterday, where it was set again after being removed", !!tg && tg.length === 1 && Math.abs(tg[0][0][0] - (await at(-510, 25))[0]) <= 2, tg && tg.map((r) => r[0]));
+check("Limits 24h: Limits before 31 Oct aren't in this range, so the key says nothing about them", (await ev(`!document.querySelector("#chart-kf")`)) === true);
+await rangeBtn(72); await sleep(250);
+tg = await edge("target", true);
+check("Limits 72h: a gap in the target from 10:00 to 15:30 yesterday, while it was removed", !!tg && tg.length === 2 && Math.abs(tg[0][tg[0].length - 1][0] - (await at(-840, 25))[0]) <= 2 && Math.abs(tg[1][0][0] - (await at(-510, 25))[0]) <= 2, tg && tg.map((r) => [r[0], r[r.length - 1]]));
+await rangeBtn(168); await sleep(250);
+check("Limits 7d: the key says Low and High before 31 Oct 08:00 are shown as they are now", (await ev(`(document.querySelector("#chart-kf")||{}).textContent`)) === "Limits before Sat 31 08:00 are shown as they are now.", await ev(`document.querySelector("#chart-key").textContent`));
+top = await edge("range");
+check("Limits 7d: Max steps from 29 to 28.5 at 10:00 on 31 Oct", stepAt(top, (await at(-3*1440 + 600, 29))[0], (await at(0, 29))[1], (await at(0, 28.5))[1]), top && top.length);
+check("Limits 7d: one step per change or switch, no more", !!top && top.length < 60, top && top.length);
+const unknown = await ev(`(()=>{const v=(x)=>[[0,x]],side={min:v(20),low:v(22),target:v(null),high:v(26),max:v(28)},r=readLimits({day:side,night:side,period:[[0,"day"],[3600,null]],known_from:null},6);return r&&limitSteps(r,NOW-360,NOW).map(s=>[s.p,s.vals[4]])})()`);
+check("Limits: a stretch where day or night isn't known draws no band", JSON.stringify(unknown) === JSON.stringify([["day", 28], [null, null]]), unknown);
+await rangeBtn(6); await sleep(250);
+check("Limits 6h: no key line, Low and High are known for all of it", (await ev(`!document.querySelector("#chart-kf")`)) === true, await ev(`document.querySelector("#chart-key").textContent`));
+/* Veg has no recorded changes: flat at its limits now, stepping only at lights on (16:00) and off (10:00), across midnight. */
+await ev(`ui.zone="veg";ui.range=24;render()`); await sleep(250);
+top = await edge("range");
+const vy = await ev(`[chartNow.Y(28),chartNow.Y(25)]`), vOff = (await at(600, 28))[0], vOn = (await at(-480, 28))[0];
+check("Limits: a zone with no changes is flat at its Max now, day and night", !!top && top.every((q) => Math.abs(q[1] - vy[0]) < 0.6 || Math.abs(q[1] - vy[1]) < 0.6), { vy, top });
+check("Limits: and steps only where its lights went on and off, across midnight", stepAt(top, vOn, vy[1], vy[0]) && stepAt(top, vOff, vy[0], vy[1]) && top.length === 6, { vOn, vOff, top });
+check("Limits: with no key line", (await ev(`!document.querySelector("#chart-kf")`)) === true);
+/* A linked zone that shares one of Garden's sensors is held to Garden's targets, so it asks for and draws Garden's limits. */
+await onHA(`window.histAsked=[]`);
+await ev(`(()=>{const g=zoneById("garden");zones.push({...JSON.parse(JSON.stringify(g)),id:"bench",name:"Bench",parent:"garden",sensors:[JSON.parse(JSON.stringify(g.sensors[0]))],bands:JSON.parse(JSON.stringify(zoneById("veg").bands))});window.forgetLimits&&forgetLimits();ui.zone="bench";render()})()`); await sleep(250);
+top = await edge("range"); [xMax, yOld] = await at(570, 28.5); [, yNew] = await at(570, 28);
+check("Limits: a linked zone sharing a sensor draws its parent's Max step", stepAt(top, xMax, yOld, yNew), top);
+check("Limits: having asked for the parent's limits", (await onHA(`window.histAsked.some(m=>m.zone==="garden"&&m.metric==="temperature")`)) === true, await onHA(`window.histAsked.map(m=>m.zone)`));
+await ev(`zones.splice(zones.findIndex(z=>z.id==="bench"),1);ui.zone="garden";ui.range=24;ui.metric="vpd";render()`); await sleep(100);
+}
 /* The stakeholder, #104: the plot sits evenly in the card, with no more room left of the axis numbers than they need. */
 const chartInsets = () => ev(`(()=>{const svg=document.querySelector("#chart svg"),card=svg.closest(".card"),cs=getComputedStyle(card),cr=card.getBoundingClientRect();
   const inL=cr.left+parseFloat(cs.paddingLeft)+parseFloat(cs.borderLeftWidth),inR=cr.right-parseFloat(cs.paddingRight)-parseFloat(cs.borderRightWidth);
@@ -3163,6 +3268,7 @@ await ev(`ui.wiz=null;render()`); await evp(`saveConfig(()=>{delete zoneById("ga
 await evp(`saveConfig(()=>{zoneById("garden").virtual=[{id:"v-drain_tank",name:"Drain tank",type:"Tank"}]})`); await sleep(60);
 await ev(`openWizard("garden");ui.wiz.step=3;ui.wiz.pick=null;render()`); await sleep(40);
 check("Placement: placing only places, with a way to Device identification for adding", (await ev(`!document.querySelector("#wiz-vname") && !!document.querySelector("[data-weditdevs]")`)) === true);
+check("Placement: the way to Device identification is a red button, so it stands out", (await ev(`(()=>{const b=document.querySelector("[data-weditdevs]"),p=document.createElement("i");p.style.background="var(--crit)";b.parentNode.appendChild(p);const same=getComputedStyle(b).backgroundColor===getComputedStyle(p).backgroundColor;p.remove();return same})()`)) === true);
 check("Placement: a virtual device from Device identification is listed with its type, needing a place", (await ev(`document.querySelector('[data-pick="v-drain_tank"]').textContent`)).includes("Drain tank Tank") && (await ev(`document.querySelector('[data-pick="v-drain_tank"]').textContent`)).includes("Needs placing"));
 await clickIt('[data-pick="v-drain_tank"]');
 check("Placement: it has to be placed before saving", (await nextOff()) === true && (await ev(`document.querySelector('.fixlink[data-pick]')?.textContent || ""`)).includes("Place Drain tank to save") && (await spotLabel("3,3")) === "Outside the wall, by unit 12", await spotLabel("3,3"));
@@ -3456,7 +3562,7 @@ const gardenLeft = await ev(`JSON.stringify(zoneById("garden").sensors.find(s=>s
 await evp(`saveConfig(()=>{zoneById("${bench}").sensors=[{...JSON.parse(${JSON.stringify(gardenLeft)}),pos:null}]})`); await sleep(100);
 check("Linked: it shares Garden's left environment sensor", (await diskZone(bench)).sensors.some((s) => s.id === "g-left"));
 await ev(`ui.guide=null;ui.screen="zone";ui.zone="${bench}";ui.metric="temperature";ui.range=24;render();window.scrollTo(0,0)`); await sleep(80);
-const benchTile = await ev(`(()=>{const t=[...document.querySelectorAll("#main .tile")].find(x=>x.querySelector(".name").textContent==="Temperature");return {range:[...t.querySelectorAll(".range b")].map(b=>b.textContent),pill:t.querySelector(".pill")?.textContent||"",bands:document.querySelectorAll('#chart rect[fill="var(--band)"]').length}})()`);
+const benchTile = await ev(`(()=>{const t=[...document.querySelectorAll("#main .tile")].find(x=>x.querySelector(".name").textContent==="Temperature");return {range:[...t.querySelectorAll(".range b")].map(b=>b.textContent),pill:t.querySelector(".pill")?.textContent||"",bands:document.querySelectorAll('#chart [fill="var(--band)"]').length}})()`);
 const gardenRange = await ev(`zoneById("garden").bands[period(zoneById("${bench}"))].temperature.map(v=>v===null?"-":String(v))`);
 check("Linked: its tiles judge its readings against Garden's targets, and its History draws Garden's bands", same(benchTile.range, gardenRange) && benchTile.pill !== "No targets yet" && benchTile.bands > 0, [benchTile, gardenRange]);
 const benchCard = await ev(`(()=>{ui.screen="overview";render();const c=[...document.querySelectorAll("#main .zone-card")].find(x=>x.querySelector("h2").textContent==="Bench");const r=c.querySelector(".mrow");return {unset:!!r.querySelector(".track.unset"),pill:r.querySelector(".pillcell").textContent,own:bandState(zoneById("${bench}"),"temperature")}})()`);

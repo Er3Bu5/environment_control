@@ -2,6 +2,8 @@
 time, with causes put in words and repeated runs collapsed."""
 
 import asyncio
+import gc
+import threading
 import time
 from datetime import timedelta
 
@@ -295,15 +297,20 @@ async def test_without_the_logbook_activity_says_so(hass, hass_ws_client) -> Non
     assert r["error"]["code"] == "no_logbook"
 
 
-async def test_a_slow_logbook_gives_a_clear_error(room, monkeypatch) -> None:
+async def test_a_slow_logbook_gives_a_clear_error(room, hass, monkeypatch) -> None:
     def slow(*_args):
         time.sleep(0.5)
         return [], []
 
+    monkeypatch.setattr(activity, "SLICE_HOURS", 25)
     monkeypatch.setattr(activity, "QUERY_TIMEOUT_S", 0.05)
     monkeypatch.setattr(activity, "_read", slow)
     r = await _activity(room, **_day())
+    read = hass.data[activity._READ]
     assert r["error"] == {"code": "timeout", "message": "Home Assistant's logbook took too long to answer. Try again."}
+    # The test's recorder shuts its database threads down before Home Assistant stops and cancels the read, so a
+    # read left going would go on to ask a closed pool for its sensor slice.
+    await read.task
 
 
 @pytest.mark.parametrize(
@@ -478,7 +485,51 @@ async def test_a_read_that_fails_with_nobody_waiting_is_logged(room, monkeypatch
     monkeypatch.setattr(activity, "SLICE_HOURS", 25)
     monkeypatch.setattr(activity, "QUERY_TIMEOUT_S", 0.05)
     monkeypatch.setattr(activity, "_read", failing)
-    assert (await _activity(room, **_day()))["error"]["code"] == "timeout"
-    await asyncio.sleep(0.4)
+    loop = asyncio.get_running_loop()
+    reported = []
+    previous = loop.get_exception_handler()
+    loop.set_exception_handler(lambda _loop, context: reported.append(context))
+    try:
+        assert (await _activity(room, **_day()))["error"]["code"] == "timeout"
+        await asyncio.sleep(0.4)
+    finally:
+        loop.set_exception_handler(previous)
     failed = [r for r in caplog.records if r.name == activity.__name__ and r.levelname == "ERROR"]
     assert len(failed) == 1 and failed[0].exc_info[0] is RuntimeError
+    # Logged once, by the integration: not reported to the loop as well, as a shielded task's failure is on some
+    # Python 3.14 releases.
+    assert [c["message"] for c in reported] == []
+
+
+async def test_a_read_that_fails_as_its_only_caller_is_cancelled_is_logged(room, hass, monkeypatch, caplog) -> None:
+    failing_now = threading.Event()
+
+    def failing(*_args):
+        failing_now.wait(5)
+        raise RuntimeError("database gone")
+
+    monkeypatch.setattr(activity, "SLICE_HOURS", 25)
+    monkeypatch.setattr(activity, "_read", failing)
+    msg = _day()
+    zone = activity.zone_entities(ROOM, "garden")
+    caller = hass.async_create_task(activity.async_activity(hass, "garden", zone, msg["start"], msg["end"]))
+    await asyncio.sleep(0.05)
+    read = hass.data[activity._READ]
+    # The websocket command cancelled (its connection closing) after the read failed but before it woke to see why.
+    read.task.add_done_callback(lambda _task: caller.cancel())
+    loop = asyncio.get_running_loop()
+    reported = []
+    previous = loop.get_exception_handler()
+    loop.set_exception_handler(lambda _loop, context: reported.append(context))
+    try:
+        failing_now.set()
+        with pytest.raises(asyncio.CancelledError):
+            await caller
+        await asyncio.wait({read.task})
+        del read
+        gc.collect()
+    finally:
+        loop.set_exception_handler(previous)
+    failed = [r for r in caplog.records if r.name == activity.__name__ and r.levelname == "ERROR"]
+    assert len(failed) == 1 and failed[0].exc_info[0] is RuntimeError
+    assert [c["message"] for c in reported] == []

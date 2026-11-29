@@ -229,6 +229,28 @@ export const styles = css`
   /* What a dialog lists keeps its own height and the list scrolls, rather than each part being squeezed and cut short. */
   .review-scroll > * { flex: none; }
   .review-list { border: 1px solid var(--line); border-radius: 8px; }
+  /* Activity, as the mock lays it out. The heading and chips stay put and only the days scroll, however long a day runs. */
+  .act { display: flex; flex-direction: column; }
+  .act-row { display: grid; grid-template-columns: 46px 36px minmax(0, 1fr); gap: 10px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); outline: none; }
+  .act-row:first-child { border-top: 0; }
+  .act-time { font-size: 13px; color: var(--muted); }
+  .act-text { font-size: 14px; }
+  .act-by { font-size: 12px; color: var(--muted); }
+  .dialog > .seg { flex: none; }
+  .act-day h3 { margin: 4px 0 2px; font-size: 13px; font-weight: 600; color: var(--muted); outline: none; }
+  .act-day + .act-day, .act-day + .act-earlier, .act-day + #act-end, .act-day + #act-error, .act-day + .act-loading { margin-top: 6px; }
+  .act-earlier { align-self: flex-start; }
+  .act-loading { outline: none; }
+  /* Unavailable isn't on or off, so it reads as its own thing: a dashed rule and the faded colour sensors use when they go quiet. */
+  .act-row.unavail .act-text, .act-part.unavail span { color: var(--dead); }
+  /* The rule takes its room from the time column, so the icon and text stay in line with the rows around it. */
+  .act-row.unavail { border-left: 3px dashed var(--dead); padding-left: 8px; grid-template-columns: 35px 36px minmax(0, 1fr); }
+  .act-open { display: flex; align-items: center; gap: 6px; width: 100%; padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; min-height: 24px; }
+  .act-chev svg { width: 16px; height: 16px; fill: var(--muted); transition: transform .15s; }
+  .act-open[aria-expanded="true"] .act-chev svg { transform: rotate(180deg); }
+  .act-parts { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+  .act-part { display: flex; align-items: center; gap: 8px; }
+  .act-part .ic { width: 24px; height: 24px; }
   .review-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; padding: 8px 10px; font-size: 14px; }
   .review-row + .review-row { border-top: 1px solid var(--line); }
   .review-row strong { font-weight: 400; }
