@@ -662,31 +662,21 @@ def test_a_family_may_share_sensors_and_any_zones_devices(sample_config, name) -
     validate_config(_bad(sample_config, ALLOWED[name]), _room(sample_config))
 
 
-def _two_linked_to_veg(sample_config):
-    """A setup stored before links were one to one (#189): Bench and Nursery both linked to Veg."""
+def test_a_first_setup_with_two_zones_linked_to_one_parent_is_refused(sample_config) -> None:
+    c = _room(sample_config)
+    _bench(c, "veg")
+    with pytest.raises(InvalidConfig, match=f"^{re.escape(ONE_LINK)}$"):
+        validate_config(c)
+
+
+def test_a_stored_setup_with_two_zones_linked_to_one_parent_is_refused_whatever_the_save_changes(sample_config) -> None:
     stored = _room(sample_config)
     _bench(stored, "veg")
-    return stored
-
-
-def test_a_setup_stored_with_two_zones_linked_to_one_parent_saves_while_its_links_are_left_alone(sample_config) -> None:
-    stored = _two_linked_to_veg(sample_config)
-    c = copy.deepcopy(stored)
-    _zone(c, "garden")["name"] = "Flower"
-    validate_config(c, stored)
-    # Sharing inside that family is still sharing inside one family.
-    _zone(c, "nursery")["sensors"].append(_sensor(c, "veg", "v-env"))
-    for zid, sid in (("veg", "v-env"), ("nursery", "n-env")):
-        _zone(c, "bench")["sensors"].append({k: v for k, v in _sensor(c, zid, sid).items() if k != "pos"})
-    validate_config(c, stored)
-
-
-def test_a_setup_stored_with_two_zones_linked_to_one_parent_takes_no_third(sample_config) -> None:
-    stored = _two_linked_to_veg(sample_config)
-    c = copy.deepcopy(stored)
-    _zone(c, "garden")["parent"] = "veg"
-    with pytest.raises(InvalidConfig, match=f"^{re.escape(ONE_LINK)}$"):
-        validate_config(c, stored)
+    renamed = copy.deepcopy(stored)
+    _zone(renamed, "garden")["name"] = "Flower"
+    for c in (renamed, copy.deepcopy(stored)):
+        with pytest.raises(InvalidConfig, match=f"^{re.escape(ONE_LINK)}$"):
+            validate_config(c, stored)
 
 
 def test_a_zone_relinked_from_one_parent_to_another_is_allowed(sample_config) -> None:
@@ -697,11 +687,6 @@ def test_a_zone_relinked_from_one_parent_to_another_is_allowed(sample_config) ->
     # Veg is free again once Nursery has moved, so another zone may take its place in the same save.
     _bench(c, "veg")
     validate_config(c, before)
-    # One of two zones stored linked to one parent may move to a parent that has none.
-    stored = _two_linked_to_veg(sample_config)
-    c = copy.deepcopy(stored)
-    _zone(c, "bench")["parent"] = "garden"
-    validate_config(c, stored)
 
 
 def test_the_sample_room_has_a_linked_zone(sample_config) -> None:
