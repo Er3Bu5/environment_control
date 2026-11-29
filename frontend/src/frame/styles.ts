@@ -276,7 +276,9 @@ export const styles = css`
   .pickwrap:has(.pickrow[aria-pressed="true"]) { border-color: var(--primary); }
   .pickrow { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px; border: 0; background: none; text-align: left; }
   .tick { width: 22px; height: 22px; flex: none; display: grid; place-items: center; border: 1px solid var(--off); border-radius: 6px; font-size: 14px; }
-  .pickrow[aria-disabled="true"] { cursor: help; }
+  /* Unavailable, yet still a button: tapping it says why it can't be picked. Every refused choice shows the same
+     pointer, the parent Zone details won't take as much as the automation another zone has (#189). */
+  .chip input[data-wtaken], .pickrow[aria-disabled="true"] { cursor: not-allowed; }
   .pickrow[aria-disabled="true"] .pick-text, .pickrow[aria-disabled="true"] .pill { opacity: .6; }
   .pickrow[aria-disabled="true"] .tick { border-style: dashed; }
   .linkopts { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 10px; }
@@ -298,6 +300,7 @@ export const styles = css`
   .chip { position: relative; }
   .chip input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
   .chip input:disabled { cursor: not-allowed; }
+  .chip.taken { opacity: var(--ro-dim); }
   .chip:has(input:checked) { border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary); font-weight: 500; }
   .chip:has(input:focus-visible) { outline: 2px solid var(--primary); outline-offset: 2px; }
   /* A chip that is one of several ticked says so with a tick, so it doesn't read as the one choice of a set. The tick

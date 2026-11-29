@@ -6,7 +6,7 @@ import { LitElement, type PropertyValues, html, nothing, svg, type TemplateResul
 import { live } from "lit/directives/live.js";
 import { repeat } from "lit/directives/repeat.js";
 import { icon } from "./icons";
-import { familyOrder, familyRuns, linkText, linkedTo, linkedZones, moveWords, parentChoices, parentOf, setParent, zoneList } from "./family";
+import { familyOrder, familyRuns, linkText, linkedTo, linkedZones, moveWords, oneLinkOnly, parentChoices, parentOf, setParent, takenParents } from "./family";
 import { editIn, effectiveZone, notHereWords, takesOf, type Takes } from "./inherit";
 import { inOrder, moveFamily, moveZone, orderZones } from "./sort";
 import {
@@ -1983,7 +1983,7 @@ export class EcApp extends LitElement {
       ["Devices", devicesWord],
       ["Targets", "Day and night values kept here"],
       removeRow(z),
-      ["Linked zones", kids.length ? `${andList(kids.map((o) => o.name))} ${kids.length === 1 ? "is" : "are"} unlinked` : ""],
+      ["Linked zone", kids.length ? `${kids[0].name} is unlinked` : ""],
     ];
     this.confirmText = "";
     this.modal = {
@@ -3442,7 +3442,7 @@ export class EcApp extends LitElement {
   private linkedBox(w: Wizard) {
     const kids = w.id ? linkedZones(this.zones, w.id) : [];
     if (kids.length)
-      return html`<p class="small" id="wiz-linked">${zoneList(kids)} ${kids.length === 1 ? "is" : "are"} linked to this zone, so it can't be linked to another.</p>`;
+      return html`<p class="small" id="wiz-linked">Zone: ${kids[0].name} is linked to this zone, so it can't be linked to another.</p>`;
     return html`<div id="wiz-linked">
       <label class="inavg"
         ><input type="checkbox" id="wiz-linkme" .checked=${live(w.linked)} @change=${(e: Event) => {
@@ -3450,11 +3450,40 @@ export class EcApp extends LitElement {
           this.wiz = { ...w, linked: on, parent: on ? w.parent : "" };
         }} />This is a linked zone</label
       >
-      ${w.linked
-        ? this.chips("Linked to", "wiz-parent", parentChoices(this.zones, w.id).map((o) => ({ value: o.id, label: `Zone: ${o.name}` })), w.parent, (v) => (this.wiz = { ...w, parent: v }))
-        : nothing}
+      ${w.linked ? this.parentChips(w) : nothing}
       <p class="small muted">A linked zone is part of the same space as its parent. What it shares with the parent is set in the parent.</p>
     </div>`;
+  }
+
+  /* One to one for now (the stakeholder, #189): a zone that already has a linked zone stays in the list, so the list reads
+     the same each time, but can't be picked. Pressing it opens the dialog that says why, as a refused automation does in
+     Link automations, so it stays reachable and pressable (aria-disabled, not disabled), and the line under the chips
+     stays as its cue. */
+  private parentChips(w: Wizard) {
+    const zones = this.zones, taken = takenParents(zones, w.id), names = taken.map((o) => o.name);
+    const why = !taken.length ? "" : taken.length === 1 ? `Zone: ${oneLinkOnly(names[0])}` : `Zone: ${andList(names)} each already have a linked zone. For now a zone can have only one.`;
+    const refuse = (e: Event, o: Zone) => {
+      e.preventDefault();
+      this.modal = { kind: "guard", title: `Zone: ${o.name}`, text: `Zone: ${oneLinkOnly(o.name)}`, keep: "", go: "OK", only: true, safe: true, action: () => {} };
+    };
+    return html`<fieldset class="chips">
+      <legend>Linked to</legend>
+      <div class="chiprow">
+        ${parentChoices(zones, w.id).map((o) => {
+          const off = taken.includes(o);
+          return html`<label class="chip ${off ? "taken" : ""}"
+            ><input type="radio" name="wiz-parent" .value=${o.id} .checked=${live(w.parent === o.id)} aria-disabled=${off ? "true" : nothing} ?data-wtaken=${off}
+              aria-describedby=${off ? "wiz-parent-why" : nothing} @click=${(e: Event) => off && refuse(e, o)}
+              @change=${(e: Event) => {
+                /* An arrow key can tick it without a click, so the change is undone and says why too. */
+                if (off) ((e.target as HTMLInputElement).checked = false), refuse(e, o);
+                else this.wiz = { ...w, parent: o.id };
+              }} />Zone: ${o.name}</label
+          >`;
+        })}
+      </div>
+      ${why ? html`<p class="small muted" id="wiz-parent-why">${why}</p>` : nothing}
+    </fieldset>`;
   }
 
   /* A step that can't be done yet says why rather than offering a button that does nothing. */
