@@ -169,6 +169,7 @@ import {
   BAND_WORDS,
   type BandState,
   type HaState,
+  ISSUE,
   METRIC,
   type Metric,
   type SensorReading,
@@ -180,6 +181,8 @@ import {
   fmt,
   healthOf,
   historyMetrics,
+  isCrit,
+  isWarn,
   leafOf,
   noLightSensor,
   numberOf,
@@ -2710,14 +2713,29 @@ export class EcApp extends LitElement {
         <div class="row">${this.addButton("Add a zone")}</div>
       </section>`;
     const METRICS: Metric[] = ["temperature", "humidity", "vpd"];
+    /* The banners list the causes the dots are judged on, so a red dot always has its line under Critical (#191). A
+       problem on the zone's combined figure reads as it always has; one only a single sensor has names the sensor. A
+       reading with no data is listed only for the combined figure, and with one sensor the zone's figure is that
+       sensor's, so naming it would only repeat the zone. */
     const issues = this.zones
       .filter((z) => this.judged(z) && this.readingsOf(z.id).length)
-      .flatMap((z) => METRICS.map((k) => ({ z, k, state: this.stateOf(z, k) })))
-      .filter((x) => !["ok", "unset"].includes(x.state));
+      .flatMap((z) => {
+        const many = this.readingsOf(z.id).filter((s) => s.counted).length > 1;
+        const lines = this.verdictOf(z)
+          .causes.filter((c) => (c.sensor ? isCrit(c.state) || isWarn(c.state) : !["ok", "unset"].includes(c.state)))
+          .map((c) => ({
+            z,
+            crit: isCrit(c.state),
+            text: c.sensor
+              ? `${z.name} ${many ? `${c.sensor.name} ` : ""}${METRIC[c.k].short} ${ISSUE[c.state]}`
+              : `${z.name} ${METRIC[c.k].short} ${BAND_WORDS[c.state].toLowerCase()}`,
+          }));
+        return lines.filter((l, i) => lines.findIndex((m) => m.text === l.text) === i);
+      });
     const group = (list: typeof issues, title: string, cls: string) =>
       list.length
         ? html`<div class="notice ${cls}">
-            <strong>${title}</strong>${list.map((x) => html`<button class="fixlink" @click=${() => this.go("zone", x.z.id)}>${x.z.name} ${METRIC[x.k].short} ${BAND_WORDS[x.state].toLowerCase()} &rsaquo;</button>`)}
+            <strong>${title}</strong>${list.map((x) => html`<button class="fixlink" @click=${() => this.go("zone", x.z.id)}>${x.text} &rsaquo;</button>`)}
           </div>`
         : nothing;
     const judgedAny = this.zones.some((z) => this.judged(z) && this.readingsOf(z.id).length);
@@ -2800,7 +2818,7 @@ export class EcApp extends LitElement {
     return html`${head}${sorting
         ? nothing
         : issues.length
-          ? html`${group(issues.filter((x) => x.state.startsWith("crit")), "Critical", "critical")}${group(issues.filter((x) => !x.state.startsWith("crit")), "Outside ideal zone", "")}`
+          ? html`${group(issues.filter((x) => x.crit), "Critical", "critical")}${group(issues.filter((x) => !x.crit), "Outside ideal zone", "warn")}`
           : judgedAny
             ? html`<div class="notice calm"><strong>All zones ideal</strong></div>`
             : nothing}

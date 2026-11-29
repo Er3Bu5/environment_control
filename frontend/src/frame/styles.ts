@@ -358,6 +358,8 @@ export const styles = css`
   .pill.critlow, .pill.crithigh { color: #FFFFFF; background: var(--crit); border-color: var(--crit); }
   .pill.dead { color: var(--dead); border-style: dashed; }
   .notice.critical { background: color-mix(in srgb, var(--crit) 16%, var(--card)); }
+  /* Amber like the dot and pills, so an entry that is only outside the ideal zone does not read as critical. */
+  .notice.warn .fixlink { color: var(--warn); }
   .period { display: flex; flex-direction: column; gap: 5px; }
   .period-top { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 10px; font-size: 13px; }
   .period-top strong { font-weight: 500; }
