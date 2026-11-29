@@ -2657,10 +2657,13 @@ export class EcApp extends LitElement {
   private track(z: Zone, k: Metric) {
     const band = this.bandNow(z, k), v = this.zoneNow(z.id, k).value;
     if (!this.judged(z) || !band) return html`<div class="track unset" aria-hidden="true"><span class="bandc"></span></div>`;
-    const [mn, lo, tg, hi, mx] = band.map((x) => x ?? 0), pad = (mx - mn) * 0.35, a = mn - pad, b = mx + pad || 1;
-    const x = (n: number) => Math.min(100, Math.max(0, ((n - a) / (b - a)) * 100));
+    /* Min and Max can be helpers set in HA in either order. The scale runs low to high whichever they are, so a Min above
+       Max, where nothing is ideal and every reading is critical, draws all red instead of mirrored, and an equal pair
+       still has width. */
+    const [mn, lo, tg, hi, mx] = band.map((x) => x ?? 0), pad = (Math.abs(mx - mn) || 1) * 0.35, a = Math.min(mn, mx) - pad, b = Math.max(mn, mx) + pad;
+    const x = (n: number) => Math.min(100, Math.max(0, ((n - a) / (b - a)) * 100)), w = (from: number, to: number) => Math.max(0, x(to) - x(from));
     return html`<div class="track" aria-hidden="true">
-      <span class="bandc"></span><span class="bandr" style="left:${x(mn)}%;width:${x(mx) - x(mn)}%"></span><span class="bandi" style="left:${x(lo)}%;width:${x(hi) - x(lo)}%"></span>
+      <span class="bandc"></span><span class="bandr" style="left:${x(mn)}%;width:${w(mn, mx)}%"></span><span class="bandi" style="left:${x(lo)}%;width:${w(lo, hi)}%"></span>
       ${band[2] === null ? nothing : html`<span class="tick" style="left:${x(tg)}%"></span>`}${v === null ? nothing : html`<span class="dot ${this.stateOf(z, k)}" style="left:${x(v)}%"></span>`}
     </div>`;
   }

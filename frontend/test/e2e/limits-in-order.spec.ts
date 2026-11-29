@@ -99,3 +99,15 @@ test("opening the panel saves nothing when every limit is in order", async ({ pa
   await page.waitForTimeout(500);
   expect(await saves(page)).toBe(0);
 });
+
+test("helpers out of order themselves store nothing, and the bar draws all critical with its pill", async ({ page }) => {
+  const frame = await openWithReadings(page);
+  await setHelper(page, H("day", "min"), "29");
+  await setHelper(page, H("night", "min"), "27");
+  const temperature = app(frame).locator(".zone-card", { hasText: "Garden" }).first().locator(".mrow", { hasText: "Temperature" });
+  await expect(temperature.locator(".pill")).toHaveText("Critical");
+  const widths = await temperature.locator(".track").evaluate((t) => [".bandr", ".bandi"].map((s) => t.querySelector(s)!.getBoundingClientRect().width));
+  expect(widths).toEqual([0, 0]);
+  await barsInOrder(frame, "Overview");
+  expect(await saves(page)).toBe(0);
+});
