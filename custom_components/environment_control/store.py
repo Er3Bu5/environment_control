@@ -7,14 +7,19 @@ on, and a save from a stale copy is refused rather than merged, so one open pane
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import Any
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
 
-from .const import STORAGE_KEY, STORAGE_VERSION
+from .const import CHANGES_STORAGE_KEY, CHANGES_STORAGE_VERSION, STORAGE_KEY, STORAGE_VERSION
 from .leaf_links import check_leaf_links
+from .limits import check_revision, clean_log, record_changes
 from .validation import unlink_removed_parents, validate_config
+
+_LOGGER = logging.getLogger(__name__)
 
 
 class RevisionConflict(Exception):
@@ -28,6 +33,11 @@ class ConfigStore:
         self._hass = hass
         self._store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, STORAGE_KEY, atomic_writes=True)
         self.data: dict[str, Any] = {"revision": 0, "zones": [], "devices": []}
+        self._changes: Store[dict[str, Any]] = Store(
+            hass, CHANGES_STORAGE_VERSION, CHANGES_STORAGE_KEY, atomic_writes=True
+        )
+        self.changes: dict[str, Any] = {"since": {}, "entries": []}
+        self.started = dt_util.utcnow().timestamp()
         # The write to disk yields, and self.data moves on only after it, so without this a second save at the same
         # revision could pass the check and be judged against the setup the first save replaces, losing the first.
         self._saving = asyncio.Lock()
@@ -37,6 +47,21 @@ class ConfigStore:
         stored = await self._store.async_load()
         if stored is not None:
             self.data = stored
+        # A setup saved before the log existed has none; its zones are known from now, when this code started.
+        self.started = dt_util.utcnow().timestamp()
+        # An unreadable log costs its history, never the setup.
+        try:
+            raw = await self._changes.async_load()
+        except Exception:
+            _LOGGER.warning("The limits change log could not be read, so it starts again empty", exc_info=True)
+            raw = None
+        loaded = clean_log(raw, self.started)
+        self.changes = check_revision(loaded, self.data, self.started)
+        if self.changes != loaded and (raw is not None or self.changes["since"]):
+            try:
+                await self._changes.async_save(self.changes)
+            except Exception:
+                _LOGGER.warning("The limits change log could not be written", exc_info=True)
 
     async def async_save(self, revision: int, config: dict[str, Any]) -> dict[str, Any]:
         """Check the setup and its revision, then write it with the revision moved on."""
@@ -48,6 +73,24 @@ class ConfigStore:
             # A new offset link decides what a calibration can write, so it is checked against HA's registry too.
             check_leaf_links(self._hass, self.data, config)
             nxt = {**config, "revision": self.data["revision"] + 1}
+            before = self.data
             await self._store.async_save(nxt)
             self.data = nxt
+            # Written after the setup, so a crash between the two loses a change from the log rather than logging
+            # one that was never saved. The setup is saved by now, so nothing in the log may fail the save.
+            # A log write that fails leaves the log a revision behind on disk, which the next load notices.
+            now = dt_util.utcnow().timestamp()
+            try:
+                changes = record_changes(self.changes, before, nxt, now, self.started)
+                self.changes = {**changes, "revision": nxt["revision"]}
+                await self._changes.async_save(self.changes)
+            except Exception:
+                _LOGGER.warning("The limits change log could not record a save", exc_info=True)
+                self.changes = check_revision(self.changes, nxt, now)
             return nxt
+
+    def zone_changes(self, zone_id: str) -> tuple[list[dict[str, Any]], float]:
+        """One zone's logged changes, oldest first, and the moment from which the log has all of them."""
+        since = self.changes["since"].get(zone_id, self.started)
+        # An entry from before `since` is true but has a gap after it, so stepping to it would draw a later value early.
+        return [e for e in self.changes["entries"] if e["zone"] == zone_id and e["t"] >= since], since
