@@ -8,7 +8,7 @@ test.describe("overview layout", () => {
   test.skip(({ isMobile }) => isMobile, "desktop window widths");
 
   const cards = (frame: Frame) => app(frame).locator(".zone-card");
-  const LONG = "A zone with a very long name that runs on well past the width of its card";
+  const LONG = "A zone with a very long name that runs on well past the width of its card, even a card 700px wide";
 
   /* What HA has stored, plus empty zones copied from Veg until there are `count`, read back after a restart. Unlinked, as
      these are the grid's rules for cards on their own: a family is joined (linked-overview.spec.ts). */
@@ -53,31 +53,31 @@ test.describe("overview layout", () => {
   const full = (row: Row) => Math.abs(row[0].l) <= 1 && Math.abs(row[row.length - 1].r) <= 1;
   const centred = (row: Row) => Math.abs(row[0].l - row[row.length - 1].r) <= 1 && row[0].l > 100;
 
-  test("one card across below two at 520px each, two up to three at 640px each, four on an ultrawide window", async ({ page }) => {
+  test("one card across until two get about 600px each, three and four only at 700px each", async ({ page }) => {
     const frame = await zones(page, 5);
-    for (const [width, across] of [[700, 1], [900, 1], [1000, 1], [1100, 2], [1280, 2], [2300, 3], [3440, 4]]) {
+    for (const [width, across] of [[700, 1], [1000, 1], [1200, 1], [1280, 2], [1700, 2], [2100, 2], [2300, 3], [2600, 3], [3440, 4]]) {
       await page.setViewportSize({ width, height: 900 });
       await expect.poll(() => firstRow(frame), { message: `${width}px wide` }).toBe(across);
     }
   });
 
   test("one across, a card stops at 700px and sits in the middle", async ({ page }) => {
-    await page.setViewportSize({ width: 900, height: 900 });
-    const frame = await zones(page, 3);
-    const grid = (await app(frame).locator(".cards:has(> .zone-card)").boundingBox())!, card = (await cards(frame).first().boundingBox())!;
-    expect(card.width).toBeLessThanOrEqual(700.5);
-    expect(card.width).toBeGreaterThan(650);
-    expect(Math.abs(card.x - grid.x - (grid.x + grid.width - card.x - card.width))).toBeLessThanOrEqual(1);
+    for (const width of [900, 1200]) {
+      await page.setViewportSize({ width, height: 900 });
+      const frame = await zones(page, 3);
+      const grid = (await app(frame).locator(".cards:has(> .zone-card)").boundingBox())!, card = (await cards(frame).first().boundingBox())!;
+      expect(card.width, `${width}px wide`).toBeLessThanOrEqual(700.5);
+      expect(card.width, `${width}px wide`).toBeGreaterThan(width === 1200 ? 699 : 650);
+      expect(Math.abs(card.x - grid.x - (grid.x + grid.width - card.x - card.width))).toBeLessThanOrEqual(1);
+    }
   });
 
-  test("two across, a reading's track is never shorter than 150px", async ({ page }) => {
-    const frame = await zones(page, 3);
-    for (let width = 1100; width <= 1900; width += 200) {
-      await page.setViewportSize({ width, height: 900 });
-      await expect.poll(() => firstRow(frame), { message: `${width}px wide` }).toBe(2);
-      const track = (await cards(frame).first().locator(".mrow .track").first().boundingBox())!;
-      expect(track.width, `${width}px wide`).toBeGreaterThanOrEqual(150);
-    }
+  test("two across from 1280px, every card about 600px or wider, so the step down from 700px one across is small", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    const frame = await zones(page, 4);
+    await expect.poll(async () => (await rows(frame)).cols).toBe(2);
+    const at = await rows(frame);
+    for (const c of at.rows.flat()) expect(c.w, c.name).toBeGreaterThanOrEqual(595);
   });
 
   test("two across, a card alone on its row sits centred at a column's width, and a full row stays edge to edge", async ({ page }) => {
@@ -100,18 +100,63 @@ test.describe("overview layout", () => {
     for (const c of at.rows[1]) expect(Math.abs(c.w - at.col)).toBeLessThanOrEqual(1);
   });
 
+  test("at 1500px a card two across and a lone card are each about 700px, and the heading and banners share the grid's edges", async ({ page }) => {
+    await page.setViewportSize({ width: 1500, height: 900 });
+    const frame = await zones(page, 3);
+    await expect.poll(async () => (await rows(frame)).rows.map((r) => r.length)).toEqual([2, 1]);
+    const at = await rows(frame);
+    for (const c of at.rows.flat()) {
+      expect(c.w, c.name).toBeGreaterThanOrEqual(695);
+      expect(c.w, c.name).toBeLessThanOrEqual(700);
+    }
+    expect(centred(at.rows[1]), JSON.stringify(at)).toBe(true);
+    for (const width of [1500, 2300]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect.poll(async () => (await rows(frame)).cols).toBe(width === 1500 ? 2 : 3);
+      const edges = await app(frame).evaluate((el) => {
+        const R = (e: Element) => { const b = e.getBoundingClientRect(); return [Math.round(b.left), Math.round(b.right)]; };
+        const wrap = el.shadowRoot!.querySelector(".wrap")!;
+        return { grid: R(wrap.querySelector(":scope > .cards.zones")!), others: [...wrap.querySelectorAll(":scope > .pagehead, :scope > .notice")].map(R) };
+      });
+      expect(edges.grid[1] - edges.grid[0], `${width}px wide`).toBeGreaterThan(1100);
+      expect(edges.others.length, `${width}px wide: the heading and a banner`).toBeGreaterThanOrEqual(2);
+      for (const o of edges.others) expect(o, `${width}px wide`).toEqual(edges.grid);
+    }
+  });
+
+  test("on a 390px phone a card fills the width between the page's gutters", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const frame = await zones(page, 3);
+    const at = await rows(frame), grid = (await app(frame).locator(".cards.zones").boundingBox())!;
+    expect(at.cols).toBe(1);
+    expect(grid.width).toBeGreaterThanOrEqual(390 - 34);
+    for (const c of at.rows.flat()) expect(Math.abs(c.w - grid.width), c.name).toBeLessThanOrEqual(1);
+  });
+
   test("the sample room: Garden alone is centred above the linked pair, and the pair side by side fills its row", async ({ page }) => {
     await page.goto(PAGE);
     const frame = await panelFrame(page);
     await expect(cards(frame)).toHaveCount(3);
     for (const width of [1280, 1500]) {
       await page.setViewportSize({ width, height: 900 });
-      await expect.poll(async () => (await rows(frame)).rows.map((r) => r.length), { message: `${width}px wide` }).toEqual([1, 2]);
+      /* The rows are centred when the grid's new width is reported, a frame after the resize. */
+      await expect.poll(async () => { const at = await rows(frame); return at.rows.length === 2 && centred(at.rows[0]); }, { message: `${width}px wide` }).toBe(true);
       const at = await rows(frame);
+      expect(at.rows.map((r) => r.length)).toEqual([1, 2]);
       expect(at.rows[0][0].name, `${width}px wide`).toMatch(/^Garden/);
       expect(centred(at.rows[0]), `${width}px wide: ${JSON.stringify(at)}`).toBe(true);
       expect(Math.abs(at.rows[0][0].w - at.col)).toBeLessThanOrEqual(1);
       expect(full(at.rows[1]), `${width}px wide: ${JSON.stringify(at)}`).toBe(true);
+    }
+  });
+
+  test("two across, a reading's track is never shorter than 150px", async ({ page }) => {
+    const frame = await zones(page, 3);
+    for (let width = 1300; width <= 2100; width += 200) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect.poll(() => firstRow(frame), { message: `${width}px wide` }).toBe(2);
+      const track = (await cards(frame).first().locator(".mrow .track").first().boundingBox())!;
+      expect(track.width, `${width}px wide`).toBeGreaterThanOrEqual(150);
     }
   });
 
