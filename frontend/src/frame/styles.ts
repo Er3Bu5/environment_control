@@ -41,10 +41,13 @@ export const styles = css`
   .pagehead { display: grid; grid-template-columns: minmax(44px, 1fr) minmax(0, auto) minmax(max-content, 1fr); align-items: end; gap: 8px; }
   .pagehead > div { grid-column: 2; grid-row: 1; min-width: 0; }
   .pagehead > .zmenu, .pagehead > .btn { grid-column: 3; grid-row: 1; justify-self: end; }
-  /* A linked zone's name with its link icon (#189): the icon's width is reserved on both sides, so the name stays centred
-     and a long one wraps before it reaches the icon. */
-  .ztitle { position: relative; display: inline-block; max-width: 100%; padding-inline: 40px; box-sizing: border-box; }
-  .zlink { position: absolute; right: 0; top: 1px; width: 32px; height: 32px; padding: 0; border-radius: 16px; display: flex; align-items: center; justify-content: center; background: var(--card); border: 2px solid var(--line); color: var(--fg); }
+  /* A linked zone's name with its link icon (#189). Dot, name and icon read as one group and the group is what's centred
+     (#191): reserving the icon's room on both sides as well left it 28px adrift of the name. A long name wraps before it
+     reaches the icon. */
+  .ztitle { display: inline-flex; align-items: center; max-width: 100%; vertical-align: top; }
+  .ztitle > h1 { min-width: 0; }
+  .ztitle .zname { padding-right: var(--zgap); }
+  .zlink { flex: none; width: 32px; height: 32px; padding: 0; border-radius: 16px; display: flex; align-items: center; justify-content: center; background: var(--card); border: 2px solid var(--line); color: var(--fg); }
   .zlink svg { width: 16px; height: 16px; fill: currentColor; }
   .zlink:hover { border-color: var(--primary); }
   .zlink:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
@@ -87,6 +90,19 @@ export const styles = css`
   .zone-card .card-head h2 { min-width: 0; overflow-wrap: anywhere; align-self: baseline; }
   /* Given a row's height by levelHeads, the head keeps its name at the top rather than floating in the middle. */
   .zone-card .card-head { align-content: flex-start; }
+  /* The dot sits in the heading after the name but is drawn on its left. The name keeps the heading's baseline, so the
+     card's other items stay where they were. A zone it can't judge gets a ring, not a colour, so it can't pass for any
+     of the three (#191). */
+  .zone-card .card-head h2 { display: flex; align-items: baseline; gap: .35em; }
+  .zdot { order: -1; flex: none; align-self: center; width: .5em; height: .5em; border-radius: 50%; box-sizing: border-box; background: var(--ok); }
+  .zdot.warn { background: var(--warn); }
+  .zdot.crit { background: var(--crit); }
+  .zdot.dead, .zdot.unset { background: none; border: 2px solid var(--dead); }
+  /* On a zone's own page the dot hangs in padding as wide on the name's right as on its left, so a zone with no link icon
+     keeps its name centred where it was. With the icon the right-hand padding shrinks to the same gap, and the name
+     moves by half the difference between the icon and the dot rather than by the whole dot. */
+  .zname { --zgap: .35em; display: inline-block; position: relative; padding-inline: calc(.5em + var(--zgap)); }
+  .zname > .zdot { position: absolute; left: 0; top: 50%; transform: translateY(-50%); }
   .cardnote { margin-left: auto; text-align: right; min-width: 0; align-self: baseline; }
   /* While sorting, a card opens nothing, so it doesn't light up as if it would. The bar at the foot is kept clear of the
      card that was moved, as it is scrolled into view. */
@@ -353,6 +369,9 @@ export const styles = css`
   .pill.critlow, .pill.crithigh { color: #FFFFFF; background: var(--crit); border-color: var(--crit); }
   .pill.dead { color: var(--dead); border-style: dashed; }
   .notice.critical { background: color-mix(in srgb, var(--crit) 16%, var(--card)); }
+  /* Amber or red like the dot and pills, so an entry reads as its state rather than in Home Assistant's own colour. */
+  .notice.warn .fixlink { color: var(--warn); }
+  .notice.critical .fixlink { color: var(--crit); }
   .period { display: flex; flex-direction: column; gap: 5px; }
   .period-top { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 10px; font-size: 13px; }
   .period-top strong { font-weight: 500; }

@@ -13,6 +13,8 @@ export async function panelFrame(page: Page): Promise<Frame> {
 }
 export const frameText = (frame: Frame) => frame.evaluate(() => document.querySelector("ec-app")?.shadowRoot?.textContent ?? "");
 export const app = (frame: Frame) => frame.locator("ec-app");
+/* A zone's page heading: its name, then its state dot's words, which a screen reader hears after the name (#191). */
+export const zoneHeading = (frame: Frame, name: string) => app(frame).getByRole("heading", { level: 1, name: new RegExp(`^${name}( |$)`) });
 /* The pages are in a menu behind one button. A test names a page the way it always did; going there opens the menu. */
 export const tab = (frame: Frame, name: string) => app(frame).getByRole("navigation").getByRole("menuitem", { name, exact: true });
 export async function openNav(frame: Frame): Promise<void> {

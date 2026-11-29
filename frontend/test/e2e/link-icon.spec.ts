@@ -2,10 +2,10 @@
    hover text and name are the sentence the line said, and which opens the other end of the link. The sample room has
    Nursery linked to Veg, and Garden on its own. */
 import { type Frame, type Page, expect, test } from "@playwright/test";
-import { PAGE, app, goTo, panelFrame } from "./helpers";
+import { PAGE, app, goTo, panelFrame, zoneHeading } from "./helpers";
 
 const linkIcon = (frame: Frame) => app(frame).locator(".pagehead .zlink");
-const title = (frame: Frame, name: string) => app(frame).getByRole("heading", { level: 1, name, exact: true });
+const title = zoneHeading;
 const focused = (frame: Frame) => app(frame).evaluate((el) => {
   const f = el.shadowRoot?.activeElement;
   return f ? `${f.tagName}:${f.textContent?.trim()}` : "";
@@ -55,18 +55,24 @@ test.describe("a zone's link icon", () => {
     await expect.poll(() => focused(frame)).toBe("H1:Nursery");
   });
 
-  test("leaves the name centred on the heading row, at 390px and at 1280px", async ({ page, isMobile }) => {
+  test("centres dot, name and icon as one group on the heading row, the icon as close to the name as the dot, at 390px and at 1280px", async ({ page, isMobile }) => {
     test.skip(isMobile, "window widths are a desktop matter: the phone project pins its own");
     for (const width of [390, 1280]) {
       await page.setViewportSize({ width, height: 900 });
       const frame = await zonePage(page, "Nursery");
       const off = await app(frame).evaluate((el) => {
-        const root = el.shadowRoot!, h = root.querySelector(".pagehead h1")!.getBoundingClientRect(), main = root.querySelector("main")!.getBoundingClientRect();
-        const b = root.querySelector(".pagehead .zlink")!.getBoundingClientRect();
-        return { centre: h.left + h.width / 2 - (main.left + main.width / 2), clear: b.left >= h.right, inside: b.right <= main.right };
+        const root = el.shadowRoot!, h = root.querySelector(".pagehead h1")!, main = root.querySelector("main")!.getBoundingClientRect();
+        const b = root.querySelector(".pagehead .zlink")!.getBoundingClientRect(), d = h.querySelector(".zdot")!.getBoundingClientRect();
+        const text = [...h.querySelectorAll("*"), h].flatMap((e) => [...e.childNodes]).find((n) => n.nodeType === 3 && n.textContent!.trim())!;
+        const range = document.createRange();
+        range.selectNodeContents(text);
+        const t = range.getBoundingClientRect();
+        return { centre: (d.left + b.right) / 2 - (main.left + main.width / 2), dotGap: t.left - d.right, iconGap: b.left - t.right, inside: b.right <= main.right };
       });
-      expect(Math.abs(off.centre), `${width}px: name centred`).toBeLessThanOrEqual(1);
-      expect(off.clear, `${width}px: icon clear of the name`).toBe(true);
+      /* The mock's rule since the dot came (#191): the group is centred, not the name, so the icon sits tight against it. */
+      expect(Math.abs(off.centre), `${width}px: dot, name and icon centred`).toBeLessThanOrEqual(1);
+      expect(off.dotGap, `${width}px: dot clear of the name`).toBeGreaterThan(0);
+      expect(Math.abs(off.iconGap - off.dotGap), `${width}px: icon as close to the name as the dot`).toBeLessThanOrEqual(2);
       expect(off.inside, `${width}px: icon inside the page`).toBe(true);
     }
   });

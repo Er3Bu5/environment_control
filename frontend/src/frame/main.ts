@@ -171,16 +171,20 @@ import {
   BAND_WORDS,
   type BandState,
   type HaState,
+  ISSUE,
   METRIC,
   type Metric,
   type SensorReading,
   type ZoneReading,
+  type ZoneVerdict,
   ago,
   bandState,
   bandsOf,
   fmt,
   healthOf,
   historyMetrics,
+  isCrit,
+  isWarn,
   leafOf,
   noLightSensor,
   numberOf,
@@ -189,6 +193,7 @@ import {
   readState,
   sensorsOf,
   zoneReading,
+  zoneVerdict,
 } from "./readings";
 import { onColor } from "./colour";
 import { levelledHeights, rowShifts } from "./heads";
@@ -2665,6 +2670,17 @@ export class EcApp extends LitElement {
     return bandState(this.bandNow(z, k), this.zoneNow(z.id, k).value, this.judged(z));
   }
 
+  private verdictOf(z: Zone): ZoneVerdict {
+    return zoneVerdict(this.readingsOf(z.id), this.methodOf(z.id), withLiveLimits(this.eff(z.id), this.states), this.periodNow(z), this.judged(z));
+  }
+
+  /* Inside the heading and after the name, so a screen reader meets the name first, but drawn on its left (the
+     stakeholder's call). Not carried by colour alone: the words are its hover text and its name. */
+  private stateDot(z: Zone) {
+    const { state, words } = this.verdictOf(z);
+    return html`<span class="zdot ${state}" role="img" aria-label=${words} title=${words}></span>`;
+  }
+
   private pill(state: BandState) {
     return html`<span class="pill ${state === "unset" ? "plain" : state}">${BAND_WORDS[state]}</span>`;
   }
@@ -2739,14 +2755,27 @@ export class EcApp extends LitElement {
         <div class="row">${this.addButton("Add a zone")}</div>
       </section>`;
     const METRICS: Metric[] = ["temperature", "humidity", "vpd"];
+    /* The banners list the causes the dots are judged on, so a red dot always has its line under Critical (#191). A
+       problem only a single sensor has names the sensor, worded as the zone's own would be, critical high or low. A
+       reading with no data is listed only for the combined figure, and with one sensor the zone's figure is that
+       sensor's, so naming it would only repeat the zone. */
     const issues = this.zones
       .filter((z) => this.judged(z) && this.readingsOf(z.id).length)
-      .flatMap((z) => METRICS.map((k) => ({ z, k, state: this.stateOf(z, k) })))
-      .filter((x) => !["ok", "unset"].includes(x.state));
+      .flatMap((z) => {
+        const many = this.readingsOf(z.id).filter((s) => s.counted).length > 1;
+        const lines = this.verdictOf(z)
+          .causes.filter((c) => (c.sensor ? isCrit(c.state) || isWarn(c.state) : !["ok", "unset"].includes(c.state)))
+          .map((c) => ({
+            z,
+            crit: isCrit(c.state),
+            text: `${z.name} ${c.sensor && many ? `${c.sensor.name} ` : ""}${METRIC[c.k].short} ${ISSUE[c.state]}`,
+          }));
+        return lines.filter((l, i) => lines.findIndex((m) => m.text === l.text) === i);
+      });
     const group = (list: typeof issues, title: string, cls: string) =>
       list.length
         ? html`<div class="notice ${cls}">
-            <strong>${title}</strong>${list.map((x) => html`<button class="fixlink" @click=${() => this.go("zone", x.z.id)}>${x.z.name} ${METRIC[x.k].short} ${BAND_WORDS[x.state].toLowerCase()} &rsaquo;</button>`)}
+            <strong>${title}</strong>${list.map((x) => html`<button class="fixlink" @click=${() => this.go("zone", x.z.id)}>${x.text} &rsaquo;</button>`)}
           </div>`
         : nothing;
     const judgedAny = this.zones.some((z) => this.judged(z) && this.readingsOf(z.id).length);
@@ -2794,7 +2823,7 @@ export class EcApp extends LitElement {
         ? html`<span class="small muted cardnote">${parts.map(([t, c], i) => html`${i ? html`<span aria-hidden="true"> · </span>` : nothing}<span class=${c}>${t}</span>`)}</span>`
         : nothing;
       return card(z, html`
-        <div class="card-head"><h2>${z.name}</h2>${note}${stepsLeft(z).length ? html`<span class="pill warn">Not set up</span>` : nothing}${sorting ? cardArrows(z) : nothing}</div>
+        <div class="card-head"><h2>${z.name}${this.stateDot(z)}</h2>${note}${stepsLeft(z).length ? html`<span class="pill warn">Not set up</span>` : nothing}${sorting ? cardArrows(z) : nothing}</div>
         ${this.periodBlock(z)}
         <div class="rows">
           ${METRICS.map(
@@ -2829,7 +2858,7 @@ export class EcApp extends LitElement {
     return html`${head}${sorting
         ? nothing
         : issues.length
-          ? html`${group(issues.filter((x) => x.state.startsWith("crit")), "Critical", "critical")}${group(issues.filter((x) => !x.state.startsWith("crit")), "Outside ideal zone", "")}`
+          ? html`${group(issues.filter((x) => x.crit), "Critical", "critical")}${group(issues.filter((x) => !x.crit), "Outside ideal zone", "warn")}`
           : judgedAny
             ? html`<div class="notice calm"><strong>All zones ideal</strong></div>`
             : nothing}
@@ -4909,8 +4938,9 @@ export class EcApp extends LitElement {
      hover text and the name a screen reader says. Pressing it opens the other end of the link. */
   private titleWithLink(z: Zone) {
     const said = linkText(this.zones, z), to = linkedTo(this.zones, z);
-    if (!said || !to) return html`<h1>${z.name}</h1>`;
-    return html`<div class="ztitle"><h1>${z.name}</h1><button class="zlink" aria-label=${said} title=${said} @click=${() => this.openLinked(to.id)}>${icon("link")}</button></div>`;
+    const name = html`<h1><span class="zname">${z.name}${this.stateDot(z)}</span></h1>`;
+    if (!said || !to) return name;
+    return html`<div class="ztitle">${name}<button class="zlink" aria-label=${said} title=${said} @click=${() => this.openLinked(to.id)}>${icon("link")}</button></div>`;
   }
 
   /* The button that was pressed stays on the new page pointing back, so focus goes to the heading, as the mock's does:
