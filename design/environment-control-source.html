@@ -43,8 +43,12 @@ body { display: block; min-height: 100vh; background: var(--bg); color: var(--fg
   .pagehead { display: grid; grid-template-columns: minmax(44px, 1fr) minmax(0, auto) minmax(max-content, 1fr); align-items: end; gap: 8px; }
   .pagehead > div { grid-column: 2; grid-row: 1; min-width: 0; }
   .pagehead > .zmenu { grid-column: 3; grid-row: 1; justify-self: end; }
-  .ztitle { position: relative; display: inline-block; max-width: 100%; padding-inline: 40px; box-sizing: border-box; }
-  .zlink { position: absolute; right: 0; top: 1px; width: 32px; height: 32px; padding: 0; border-radius: 16px; display: flex; align-items: center; justify-content: center; background: var(--card); border: 2px solid var(--line); color: var(--fg); }
+  /* Dot, name and link icon read as one group and the group is what's centred (#191): reserving the icon's room on both
+     sides as well left it 28px adrift of the name. */
+  .ztitle { display: inline-flex; align-items: center; max-width: 100%; vertical-align: top; }
+  .ztitle > h1 { min-width: 0; }
+  .ztitle .zname { padding-right: var(--zgap); }
+  .zlink { flex: none; width: 32px; height: 32px; padding: 0; border-radius: 16px; display: flex; align-items: center; justify-content: center; background: var(--card); border: 2px solid var(--line); color: var(--fg); }
   .zlink svg { width: 16px; height: 16px; fill: currentColor; }
   .zlink:hover { border-color: var(--primary); }
   .zlink:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
@@ -103,6 +107,19 @@ body { display: block; min-height: 100vh; background: var(--bg); color: var(--fg
   .card-head h2 { min-width: 0; overflow-wrap: anywhere; align-self: baseline; }
   /* Given a row's height by levelHeads, the head keeps its name at the top rather than floating in the middle. */
   .zone-card .card-head { align-content: flex-start; }
+  /* Inside the heading and after the name, so a screen reader meets the name first, but drawn on its left (the stakeholder's call). The name
+     keeps the heading's baseline, so the card's other items stay where they were. A zone it can't judge gets a ring, not a colour, so it can't
+     pass for any of the three. */
+  .zone-card .card-head h2 { display: flex; align-items: baseline; gap: .35em; }
+  .zdot { order: -1; flex: none; align-self: center; width: .5em; height: .5em; border-radius: 50%; box-sizing: border-box; background: var(--ok); }
+  .zdot.warn { background: var(--warn); }
+  .zdot.crit { background: var(--crit); }
+  .zdot.dead, .zdot.unset { background: none; border: 2px solid var(--dead); }
+  /* On a zone's own page the dot hangs in padding as wide on the name's right as on its left, so a zone with no link icon
+     keeps its name centred where it was. With the icon the right-hand padding shrinks to the same gap, and the name
+     moves by half the difference between the icon and the dot rather than by the whole dot. */
+  .zname { --zgap: .35em; display: inline-block; position: relative; padding-inline: calc(.5em + var(--zgap)); }
+  .zname > .zdot { position: absolute; left: 0; top: 50%; transform: translateY(-50%); }
   .cardnote { margin-left: auto; text-align: right; min-width: 0; align-self: baseline; }
   /* While sorting, the family's own arrows sit on a strip joined to the top of its cards. */
   .fambar { display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 12px; background: var(--tile); border: 1px solid var(--line); border-bottom: 0; border-radius: 12px 12px 0 0; }
@@ -343,6 +360,8 @@ body { display: block; min-height: 100vh; background: var(--bg); color: var(--fg
   .pill.critlow, .pill.crithigh { color: #FFFFFF; background: var(--crit); border-color: var(--crit); }
   .pill.dead { color: var(--dead); border-style: dashed; }
   .notice.critical { background: color-mix(in srgb, var(--crit) 16%, var(--card)); }
+  /* Amber like the dot and pills, so an entry that is only outside the ideal zone does not read as critical. */
+  .notice.warn .fixlink { color: var(--warn); }
   .period { display: flex; flex-direction: column; gap: 5px; }
   .period-top { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 10px; font-size: 13px; }
   .period-top strong { font-weight: 500; }
@@ -866,12 +885,13 @@ function linkText(z) {
   return kids.length ? `Zone: ${kids[0].name} is linked to this zone` : "";
 }
 /* The stakeholder's call (#189): on a zone's page the link is only an icon beside the name, its old line kept as the
-   hover text and the name a screen reader says. Pressing it goes to the other end of the link. The gap is reserved on
-   both sides of the name, so the name stays centred and a long one wraps before it reaches the icon. */
+   hover text and the name a screen reader says. Pressing it goes to the other end of the link. It sits as close to the
+   name as the dot does, and a long name wraps before it reaches the icon. */
 function titleWithLink(z) {
   const t = linkText(z), to = parentOf(z) || linkedZones(z)[0];
-  if (!t) return `<h1>${esc(z.name)}</h1>`;
-  return `<div class="ztitle"><h1>${esc(z.name)}</h1><button class="zlink" data-go="zone" data-zone="${to.id}" data-gohead aria-label="${esc(t)}" title="${esc(t)}">${icon("link")}</button></div>`;
+  const name = `<h1><span class="zname">${esc(z.name)}${stateDot(z)}</span></h1>`;
+  if (!t) return name;
+  return `<div class="ztitle">${name}<button class="zlink" data-go="zone" data-zone="${to.id}" data-gohead aria-label="${esc(t)}" title="${esc(t)}">${icon("link")}</button></div>`;
 }
 function linkLine(z, cls = "small muted") {
   const t = linkText(z);
@@ -961,16 +981,46 @@ function isDay(zone, t) {
 const period = (z) => isDay(z, NOW) ? "day" : "night";
 /* A new zone's limits are all 0 until Targets is confirmed, and judging a reading against them would only cry critical. */
 const targetsSet = (z) => !z.setup || z.setup.targets === "done";
-function bandState(z, k) {
+function bandState(z, k, v = z.now[k]) {
   if (k === "light") return "none";
   if (!targetsSet(targetsOf(z))) return "unset";
-  const [mn, lo, , hi, mx] = targetsOf(z).bands[period(z)][k], v = z.now[k];
+  const [mn, lo, , hi, mx] = targetsOf(z).bands[period(z)][k];
   if (v === null || v === undefined) return "dead";
   return v < mn ? "critlow" : v > mx ? "crithigh" : v < lo ? "low" : v > hi ? "high" : "ok";
 }
 const STATE = { ok: "Ideal", low: "Low", high: "High", critlow: "Critical", crithigh: "Critical", dead: "No data", unset: "No targets yet" };
 const ISSUE = { low: "low", high: "high", critlow: "critical low", crithigh: "critical high", dead: "no data" };
 const statePill = (s) => s === "none" ? "" : `<span class="pill ${s === "unset" ? "plain" : s}">${STATE[s]}</span>`;
+/* The zone's dot is read off the same judgement as its rows' pills, so the two can't disagree, but it also judges each
+   sensor counted in the zone's reading on its own: the stakeholder wants one sensor out of bounds to show even when the
+   zone's combined figure is fine, and a reading that should be there and isn't to keep the zone off green. A problem
+   that can be seen outranks a gap. A zone with no reading at all says no data even before its targets are set. */
+const ZONE_STATE = { crit: "Critical", warn: "Outside ideal zone", ok: "Ideal", unset: STATE.unset, dead: STATE.dead };
+const JUDGED = ["temperature", "humidity", "vpd"];
+const readingWord = (k) => (k === "vpd" ? M.vpd.label : M[k].label.toLowerCase());
+const STATE_TEST = { crit: (x) => x.startsWith("crit"), warn: (x) => x === "low" || x === "high", dead: (x) => x === "dead" };
+/* Overview's banners list the same causes the dot is judged on, so a red dot always has its line under Critical. A
+   sensor's problem that the zone's combined figure already has, or has worse the same way, is the zone's one problem
+   and is listed once, as the zone's. */
+const COVERS = { critlow: ["critlow", "low"], crithigh: ["crithigh", "high"], low: ["low"], high: ["high"], dead: ["dead"] };
+function zoneCauses(z) {
+  const rows = JUDGED.map((k) => bandState(z, k));
+  const own = countedEnv(z).map((s) => [s, JUDGED.map((k) => bandState(z, k, sensorValue(z, s, k) ?? null))]);
+  const causes = JUDGED.flatMap((k, i) => [{ k, st: rows[i], sensor: null }, ...own.map(([s, st]) => ({ k, st: st[i], sensor: s })).filter((c) => !(COVERS[rows[i]] || []).includes(c.st))]);
+  return { rows, own, causes };
+}
+function zoneVerdict(z) {
+  const { rows, own } = zoneCauses(z);
+  const all = [...rows, ...own.flatMap(([, st]) => st)];
+  const state = ["crit", "warn", "dead"].find((c) => all.some(STATE_TEST[c])) || (all.every((x) => x === "ok") ? "ok" : JUDGED.some((k) => z.now[k] !== null && z.now[k] !== undefined) ? "unset" : "dead");
+  const word = ZONE_STATE[state];
+  /* The rows already show a cause on the zone's combined figures; one that only a single sensor has would leave the dot unexplained. */
+  if (!STATE_TEST[state] || rows.some(STATE_TEST[state])) return { state, words: word };
+  const parts = own.map(([s, st]) => [s, JUDGED.filter((k, i) => STATE_TEST[state](st[i]))]).filter(([, ks]) => ks.length)
+    .map(([s, ks]) => (state === "dead" && ks.length === JUDGED.length ? s.name : `${s.name} ${andList(ks.map(readingWord))}`));
+  return { state, words: `${word}: ${parts.length > 2 ? `${parts.slice(0, 2).join(", ")} and ${parts.length - 2} more` : parts.join(", ")}` };
+}
+const stateDot = (z) => { const { state, words } = zoneVerdict(z), w = esc(words); return `<span class="zdot ${state}" role="img" aria-label="${w}" title="${w}"></span>`; };
 const edge = (z) => (((isDay(z, NOW) ? scheduleOf(z).nightAt : scheduleOf(z).dayAt) - NOW) % 1440 + 1440) % 1440;
 
 /* An Overview card is a button itself, so it can't hold the link. */
@@ -1007,11 +1057,18 @@ function renderChrome() {}
 
 function renderOverview() {
   if (!zones.length) return `<div class="wrap"><div><h1>Overview</h1></div><section class="card"><h2>No zones yet</h2><p class="muted">Add a zone, then map its sensors and devices from Home Assistant.</p><div class="row"><button class="btn primary add" data-addzone>${icon("plus")}Add a zone</button></div></section></div>`;
-  const states = zones.filter((z) => envOf(z).length).flatMap((z) => ["temperature", "humidity", "vpd"].filter((k) => !["ok", "unset"].includes(bandState(z, k))).map((k) => [`${z.name} ${M[k].short} ${ISSUE[bandState(z, k)]}`, bandState(z, k).startsWith("crit"), z.id, k]));
+  /* A reading with no data is listed only for the zone's combined figure, as before the dot judged each sensor. With one
+     sensor the zone's figure is that sensor's, so naming it would only repeat the zone. */
+  const states = zones.filter((z) => envOf(z).length).flatMap((z) => {
+    const many = countedEnv(z).length > 1;
+    const lines = zoneCauses(z).causes.filter((c) => (c.sensor ? STATE_TEST.crit(c.st) || STATE_TEST.warn(c.st) : !["ok", "unset", "none"].includes(c.st)))
+      .map((c) => [`${z.name} ${c.sensor && many ? `${c.sensor.short || c.sensor.name} ` : ""}${M[c.k].short} ${ISSUE[c.st]}`, c.st.startsWith("crit"), z.id, c.k]);
+    return lines.filter((l, i) => lines.findIndex((m) => m[0] === l[0]) === i);
+  });
   const link = ([text, , id, k]) => `<button class="fixlink" data-go="zone" data-zone="${id}" data-gometric="${k}">${esc(text)} &rsaquo;</button>`;
   const group = (list, title, cls) => (list.length ? `<div class="notice ${cls}"><strong>${title}</strong>${list.map(link).join("")}</div>` : "");
   const judgedAny = zones.some((z) => targetsSet(targetsOf(z)) && envOf(z).length);
-  const banner = states.length ? group(states.filter((s) => s[1]), "Critical", "critical") + group(states.filter((s) => !s[1]), "Outside ideal zone", "") : judgedAny ? `<div class="notice calm"><strong>All zones ideal</strong></div>` : "";
+  const banner = states.length ? group(states.filter((s) => s[1]), "Critical", "critical") + group(states.filter((s) => !s[1]), "Outside ideal zone", "warn") : judgedAny ? `<div class="notice calm"><strong>All zones ideal</strong></div>` : "";
   const a = ui.sort, shown = sortedZones();
   /* While sorting, a card is no button, so a tap on it can't open its zone and lose the order. A family moves as one
      block, by its own arrows, and a card in it moves only inside it, so a family is never split. */
@@ -1037,7 +1094,7 @@ function renderOverview() {
   };
   const card = (z) => {
     const ds = devices.filter((d) => d.ctl && d.zones.includes(z.id)), on = ds.filter((d) => d.on).length;
-    return `${a ? `<div class="card zone-card sorting" data-sortcard="${z.id}">` : `<button class="card zone-card" data-go="zone" data-zone="${z.id}">`}${tab(z)}<div class="card-head"><h2>${esc(z.name)}</h2>${cardNote(z)}${setupLeft(z).length ? '<span class="pill warn">Not set up</span>' : ""}${a ? cardArrows(z) : ""}</div>
+    return `${a ? `<div class="card zone-card sorting" data-sortcard="${z.id}">` : `<button class="card zone-card" data-go="zone" data-zone="${z.id}">`}${tab(z)}<div class="card-head"><h2>${esc(z.name)}${stateDot(z)}</h2>${cardNote(z)}${setupLeft(z).length ? '<span class="pill warn">Not set up</span>' : ""}${a ? cardArrows(z) : ""}</div>
       ${periodBlock(z, false)}
       <div class="rows">${["temperature", "humidity", "vpd"].map((k) => `<div class="mrow">${ic(M[k].icon, `var(${M[k].c})`)}<div><div class="t1">${M[k].label}</div><div class="t2">${fmt(k, z.now[k])}<span>${M[k].unit}</span></div></div>${track(z, k)}<div class="pillcell">${statePill(bandState(z, k))}</div></div>`).join("")}
         ${noLight(z) ? "" : `<div class="mrow">${ic(M.light.icon, `var(${M.light.c})`)}<div><div class="t1">${M.light.label}</div><div class="t2">${fmt("light", z.now.light)}<span>${M.light.unit}</span></div></div>${lightSpark(z)}</div>`}</div>
