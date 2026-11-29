@@ -113,8 +113,8 @@ body { display: block; min-height: 100vh; background: var(--bg); color: var(--fg
   .zone-card .card-head h2 { display: flex; align-items: baseline; gap: .35em; }
   .zdot { order: -1; flex: none; align-self: center; width: .5em; height: .5em; border-radius: 50%; box-sizing: border-box; background: var(--ok); }
   .zdot.warn { background: var(--warn); }
-  .zdot.crit { background: var(--crit); }
-  .zdot.dead, .zdot.unset { background: none; border: 2px solid var(--dead); }
+  .zdot.crit, .zdot.dead { background: var(--crit); }
+  .zdot.unset { background: none; border: 2px solid var(--dead); }
   /* On a zone's own page the dot hangs in padding as wide on the name's right as on its left, so a zone with no link icon
      keeps its name centred where it was. With the icon the right-hand padding shrinks to the same gap, and the name
      moves by half the difference between the icon and the dot rather than by the whole dot. */
@@ -357,7 +357,8 @@ body { display: block; min-height: 100vh; background: var(--bg); color: var(--fg
   /* Low and High are the warning member of the state pills, between Ideal's outline and Critical's solid fill, so a
      row's pill, bar and marker all read the traffic light colours (#192). */
   .pill.low, .pill.high { color: var(--fg); background: color-mix(in srgb, var(--warn) 22%, var(--card)); border-color: var(--warn); }
-  .pill.critlow, .pill.crithigh { color: #FFFFFF; background: var(--crit); border-color: var(--crit); }
+  /* A reading with no data is red like a critical one (#232); a device that's down or not known keeps the dashed grey. */
+  .pill.critlow, .pill.crithigh, .pill.nodata { color: #FFFFFF; background: var(--crit); border-color: var(--crit); }
   .pill.dead { color: var(--dead); border-style: dashed; }
   .notice.critical { background: color-mix(in srgb, var(--crit) 16%, var(--card)); }
   /* Amber like the dot and pills, so an entry that is only outside the ideal zone does not read as critical. */
@@ -992,15 +993,20 @@ function bandState(z, k, v = z.now[k]) {
 }
 const STATE = { ok: "Ideal", low: "Low", high: "High", critlow: "Critical", crithigh: "Critical", dead: "No data", unset: "No targets yet" };
 const ISSUE = { low: "low", high: "high", critlow: "critical low", crithigh: "critical high", dead: "no data" };
-const statePill = (s) => s === "none" ? "" : `<span class="pill ${s === "unset" ? "plain" : s}">${STATE[s]}</span>`;
+const PILL = { unset: "plain", dead: "nodata" };
+const statePill = (s) => s === "none" ? "" : `<span class="pill ${PILL[s] || s}">${STATE[s]}</span>`;
 /* The zone's dot is read off the same judgement as its rows' pills, so the two can't disagree, but it also judges each
    sensor counted in the zone's reading on its own: the stakeholder wants one sensor out of bounds to show even when the
-   zone's combined figure is fine, and a reading that should be there and isn't to keep the zone off green. A problem
-   that can be seen outranks a gap. A zone with no reading at all says no data even before its targets are set. */
-const ZONE_STATE = { crit: "Critical", warn: "Outside ideal zone", ok: "Ideal", unset: STATE.unset, dead: STATE.dead };
+   zone's combined figure is fine, and a reading that should be there and isn't to keep the zone off green. A missing
+   reading is red like a critical one (#232): the boards report on a timer, so one that has stopped is a board down and
+   the zone is flying blind. The words still tell the two apart. A zone whose targets aren't set isn't judged at all, so
+   it is the only grey. */
+const ZONE_STATE = { crit: "Critical", dead: STATE.dead, warn: "Outside ideal zone", ok: "Ideal", unset: STATE.unset };
 const JUDGED = ["temperature", "humidity", "vpd"];
 const readingWord = (k) => (k === "vpd" ? M.vpd.label : M[k].label.toLowerCase());
-const STATE_TEST = { crit: (x) => x.startsWith("crit"), warn: (x) => x === "low" || x === "high", dead: (x) => x === "dead" };
+const STATE_TEST = { crit: (x) => x.startsWith("crit"), dead: (x) => x === "dead", warn: (x) => x === "low" || x === "high" };
+const WORST_FIRST = ["crit", "dead", "warn"];
+const isRed = (x) => STATE_TEST.crit(x) || STATE_TEST.dead(x);
 /* Overview's banners list the same causes the dot is judged on, so a red dot always has its line under Critical. A
    sensor's problem that the zone's combined figure already has, or has worse the same way, is the zone's one problem
    and is listed once, as the zone's. */
@@ -1014,7 +1020,7 @@ function zoneCauses(z) {
 function zoneVerdict(z) {
   const { rows, own } = zoneCauses(z);
   const all = [...rows, ...own.flatMap(([, st]) => st)];
-  const state = ["crit", "warn", "dead"].find((c) => all.some(STATE_TEST[c])) || (all.every((x) => x === "ok") ? "ok" : JUDGED.some((k) => z.now[k] !== null && z.now[k] !== undefined) ? "unset" : "dead");
+  const state = WORST_FIRST.find((c) => all.some(STATE_TEST[c])) || (all.every((x) => x === "ok") ? "ok" : "unset");
   const word = ZONE_STATE[state];
   /* The rows already show a cause on the zone's combined figures; one that only a single sensor has would leave the dot unexplained. */
   if (!STATE_TEST[state] || rows.some(STATE_TEST[state])) return { state, words: word };
@@ -1059,12 +1065,13 @@ function renderChrome() {}
 
 function renderOverview() {
   if (!zones.length) return `<div class="wrap"><div><h1>Overview</h1></div><section class="card"><h2>No zones yet</h2><p class="muted">Add a zone, then map its sensors and devices from Home Assistant.</p><div class="row"><button class="btn primary add" data-addzone>${icon("plus")}Add a zone</button></div></section></div>`;
-  /* A reading with no data is listed only for the zone's combined figure, as before the dot judged each sensor. With one
-     sensor the zone's figure is that sensor's, so naming it would only repeat the zone. */
-  const states = zones.filter((z) => envOf(z).length).flatMap((z) => {
+  /* Every cause that colours a dot is listed, a reading with no data under Critical with the critical ones since it turns
+     the dot red too (#232), a zone with no sensors left included. With one sensor the zone's figure is that sensor's, so
+     naming it would only repeat the zone. */
+  const states = zones.flatMap((z) => {
     const many = countedEnv(z).length > 1;
-    const lines = zoneCauses(z).causes.filter((c) => (c.sensor ? STATE_TEST.crit(c.st) || STATE_TEST.warn(c.st) : !["ok", "unset", "none"].includes(c.st)))
-      .map((c) => [`${z.name} ${c.sensor && many ? `${c.sensor.short || c.sensor.name} ` : ""}${M[c.k].short} ${ISSUE[c.st]}`, c.st.startsWith("crit"), z.id, c.k]);
+    const lines = zoneCauses(z).causes.filter((c) => WORST_FIRST.some((t) => STATE_TEST[t](c.st)))
+      .map((c) => [`${z.name} ${c.sensor && many ? `${c.sensor.short || c.sensor.name} ` : ""}${M[c.k].short} ${ISSUE[c.st]}`, isRed(c.st), z.id, c.k]);
     return lines.filter((l, i) => lines.findIndex((m) => m[0] === l[0]) === i);
   });
   const link = ([text, , id, k]) => `<button class="fixlink" data-go="zone" data-zone="${id}" data-gometric="${k}">${esc(text)} &rsaquo;</button>`;
