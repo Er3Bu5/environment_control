@@ -1972,8 +1972,6 @@ await tap("[data-lothers]"); ln = await linkNow();
 check("One zone: the toggle on lists them where they fall, pressed and keeping focus, with no count line", same(ln.rows, TENT) && ln.toggle.pressed === "true" && ln.hidden === null && (await ev(`document.activeElement.matches("[data-lothers]")`)) === true, ln);
 check("One zone: such a row reads as unavailable, has no tick, says which zone has it, and can still be reached", same(await linkRowOf(TENT_ON), { disabled: "true", pressed: "false", tick: "", sub: "In Zone: Veg", focusable: true }), await linkRowOf(TENT_ON));
 await toggleShots("onezone-toggle-on");
-/* Zone details' refused parent (#189) has to show the same pointer as this row. */
-const refusedAutoCursor = await ev(`getComputedStyle(document.querySelector('[data-lpick="${TENT_ON}"]')).cursor`);
 await tap(`[data-lpick="${TENT_ON}"]`);
 check("One zone: tapping it explains in the panel's dialog, with one ordinary OK button, and ticks nothing", same(await okAsk(), { role: "alertdialog", title: "Tent Lights On", text: "This automation is already associated to Zone: Veg. Please remove it before associating it with a new zone.", buttons: ["OK|btn primary"], focus: "dlg-title" }) && (await ev(`ui.linkw.pick["${TENT_ON}"]`)) === undefined, await okAsk());
 await toggleShots("onezone-dialog");
@@ -3472,6 +3470,11 @@ await reset();
 } if (runs("linked")) {
 /* The Automation switches part has this too, and a part run on its own doesn't reach it. */
 const backTo = () => ev(`(()=>{const d=document.querySelector("#modal [data-autosdlg]");return {same:d===window.autosWas&&!d.inert,over:!!document.querySelector("#modal > .modal.over"),top:document.querySelector("#autos-scroll").scrollTop,was:window.autosTop,chip:ui.autos.page,focus:document.activeElement.closest("[data-autorow]")?.dataset.autorow||document.activeElement.id}})()`);
+/* Zone details' refused parent (#189) has to show the same pointer as a refused row in Link automations. That row is
+   the sharing part's, and a part on its own page can't see what another read, so this part reads the row itself. */
+await linkFromSetup("nursery"); await linkSearch("tent"); await tap("[data-lothers]");
+const refusedAutoCursor = await ev(`(()=>{const b=document.querySelector('[data-lpick="${TENT_ON}"][aria-disabled="true"]');return b?getComputedStyle(b).cursor:null})()`);
+await ev(`ui.linkw=null;ui.screen="setup";render();window.scrollTo(0,0)`); await sleep(30);
 {
 const both = async (name) => {
   await ev(`(()=>{const t=document.querySelector("#toast");if(t)t.hidden=true})()`);
