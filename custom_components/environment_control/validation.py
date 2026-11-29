@@ -323,6 +323,12 @@ def _check_parents(zones: list[dict[str, Any]], before: list[dict[str, Any]]) ->
             _fail(f"{zid} has zones linked to it, so it can't be linked to another")
         if "parent" in parent:
             _fail(f"{zid} is linked to a zone that is itself linked to another")
+        # One to one for now (the stakeholder, #189). Only a link this save makes or moves is held to it, so a setup
+        # stored with two zones linked to one parent before the rule still saves while its links are left alone. The
+        # mock's fake backend lets this through for its own checks; the panel's browser tests add it on their page.
+        if moved(z) and any(o is not z and o.get("parent") == pid for o in zones):
+            name = _zone_name(parent)
+            _fail(f"Zone: {name} already has a linked zone. For now a zone can have only one.")
 
 
 def _check_shared_sensors(zones: list[dict[str, Any]], before: list[dict[str, Any]]) -> None:
