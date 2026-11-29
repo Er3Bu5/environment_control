@@ -147,10 +147,12 @@ import {
   linkTarget,
   linksInUse,
   liveBands,
+  limitEntities,
   chartAxes,
   moveOnChart,
   nudge,
   openTargets,
+  orderLimits,
   pickLink,
   setSource,
   setTarget,
@@ -667,7 +669,10 @@ export class EcApp extends LitElement {
         if (st) next[e] = st;
         else delete next[e];
       }
+      const helpers = m.type === "init" ? null : limitEntities(this.stored?.zones ?? []);
+      const helperMoved = !helpers || Object.keys(m.states).some((e) => helpers.has(e) && numberOf(this.states[e]) !== numberOf(next[e]));
       [this.states, this.now] = [next, Date.now()];
+      if (helperMoved) this.keepLimitsInOrder();
     }
     if (m.type === "states") this.controlsReported(Object.keys(m.states));
     if (m.type === "states") {
@@ -803,6 +808,25 @@ export class EcApp extends LitElement {
     const r = await this.ask("save", { base: this.stored.revision, config: c });
     if (r.ok && r.stored) this.stored = { ...r.stored, zones: familyOrder(r.stored.zones) };
     return r;
+  }
+
+  /* A helper moved past a stored Low or High sets it to that limit and stores it, also once at load for values already
+     past. Only a helper's change asks, so a Targets apply that lowers a Min and the Low under it together isn't undone
+     before its helper write reports. One save at a time: helpers often move together, and a second save from the same
+     revision would be refused. */
+  private ordering = false;
+  private orderAgain = false;
+  private keepLimitsInOrder(): void {
+    if (this.ordering) {
+      this.orderAgain = true;
+      return;
+    }
+    if (!this.stored || !orderLimits(this.config, this.states)) return;
+    [this.ordering, this.orderAgain] = [true, false];
+    void this.save((c) => void orderLimits(c, this.states)).finally(() => {
+      this.ordering = false;
+      if (this.orderAgain) this.keepLimitsInOrder();
+    });
   }
 
   private toast(text: string): void {

@@ -10,11 +10,13 @@ import {
   followLeaf,
   hasTarget,
   idealFits,
+  limitEntities,
   limitHelpers,
   liveBands,
   moveOnChart,
   nudge,
   openTargets,
+  orderLimits,
   pickLink,
   rhAt,
   setSource,
@@ -366,5 +368,71 @@ describe("helpers offered for a limit", () => {
     expect(list[0].entity).toBe(MIN);
     expect(list.filter((x) => x.fits).map((x) => x.entity).sort()).toEqual([MAX, MIN, TGT].sort());
     expect(limitHelpers("light.dayMin", ["garden"], catalog)[0].entity).toBe("input_number.day_lights_garden_min_threshold");
+  });
+});
+
+/* #202: a helper moved past a stored Low or High sets it to the limit it passed, and that is what gets stored. */
+describe("limits in order", () => {
+  const NMIN = "input_number.garden_night_temperature_min", NMAX = "input_number.garden_night_temperature_max";
+  const linked = (over: Record<string, unknown> = {}) =>
+    garden({ helpers: { bands: { day: { temperature: { min: MIN, target: TGT, max: MAX } }, night: { temperature: { min: NMIN, max: NMAX } } } }, ...over });
+  const at = (day: Record<string, string>, night: Record<string, string> = {}): Record<string, HaState> => ({
+    ...states,
+    ...Object.fromEntries(Object.entries({ ...day, ...night }).map(([e, v]) => [e, st(v)])),
+  });
+  const ordered = (z: Record<string, unknown>, s: Record<string, HaState>) => {
+    const c = { zones: [z], devices: [] };
+    return { moved: orderLimits(c, s), bands: c.zones[0].bands as ReturnType<typeof bands> };
+  };
+
+  it("sets a Low a Min moved above to the Min, and a High a Max moved below to the Max", () => {
+    const s = at({ [MIN]: "24.5", [MAX]: "26.5" });
+    expect(liveBands(linked(), s).day.temperature).toEqual([24.5, 24.5, 25, 26.5, 26.5]);
+    const r = ordered(linked(), s);
+    expect(r.moved).toBe(true);
+    expect(r.bands.day.temperature).toEqual([23, 24.5, 25, 26.5, 28]);
+    expect(r.bands.night.temperature).toEqual(bands().night.temperature);
+  });
+
+  it("sets a Low a Target moved below to the Target, and a High a Target moved above to the Target", () => {
+    expect(ordered(linked(), at({ [TGT]: "23.5" })).bands.day.temperature).toEqual([23, 23.5, 25, 27, 28]);
+    expect(ordered(linked(), at({ [TGT]: "27.5" })).bands.day.temperature).toEqual([23, 24, 25, 27.5, 28]);
+  });
+
+  it("without a Target, holds Low to Min..Max and High to Low..Max", () => {
+    const none = () => {
+      const b = bands();
+      for (const p of [b.day, b.night]) for (const v of [p.temperature, p.humidity, p.vpd]) v[2] = null as unknown as number;
+      return b;
+    };
+    expect(ordered(linked({ bands: none() }), at({ [MAX]: "23.5" })).bands.day.temperature).toEqual([23, 23.5, null, 23.5, 28]);
+    expect(ordered(linked({ bands: none() }), at({ [MIN]: "27.5" })).bands.day.temperature).toEqual([23, 27.5, null, 27.5, 28]);
+  });
+
+  it("judges night on its own", () => {
+    const r = ordered(linked(), at({}, { [NMIN]: "21", [NMAX]: "24" }));
+    expect(r.bands.night.temperature).toEqual([16, 21, 23, 24, 26]);
+    expect(r.bands.day.temperature).toEqual(bands().day.temperature);
+  });
+
+  it("stores nothing when nothing is out of order", () => {
+    const r = ordered(linked(), states);
+    expect(r.moved).toBe(false);
+    expect(r.bands).toEqual(bands());
+  });
+
+  it("stores nothing for helpers out of order themselves, and still draws Low and High inside them", () => {
+    const s = at({ [MIN]: "27.5", [MAX]: "23.5" });
+    const live = liveBands(linked(), s).day.temperature;
+    expect(live[1]).toBeGreaterThanOrEqual(27.5);
+    expect(live[3]).toBeLessThanOrEqual(23.5);
+    const r = ordered(linked(), s);
+    expect(r.moved).toBe(false);
+    expect(r.bands.day.temperature).toEqual(bands().day.temperature);
+  });
+
+  it("listens only to the helpers a zone's limits sit on", () => {
+    expect([...limitEntities([linked()])].sort()).toEqual([MIN, MAX, NMIN, NMAX, TGT].sort());
+    expect(limitEntities([here()]).size).toBe(0);
   });
 });
