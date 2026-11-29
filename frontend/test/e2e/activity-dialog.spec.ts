@@ -2,7 +2,7 @@
    Assistant only answers the design mock's request by day, so this plays the real one, a page of a local day by its
    start and end in seconds, newest first, cut at a row limit with the rest read up to next_end. The clock is UTC so each
    entry's time on the page is its place in the day. */
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { type Frame, type Page, expect, test } from "@playwright/test";
 import { PAGE, app, goTo, moreButton, panelFrame, zoneMenu } from "./helpers";
 
@@ -191,7 +191,7 @@ test("each filter chip shows only its kind across every day read, keeps focus, a
   }
   await dialog(frame).getByRole("button", { name: "Lights", exact: true }).click();
   await expect(dialog(frame).locator(".act-day").last().locator("p")).toHaveText("Nothing of this kind on this day.");
-  /* The backend sends no climate entries yet, so Climate is empty on every day, and says so. */
+  /* None of these days has a climate row, so Climate is empty on every one, and says so. */
   const climate = dialog(frame).getByRole("button", { name: "Climate", exact: true });
   await climate.click();
   await expect(climate).toBeFocused();
@@ -373,6 +373,63 @@ test("a sensor row names its reading as the rest of the panel does", async ({ pa
     "Environment under humidity came back",
     "Environment under some reading stopped reporting",
   ]);
+});
+
+test("the Climate chip shows when the zone's reading crossed a limit, worded as the mock words it, among the other rows", async ({ page }) => {
+  const climate = (when: number, metric: string, level: string, value: number) => ({ kind: "climate", at: when, metric, level, value, limit: "high", limit_value: 70, period: "day" });
+  const frame = await open(page, {
+    days: {
+      0: [
+        climate(at(11, 22), "humidity", "ok", 66.8),
+        device("humidifier.garden_dehumidifier", "Garden Dehumidifier", "on", at(11), { type: "automation", name: "Day Humidity Upper Limit", trigger: humidity }),
+        climate(at(10, 58), "humidity", "high", 67.4),
+        climate(at(9, 40), "temperature", "crithigh", 31.2),
+        climate(at(9, 30), "temperature", "dead", 31.2),
+        climate(at(8, 5), "vpd", "low", 0.91),
+        climate(at(7, 50), "temperature", "critlow", 15),
+      ],
+    },
+  });
+  const all = await rows(frame);
+  expect(all.map((x) => [x.time, x.kind, x.text, x.by])).toEqual([
+    ["11:22", "climate", "Humidity back in ideal zone at 66.8%", ""],
+    ["11:00", "device", "Dehumidifier turned on", "By Day Humidity Upper Limit, when Garden Environment Average Humidity crossed a limit"],
+    ["10:58", "climate", "Humidity above ideal zone at 67.4%", ""],
+    ["09:40", "climate", "Temperature critical high at 31.2 °C", ""],
+    ["08:05", "climate", "VPD below ideal zone at 0.91 kPa", ""],
+    ["07:50", "climate", "Temperature critical low at 15.0 °C", ""],
+  ]);
+  const chip = dialog(frame).getByRole("button", { name: "Climate", exact: true });
+  await chip.click();
+  await expect(chip).toHaveAttribute("aria-pressed", "true");
+  expect((await rows(frame)).map((x) => x.text)).toEqual(all.filter((x) => x.kind === "climate").map((x) => x.text));
+  /* In its kind's colour and icon, as the mock draws a climate row. */
+  const looks = await dialog(frame).evaluate((d) =>
+    [...d.querySelectorAll("#act-body .act-row")].map((r) => {
+      const ic = r.querySelector(".ic") as HTMLElement;
+      return [ic.querySelector("path")?.getAttribute("d") ?? "", ic.style.getPropertyValue("--c"), r.classList.contains("unavail")];
+    }),
+  );
+  expect(looks.map(([d, c, un]) => [ICON_BY_PATH[d as string], c, un])).toEqual(Array(5).fill(["gauge", "var(--vpd)", false]));
+  await dialog(frame).getByRole("button", { name: "Sensors", exact: true }).click();
+  await expect(dialog(frame).locator(".act-day p")).toHaveText("Nothing of this kind on this day.");
+});
+
+/* For a look by eye: ACT_SHOTS=<folder> saves the dialog with the Climate chip on, in the dark theme. */
+test("the Climate chip in the dark theme, saved for a look", async ({ page }, info) => {
+  test.skip(!process.env.ACT_SHOTS || info.project.name !== "desktop", "only when asked, once");
+  const climate = (when: number, metric: string, level: string, value: number) => ({ kind: "climate", at: when, metric, level, value });
+  await page.goto(PAGE);
+  const frame = await panelFrame(page);
+  await fakeActivity(page, { days: { 0: [...TODAY, climate(at(11, 22), "humidity", "ok", 66.8), climate(at(10, 58), "humidity", "high", 67.4), climate(at(9, 40), "temperature", "crithigh", 31.2), climate(at(8, 5), "vpd", "low", 0.91)] } });
+  await goTo(frame, "Setup");
+  await app(frame).getByRole("group", { name: "Appearance" }).getByRole("button", { name: "Dark", exact: true }).click();
+  await goTo(frame, "Garden");
+  await zoneMenu(frame, "View activity");
+  await expect(dialog(frame).locator(".act-loading")).toHaveCount(0);
+  await dialog(frame).getByRole("button", { name: "Climate", exact: true }).click();
+  mkdirSync(process.env.ACT_SHOTS as string, { recursive: true });
+  await page.screenshot({ path: `${process.env.ACT_SHOTS}/climate.png` });
 });
 
 /* The panel's icons by their drawn path, so a row's icon can be named. */
