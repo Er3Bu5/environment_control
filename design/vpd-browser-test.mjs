@@ -106,6 +106,13 @@ for (const c of contexts) {
 const onHA = async (expression) => { const r = await send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true, contextId: topContext }); if (r.result.exceptionDetails) throw new Error(expression + " -> " + JSON.stringify(r.result.exceptionDetails.exception?.description)); return r.result.result.value; };
 frameOffset = await onHA(`(()=>{const r=document.querySelector("environment-control-panel").getBoundingClientRect();return {x:r.left,y:r.top}})()`);
 console.log("IN FRAME:", await ev(`window.self !== window.top`), "origin:", await ev(`location.origin + " / " + self.origin`));
+/* Newer Chromium ignores focus() from inside the sandboxed frame until the frame has had a real tap. In sequence an
+   earlier section always gave it one; a part on its own page hadn't, and its focus checks failed on CI's Chromium only.
+   So a part starts on a page a person has touched, tapping a blank square that nothing handles. */
+if (part) {
+  await ev(`(()=>{const b=document.createElement("div");b.id="touched";b.style.cssText="position:fixed;left:0;bottom:0;width:8px;height:8px;z-index:99999";document.body.append(b)})()`);
+  await tap("#touched"); await ev(`document.querySelector("#touched").remove()`);
+}
 if (runs("keyboard")) {
 /* The frame holds the whole UI, so it's where a bad dependency or an injected name would run. It must reach nothing. */
 const escaped = await (async () => { const r = await send("Runtime.evaluate", { expression: `(async()=>{const r={};try{parent.document.title;r.parent="read"}catch{r.parent="blocked"}try{localStorage.length;r.storage="read"}catch{r.storage="blocked"}try{document.cookie;r.cookie="read"}catch{r.cookie="blocked"}try{await fetch("data:text/plain,x");r.fetch="sent"}catch{r.fetch="blocked"}const s=document.createElement("script");s.textContent="window.__injected=1";document.head.append(s);await new Promise(r=>setTimeout(r,50));r.script=window.__injected?"ran":"blocked";return r})()`, returnByValue: true, awaitPromise: true, contextId: frameContext }); return r.result.result.value; })();
