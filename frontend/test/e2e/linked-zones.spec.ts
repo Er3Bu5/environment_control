@@ -100,6 +100,35 @@ test.describe("linked zones", () => {
     expect((await stored(page)).zones.find((z) => z.id === "garden")?.parent).toBeUndefined();
   });
 
+  /* The sample room never puts a taken parent next to a pickable one in an existing zone, so a new zone reaches it. */
+  test("an arrow key that lands on a zone that already has a linked zone is undone and says why, leaving the earlier pick", async ({ page }) => {
+    await page.goto(PAGE);
+    const frame = await panelFrame(page);
+    await goTo(frame, "Setup");
+    await app(frame).getByRole("button", { name: "Add zone" }).click();
+    await app(frame).getByLabel("Zone name").fill("Bench");
+    await app(frame).getByLabel("Zone name").press("Enter");
+    await linkBox(frame).check();
+    const garden = linkedTo(frame).getByLabel("Zone: Garden", { exact: true });
+    const veg = linkedTo(frame).getByLabel("Zone: Veg", { exact: true });
+    await expect(linkedTo(frame).getByRole("radio")).toHaveCount(2);
+    await garden.check();
+    await page.keyboard.press("ArrowRight");
+    const told = alert(frame);
+    await expect(told.getByRole("heading", { name: "Zone: Veg", exact: true })).toBeVisible();
+    await expect(told.locator("#dlg-text")).toHaveText("Zone: Veg already has a linked zone. For now a zone can have only one.");
+    await dialogFoot(told, ["OK"]);
+    await expect(veg).not.toBeChecked();
+    await told.getByRole("button", { name: "OK" }).click();
+    await expect(alert(frame)).toHaveCount(0);
+    const focusedParent = () => app(frame).evaluate((el) => (el.shadowRoot?.activeElement as HTMLInputElement | null)?.value ?? "");
+    await expect.poll(focusedParent).toBe("veg");
+    await expect(veg).not.toBeChecked();
+    await expect(garden).toBeChecked();
+    await bar(frame).getByRole("button", { name: "Review and apply" }).click();
+    await expect(dialog(frame).locator(".review-row", { hasText: "Linked to" }).locator("b")).toHaveText("Zone: Garden");
+  });
+
   test("every refused choice shows the same not-allowed pointer: the parent Zone details won't take and another zone's automation", async ({ page }) => {
     const frame = await open(page, "Garden", "Automations");
     await app(frame).getByRole("searchbox", { name: "Search Home Assistant" }).fill("tent lights");
