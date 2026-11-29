@@ -72,6 +72,30 @@ export interface History {
   step: number;
   series: Record<string, { first: number | null; values: Bucket[] }>;
 }
+/* A page of a zone's Activity as the host passes it on: newest first, times in seconds. `more` means this page stopped
+   at the backend's row limit and the rest of the same span is read with `nextEnd` as its end. */
+export interface ActTrigger {
+  kind: string;
+  name: string;
+}
+export interface ActCause {
+  type: string;
+  name: string;
+  entity: string;
+  trigger: ActTrigger | null;
+}
+export type ActEntry =
+  | { kind: "device" | "automation"; when: number; entity: string; name: string; state: string; cause: ActCause }
+  | { kind: "run"; when: number; entity: string; name: string; trigger: ActTrigger; count: number; first: number; last: number }
+  | { kind: "sensor"; when: number; sensor: string; name: string; reading: string; state: string; cause: ActCause };
+export interface ActivityPage {
+  start: number;
+  end: number;
+  earliest: number | null;
+  more: boolean;
+  nextEnd: number | null;
+  entries: ActEntry[];
+}
 export type HostMessage =
   | ({ type: "init"; states: Record<string, unknown>; theme: Theme; narrow: boolean } & Stored)
   | ({ type: "config" } & Stored)
@@ -80,7 +104,7 @@ export type HostMessage =
   | { type: "narrow"; narrow: boolean }
   /* The back gesture or button, which the host hears and the frame can't. */
   | { type: "back" }
-  | { type: "result"; req: number; ok: boolean; error?: string; catalog?: Catalog; stored?: Stored; history?: History };
+  | { type: "result"; req: number; ok: boolean; error?: string; code?: string; catalog?: Catalog; stored?: Stored; history?: History; activity?: ActivityPage };
 
 const COLOR = /^(#[0-9a-f]{3,8}|rgba?\(\s*[\d.]+%?\s*,\s*[\d.]+%?\s*,\s*[\d.]+%?\s*(,\s*[\d.]+%?\s*)?\)|[a-z]{3,20})$/i;
 const COLOR_KEYS = ["primary", "bg", "card", "tile", "fg", "muted", "line"];
@@ -185,6 +209,29 @@ export function readHistory(h: unknown): History | null {
   return { start: h.start, end: h.end, step: h.step, series };
 }
 
+const text = (v: unknown): string => (typeof v === "string" ? v : "");
+const readTrigger = (t: unknown): ActTrigger => (isObj(t) ? { kind: text(t.kind), name: text(t.name) } : { kind: "", name: "" });
+const readCause = (c: unknown): ActCause =>
+  isObj(c) ? { type: text(c.type), name: text(c.name), entity: text(c.entity), trigger: isObj(c.trigger) ? readTrigger(c.trigger) : null } : { type: "", name: "", entity: "", trigger: null };
+
+function readEntry(e: unknown): ActEntry | null {
+  if (!isObj(e) || !finite(e.when)) return null;
+  if (e.kind === "device" || e.kind === "automation") return { kind: e.kind, when: e.when, entity: text(e.entity), name: text(e.name), state: text(e.state), cause: readCause(e.cause) };
+  if (e.kind === "run") {
+    const count = finite(e.count) && e.count >= 1 ? Math.floor(e.count) : 1;
+    return { kind: "run", when: e.when, entity: text(e.entity), name: text(e.name), trigger: readTrigger(e.trigger), count, first: finite(e.first) ? e.first : e.when, last: finite(e.last) ? e.last : e.when };
+  }
+  if (e.kind === "sensor") return { kind: "sensor", when: e.when, sensor: text(e.sensor), name: text(e.name), reading: text(e.reading), state: text(e.state), cause: readCause(e.cause) };
+  return null;
+}
+
+/* Entry by entry: one this panel can't read is left out rather than drawn as a guess, and the page still shows. */
+export function readActivity(a: unknown): ActivityPage | null {
+  if (!isObj(a) || !finite(a.start) || !finite(a.end) || !Array.isArray(a.entries)) return null;
+  const entries = a.entries.map(readEntry).filter((e): e is ActEntry => e !== null);
+  return { start: a.start, end: a.end, earliest: finite(a.earliest) ? a.earliest : null, more: a.more === true, nextEnd: finite(a.next_end) ? a.next_end : null, entries };
+}
+
 export function readHostMessage(data: unknown): HostMessage | null {
   if (!isObj(data) || data.v !== 1 || typeof data.type !== "string") return null;
   switch (data.type) {
@@ -212,14 +259,17 @@ export function readHostMessage(data: unknown): HostMessage | null {
       /* A save answers with what the backend stored, which replaces the frame's copy. */
       const stored = "revision" in data ? readStored(data) : null;
       const history = "history" in data ? readHistory(data.history) : null;
+      const activity = "activity" in data ? readActivity(data.activity) : null;
       return {
         type: "result",
         req: data.req as number,
         ok: data.ok,
         ...(typeof data.error === "string" ? { error: data.error } : {}),
+        ...(typeof data.code === "string" ? { code: data.code } : {}),
         ...(catalog ? { catalog } : {}),
         ...(stored ? { stored } : {}),
         ...(history ? { history } : {}),
+        ...(activity ? { activity } : {}),
       };
     }
     default:
