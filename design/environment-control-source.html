@@ -169,7 +169,8 @@ body { display: block; min-height: 100vh; background: var(--bg); color: var(--fg
   .look[aria-pressed="true"] { border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary); font-weight: 500; }
   .look[aria-pressed="true"] svg { fill: var(--primary); }
 
-  .btn.danger { background: var(--crit); border-color: var(--crit); color: #FFFFFF; font-weight: 500; }
+  /* standout is the same red for a button that must not be missed, kept apart from danger so that class still means a destructive action. */
+  .btn.danger, .btn.standout { background: var(--crit); border-color: var(--crit); color: #FFFFFF; font-weight: 500; }
   .fixlink { border: 0; background: none; padding: 2px 0; font: inherit; color: var(--primary); cursor: pointer; text-align: left; }
   .fixlink:hover { text-decoration: underline; }
   .fixlink[hidden] { display: none; }
@@ -3627,7 +3628,7 @@ function renderWizard() {
     const devNotice = left.length ? `<div class="notice" id="wiz-unplaced"><strong>${unplacedWords(left)}</strong><span>${esc(left.map((d) => d.name).join(", "))}. They don't need to be: placing a device is optional, and only placed devices show on ${esc(called)}'s map.</span></div>` : "";
     /* Since #36 Device placement only places: sensors, devices and virtual devices are added and named in Device identification. */
     const addVirtual = `${virtList ? `<div class="small muted">Virtual devices, not in Home Assistant</div><div class="sensor-list">${virtList}</div>` : ""}
-      <div class="row"><button class="btn" data-weditdevs>Add or edit devices</button><span class="small muted">Sensors, devices and virtual devices are added, named and removed in Device identification.</span></div>`;
+      <div class="row"><button class="btn standout" data-weditdevs>Add or edit devices</button><span class="small muted">Sensors, devices and virtual devices are added, named and removed in Device identification.</span></div>`;
     body = `${w.sensors.length ? `<div class="small muted">Sensors</div><div class="sensor-list">${list}</div>` : `<div class="notice"><strong>No sensors yet</strong><span>Device identification picks ${esc(called)}'s sensors from Home Assistant. Devices can be placed now.</span></div>`}
       ${w.devs.length ? `<div class="small muted">Devices, optional</div><div class="sensor-list">${devList}</div>` : ""}${addVirtual}
       <div class="now"><strong>${prompt}</strong></div>
