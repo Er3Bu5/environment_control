@@ -20,6 +20,7 @@ from .activity import (
     zone_entities,
 )
 from .catalog import async_build_catalog
+from .climate import plan as climate_plan
 from .const import DOMAIN
 from .history import HOURS, MAX_BUCKETS, MAX_ENTITIES, MIN_BUCKETS, async_history, mapped_readings
 from .limits import zone_limits
@@ -152,7 +153,8 @@ async def ws_history(hass: HomeAssistant, connection: websocket_api.ActiveConnec
 )
 @websocket_api.async_response
 async def ws_activity(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
-    """One page of a zone's Activity: its devices and linked automations from the logbook, its sensors from history."""
+    """One page of a zone's Activity: its devices and linked automations from the logbook, its sensors and its
+    readings against its limits from history."""
     store = _store(hass)
     if store is None:
         connection.send_error(msg["id"], "not_loaded", "Environment Control isn't set up.")
@@ -175,7 +177,8 @@ async def ws_activity(hass: HomeAssistant, connection: websocket_api.ActiveConne
         )
         return
     try:
-        result = await async_activity(hass, msg["zone"], found, msg["start"], msg["end"])
+        judged = climate_plan(store.data, msg["zone"], store.zone_changes, dt_util.get_default_time_zone())
+        result = await async_activity(hass, msg["zone"], found, msg["start"], msg["end"], judged)
     except ActivityTooOld:
         connection.send_error(msg["id"], "invalid_format", "Activity doesn't reach back that far.")
         return
