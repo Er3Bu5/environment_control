@@ -7,17 +7,20 @@ const Z = (id: string, parent?: string) => ({ id, name: id[0].toUpperCase() + id
 const ids = (list: { id: string }[]) => list.map((z) => z.id);
 
 describe("families", () => {
-  const list = [Z("garden"), Z("veg"), Z("nursery", "veg"), Z("seedlings", "veg"), Z("tent")];
+  const list = [Z("garden"), Z("veg"), Z("nursery", "veg"), Z("tent"), Z("seedlings", "tent")];
 
   it("a family is a parent and the zones linked to it, one level deep", () => {
-    expect(ids(familyOf(list, "nursery"))).toEqual(["veg", "nursery", "seedlings"]);
-    expect(ids(familyOf(list, "veg"))).toEqual(["veg", "nursery", "seedlings"]);
+    expect(ids(familyOf(list, "nursery"))).toEqual(["veg", "nursery"]);
+    expect(ids(familyOf(list, "veg"))).toEqual(["veg", "nursery"]);
+    expect(ids(familyOf(list, "seedlings"))).toEqual(["tent", "seedlings"]);
     expect(ids(familyOf(list, "garden"))).toEqual(["garden"]);
     expect(ids(familyOf(list, "gone"))).toEqual([]);
-    expect(sameFamily(list[2], list[3])).toBe(true);
     expect(sameFamily(list[1], list[2])).toBe(true);
+    expect(sameFamily(list[3], list[4])).toBe(true);
+    expect(sameFamily(list[2], list[4])).toBe(false);
     expect(sameFamily(list[0], list[2])).toBe(false);
-    expect(ids(linkedZones(list, "veg"))).toEqual(["nursery", "seedlings"]);
+    expect(ids(linkedZones(list, "veg"))).toEqual(["nursery"]);
+    expect(ids(linkedZones(list, "tent"))).toEqual(["seedlings"]);
     expect(linkedZones(list, "garden")).toEqual([]);
   });
 
@@ -31,20 +34,22 @@ describe("families", () => {
     expect(ids(takenParents(one, "garden"))).toEqual(["veg"]);
     expect(ids(takenParents(one, null))).toEqual(["veg"]);
     expect(takenParents(one, "nursery")).toEqual([]);
+    expect(ids(takenParents(list, "garden"))).toEqual(["veg", "tent"]);
     /* Two linked to Veg is refused (#231), so neither of them keeps Veg pickable as its own. */
-    expect(ids(takenParents(list, "nursery"))).toEqual(["veg"]);
-    expect(ids(takenParents(list, "seedlings"))).toEqual(["veg"]);
+    const two = [Z("garden"), Z("veg"), Z("nursery", "veg"), Z("seedlings", "veg")];
+    expect(ids(takenParents(two, "nursery"))).toEqual(["veg"]);
+    expect(ids(takenParents(two, "seedlings"))).toEqual(["veg"]);
   });
 
   it("reads the parent from what's stored, and null when there's none", () => {
-    expect(readZones(list).map((z) => z.parent)).toEqual([null, null, "veg", "veg", null]);
+    expect(readZones(list).map((z) => z.parent)).toEqual([null, null, "veg", null, "tent"]);
   });
 });
 
 describe("familyOrder", () => {
   it("pulls each stray to just after its parent's family, and leaves a contiguous order alone", () => {
     expect(ids(familyOrder([Z("nursery", "veg"), Z("garden"), Z("veg")]))).toEqual(["garden", "veg", "nursery"]);
-    expect(ids(familyOrder([Z("veg"), Z("garden"), Z("nursery", "veg"), Z("tent"), Z("seedlings", "veg")]))).toEqual(["veg", "nursery", "seedlings", "garden", "tent"]);
+    expect(ids(familyOrder([Z("veg"), Z("garden"), Z("nursery", "veg"), Z("tent"), Z("flower"), Z("seedlings", "tent")]))).toEqual(["veg", "nursery", "garden", "tent", "seedlings", "flower"]);
     const fine = [Z("garden"), Z("nursery", "veg"), Z("veg"), Z("tent")];
     expect(ids(familyOrder(fine))).toEqual(["garden", "nursery", "veg", "tent"]);
   });
@@ -57,18 +62,18 @@ describe("familyOrder", () => {
 describe("linking", () => {
   it("moves the zone to the end of its parent's family, and unlinking leaves it where it is with no key", () => {
     const c = copyConfig([Z("garden"), Z("veg"), Z("nursery", "veg"), Z("tent")], []);
-    setParent(c, "garden", "veg");
-    expect(ids(c.zones as { id: string }[])).toEqual(["veg", "nursery", "garden", "tent"]);
-    expect(c.zones[2].parent).toBe("veg");
+    setParent(c, "garden", "tent");
+    expect(ids(c.zones as { id: string }[])).toEqual(["veg", "nursery", "tent", "garden"]);
+    expect(c.zones[3].parent).toBe("tent");
     setParent(c, "garden", "");
-    expect(ids(c.zones as { id: string }[])).toEqual(["veg", "nursery", "garden", "tent"]);
-    expect("parent" in c.zones[2]).toBe(false);
+    expect(ids(c.zones as { id: string }[])).toEqual(["veg", "nursery", "tent", "garden"]);
+    expect("parent" in c.zones[3]).toBe(false);
     expect(ids(linkedOrder([Z("veg"), Z("tent")], Z("new"), "veg"))).toEqual(["veg", "new", "tent"]);
   });
 
   it("the review says when the zone will move, in the mock's words", () => {
-    const list = [Z("garden"), Z("veg"), Z("nursery", "veg")];
-    expect(moveWords(list, list[0], "veg", "Garden")).toBe("Garden moves next to Veg on Overview, in the menu and on Setup.");
+    const list = [Z("garden"), Z("veg"), Z("nursery", "veg"), Z("tent")];
+    expect(moveWords(list, list[0], "tent", "Garden")).toBe("Garden moves next to Tent on Overview, in the menu and on Setup.");
     const two = [Z("veg"), Z("garden"), Z("nursery")];
     expect(moveWords(two, two[2], "veg", "Nursery")).toBe("Nursery moves next to Veg on Overview, in the menu and on Setup.");
     /* Already where linking puts it, or already linked to that parent: nothing moves, so nothing is said. */
@@ -82,10 +87,10 @@ describe("sharing a sensor", () => {
     copyConfig(zones.map((z) => ({ ...z, sensors: holders.includes(z.id as string) ? [{ id: "board1" }] : [] })), []);
 
   it("inside a family it's asked about as before", () => {
-    const zones = [Z("garden"), Z("veg"), Z("nursery", "veg"), Z("seedlings", "veg")];
+    const zones = [Z("garden"), Z("veg"), Z("nursery", "veg"), Z("tent"), Z("seedlings", "tent")];
     expect(sensorShare(withSensor(zones, ["veg"]), "nursery", "board1")).toEqual({ others: ["Veg"], refusal: "" });
     expect(sensorShare(withSensor(zones, ["nursery"]), "veg", "board1")).toEqual({ others: ["Nursery"], refusal: "" });
-    expect(sensorShare(withSensor(zones, ["veg", "nursery"]), "seedlings", "board1")).toEqual({ others: ["Veg", "Nursery"], refusal: "" });
+    expect(sensorShare(withSensor(zones, ["tent"]), "seedlings", "board1")).toEqual({ others: ["Tent"], refusal: "" });
   });
 
   it("outside a family it's refused, in the stakeholder's words", () => {
