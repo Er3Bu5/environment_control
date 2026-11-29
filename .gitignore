@@ -10,7 +10,7 @@ design/environment-control-mock.html
 design/snapshot-ui.html
 design/snapshot-seed.js
 # Room snapshot read from Home Assistant by a tool outside this repo: real readings
-design/ha-snap/*.json
+design/ha-snap
 
 # Secrets never belong here; these catch one dropped in by mistake
 .env
