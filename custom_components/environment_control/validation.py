@@ -342,8 +342,8 @@ def _check_room(room: Any) -> None:
 
 
 # Linked zones. A zone may name one parent; a parent and the zones linked to it are a family. These rules and their
-# messages mirror the mock's fake backend (design/fake-ha.js, checkConfig and save) word for word, except that the fake
-# does not yet refuse a second link to one parent (#222).
+# messages mirror the mock's fake backend (design/fake-ha.js, checkConfig and save) word for word, the refusal of a
+# second link to one parent included (#222).
 _NO_PARENT = object()
 
 
