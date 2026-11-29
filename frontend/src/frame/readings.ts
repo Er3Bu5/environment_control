@@ -212,20 +212,24 @@ export function bandState(band: (number | null)[] | null, v: number | null, judg
 /* The zone's dot is read off the same judgement as its rows' pills, so the two can't disagree, but it also judges each
    sensor counted in the zone's reading on its own: the stakeholder wants one sensor out of bounds to show even when the
    zone's combined figure is fine, and a reading that should be there and isn't to keep the zone off green (#191). A
-   problem that can be seen outranks a gap. A zone with no reading at all says no data even before its targets are set. */
-export type ZoneState = "crit" | "warn" | "dead" | "ok" | "unset";
-export const ZONE_WORDS: Record<ZoneState, string> = { crit: "Critical", warn: "Outside ideal zone", dead: "No data", ok: "Ideal", unset: "No targets yet" };
+   missing reading is red like a critical one (#232): the boards report on a timer, so one that has stopped is a board
+   down and the zone is flying blind. The words still tell the two apart. A zone whose targets aren't set, or whose day
+   or night can't be told, isn't judged at all, so it is the only grey. */
+export type ZoneState = "crit" | "dead" | "warn" | "ok" | "unset";
+export const ZONE_WORDS: Record<ZoneState, string> = { crit: "Critical", dead: "No data", warn: "Outside ideal zone", ok: "Ideal", unset: "No targets yet" };
 export const JUDGED = ["temperature", "humidity", "vpd"] as const;
 export type Judged = (typeof JUDGED)[number];
 /* Overview's banner wording for one sensor's problem. */
 export const ISSUE: Partial<Record<BandState, string>> = { low: "low", high: "high", critlow: "critical low", crithigh: "critical high", dead: "no data" };
-const STATE_TEST: Record<"crit" | "warn" | "dead", (x: BandState) => boolean> = {
+const STATE_TEST: Record<"crit" | "dead" | "warn", (x: BandState) => boolean> = {
   crit: (x) => x === "critlow" || x === "crithigh",
-  warn: (x) => x === "low" || x === "high",
   dead: (x) => x === "dead",
+  warn: (x) => x === "low" || x === "high",
 };
-export const isCrit = STATE_TEST.crit;
-export const isWarn = STATE_TEST.warn;
+const WORST_FIRST = ["crit", "dead", "warn"] as const;
+/* A problem Overview's banners list, and whether it goes under Critical. */
+export const isProblem = (x: BandState) => WORST_FIRST.some((c) => STATE_TEST[c](x));
+export const isRed = (x: BandState) => STATE_TEST.crit(x) || STATE_TEST.dead(x);
 /* A sensor's problem that the zone's combined figure already has, or has worse the same way, is the zone's one problem. */
 const COVERS: Partial<Record<BandState, BandState[]>> = { critlow: ["critlow", "low"], crithigh: ["crithigh", "high"], low: ["low"], high: ["high"], dead: ["dead"] };
 const readingWord = (k: Judged) => (k === "vpd" ? METRIC.vpd.label : METRIC[k].label.toLowerCase());
@@ -257,8 +261,8 @@ export function zoneVerdict(sensors: SensorReading[], method: Method, limits: Re
     ...own.flatMap(({ s, st }) => (st[i] && !(COVERS[rows[i]] ?? []).includes(st[i] as BandState) ? [{ k, state: st[i] as BandState, sensor: s }] : [])),
   ]);
   const all = [...rows, ...own.flatMap(({ st }) => st.filter((x): x is BandState => x !== null))];
-  const found = (["crit", "warn", "dead"] as const).find((c) => all.some(STATE_TEST[c]));
-  const state: ZoneState = found ?? (all.every((x) => x === "ok") ? "ok" : JUDGED.some((k) => zoneReading(sensors, k, method).value !== null) ? "unset" : "dead");
+  const found = WORST_FIRST.find((c) => all.some(STATE_TEST[c]));
+  const state: ZoneState = found ?? (all.every((x) => x === "ok") ? "ok" : "unset");
   const word = ZONE_WORDS[state];
   /* The rows already show a cause on the zone's combined figures; one that only a single sensor has would leave the dot unexplained. */
   if (!found || rows.some(STATE_TEST[found])) return { state, words: word, causes };
