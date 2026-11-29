@@ -350,6 +350,7 @@ export const styles = css`
   .mk.dash { border-style: dashed; }
   .key .mk { width: 16px; height: 16px; border-width: 1.5px; border-radius: 4px; }
   .key .mk svg { width: 11px; height: 11px; }
+  .key .keyline { flex-basis: 100%; }
   .opt-name { display: inline-flex; align-items: center; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
   .stepper { display: inline-flex; align-items: center; gap: 8px; }
   .stepper button { width: 36px; height: 36px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); font-size: 18px; }

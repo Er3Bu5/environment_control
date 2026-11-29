@@ -59,12 +59,12 @@ test.describe("history", () => {
   test("every sensor's line is drawn at full strength, so it shows against the ideal band", async ({ page }) => {
     const frame = await garden(page);
     await goTo(frame, "Garden");
-    const lines = card(frame).locator(".chart svg path");
+    const lines = card(frame).locator(".chart svg path:not([data-band])");
     await expect(lines).toHaveCount(4);
     for (const l of await lines.all()) expect(await l.getAttribute("stroke-opacity")).toBeNull();
   });
 
-  test("a metric and range ask for exactly the readings drawn, and VPD asks for temperature and humidity where a board has none", async ({ page }) => {
+  test("a metric and range ask for exactly the readings drawn and the zone's limits for them, and VPD asks for temperature and humidity where a board has none", async ({ page }) => {
     const frame = await garden(page);
     await goTo(frame, "Garden");
     await expect(card(frame).locator(".chart svg")).toBeVisible();
@@ -75,6 +75,8 @@ test.describe("history", () => {
       entities: ["sensor.gl_v", "sensor.gr_v", "sensor.gu_t", "sensor.gu_h"],
       hours: 168,
       buckets: 336,
+      zone: "garden",
+      metric: "vpd",
     });
   });
 

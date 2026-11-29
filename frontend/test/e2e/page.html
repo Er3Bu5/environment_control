@@ -112,6 +112,22 @@ let historyFor = (entity, msg, start) => {
   const v = Number(fakeHA.states[entity] && fakeHA.states[entity].state);
   return { first: start, values: Array.from({ length: msg.buckets }, () => (Number.isFinite(v) ? [v, v - 0.5, v + 0.5] : null)) };
 };
+/* The backend's limits for a zone and reading over the range (#148), made up: flat at the zone's stored limits, switching
+   day and night at its fixed times on this browser's clock, as the chart drew before it had their past. A test can
+   replace limitsFor to draw steps. */
+let limitsFor = (msg, start, end) => {
+  const z = fakeHA.config.zones.find((o) => o.id === msg.zone) || {}, slots = ["min", "low", "target", "high", "max"];
+  const side = (p) => Object.fromEntries(slots.map((s, i) => [s, [[start, ((((z.bands || {})[p] || {})[msg.metric]) || [])[i] ?? null]]]));
+  const period = [];
+  if (typeof z.dayAt === "number" && typeof z.nightAt === "number") {
+    for (let t = start; t <= end; t += 60) {
+      const d = new Date(t * 1000), m = d.getHours() * 60 + d.getMinutes();
+      const p = (z.dayAt < z.nightAt ? m >= z.dayAt && m < z.nightAt : m >= z.dayAt || m < z.nightAt) ? "day" : "night";
+      if (!period.length || period[period.length - 1][1] !== p) period.push([period.length ? t : start, p]);
+    }
+  } else period.push([start, null]);
+  return { day: side("day"), night: side("night"), period, known_from: null };
+};
 /* HA's automations, as the backend lists them from the entity registry: enabled ones only, in entity id order, each with
    its name, its area's name and, from its state as it is when asked, whether it's on and when it last ran. */
 const automationCatalog = () => Object.values(fakeHA.registry.entities)
@@ -129,7 +145,9 @@ fakeHA.command = async (msg) => {
     if (historyDelayMs) await new Promise((r) => setTimeout(r, historyDelayMs));
     if (historyDown) fakeHA.fail("Recorder busy");
     const end = Date.now() / 1000, start = end - msg.hours * 3600;
-    return { start, end, step: (end - start) / msg.buckets, series: Object.fromEntries(msg.entities.map((e) => [e, historyFor(e, msg, start)])) };
+    const answer = { start, end, step: (end - start) / msg.buckets, series: Object.fromEntries(msg.entities.map((e) => [e, historyFor(e, msg, start)])) };
+    if (msg.zone !== undefined) answer.limits = limitsFor(msg, start, end);
+    return answer;
   }
   if (!msg || msg.type !== "environment_control/catalog") return backendCommand(msg);
   if (catalogDown) fakeHA.fail("Catalog not ready");
