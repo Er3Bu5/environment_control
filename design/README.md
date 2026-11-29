@@ -46,7 +46,16 @@ python3 build-mock.py "$PWD" environment-control-source.html sample-seed.js mock
 ```
 
 Each part starts from a fresh page, with the fake HA as the seed has it, so every part must pass on its own: a
-section that needs what an earlier one saved goes in that one's part (a part can be more than one block). The run
+section that needs what an earlier one saved goes in that one's part (a part can be more than one block).
+
+Adding a check: put it inside the `runs("...")` block whose page state it needs, never between blocks, where it would
+run in every part. A helper or variable that checks in more than one part use is declared between the blocks; one
+declared inside a block can't be seen from another part, and a check that reads it stops its part with
+`Error <name> is not defined (in part <name>: ...)`. A value only another part sets (a cursor style a check there
+read, say) has to be worked out again in the part that needs it. Each part's page has had one tap before its first
+check, as newer Chromium ignores `focus()` in the frame until it has.
+
+The run
 prints each part's results as it ends, then one summary for them all; a part that stops part way counts as a failure.
 Each run closes its browsers, even when it fails or is stopped. One that was killed outright can leave Chromium
 behind: `pkill -f '[r]emote-debugging-port=9347'`, for each port it used.

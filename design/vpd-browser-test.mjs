@@ -27,7 +27,10 @@ if (!process.env.SMOKE && !part) {
   if (!Number.isInteger(workers) || workers < 1) { console.log(`Error MOCK_WORKERS must be a whole number from 1, not "${process.env.MOCK_WORKERS}"`); process.exit(2); }
   if (workers > 1) await runParts({ script, dir, port, workers, build: buildPage });
 }
-process.on("uncaughtException", (e) => { console.log("Error", e.message); browser.kill(); process.exit(2); });
+/* A declaration inside one runs() block can't be seen from another part, and a check that reads one stops its whole part. */
+const unseen = (e) => e instanceof ReferenceError && /is not defined|before initialization/.test(e.message)
+  ? ` (in part ${part || "of a run in sequence"}: declared only inside another part's runs() block? Move it between the blocks)` : "";
+process.on("uncaughtException", (e) => { console.log("Error", e.message + unseen(e)); browser.kill(); process.exit(2); });
 /* CHROMIUM_FLAGS adds flags for one machine, such as --no-sandbox on CI runners where Chromium's own sandbox can't start. */
 const extraFlags = (process.env.CHROMIUM_FLAGS || "").split(" ").filter(Boolean);
 const browser = spawn("chromium", [...extraFlags, "--headless=new", `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, "--no-first-run", "--disable-gpu", "--disable-features=IsolateSandboxedIframes", "--disable-site-isolation-trials", "about:blank"], { stdio: "ignore" });
