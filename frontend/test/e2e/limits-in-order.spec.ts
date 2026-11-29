@@ -111,3 +111,32 @@ test("helpers out of order themselves store nothing, and the bar draws all criti
   await barsInOrder(frame, "Overview");
   expect(await saves(page)).toBe(0);
 });
+
+/* A Targets apply saves first and then writes its helpers, which report one by one. A helper that reports early must not
+   set the Low against a helper still on its old value: with Min's report held back, Target lands first, and the Low
+   applied under the new Min has to survive. */
+test("a Targets apply keeps its Low when its helpers report out of order", async ({ page }) => {
+  await page.goto(PAGE);
+  const frame = await panelFrame(page);
+  await goTo(frame, "Setup");
+  await app(frame).getByRole("button", { name: "Set up Garden" }).click();
+  await app(frame).getByRole("menuitem", { name: "Targets, day and night" }).click();
+  const card = app(frame).locator("#td-targets"), box = (label: string) => card.getByLabel(label, { exact: true });
+  const type = async (label: string, value: string) => {
+    await box(label).fill(value);
+    await box(label).press("Enter");
+  };
+  await card.getByRole("group", { name: "Period" }).getByRole("button", { name: "Day", exact: true }).click();
+  await type("Temperature Min", "21");
+  await type("Temperature Low", "22");
+  await type("Temperature Target", "24.5");
+  await page.evaluate(`fakeHA.knobs.ignore.add(${JSON.stringify(H("day", "min"))})`);
+  await app(frame).getByRole("region", { name: "Unsaved changes" }).getByRole("button", { name: "Review and apply" }).click();
+  await dialog(frame).getByRole("button", { name: /^Apply \d+ changes$/ }).click();
+  await expect.poll(() => page.evaluate<string>(`fakeHA.states[${JSON.stringify(H("day", "target"))}].state`)).toBe("24.5");
+  await page.waitForTimeout(500);
+  await setHelper(page, H("day", "min"), "21");
+  await expect(dialog(frame)).toHaveCount(0);
+  await page.waitForTimeout(500);
+  expect((await storedTemperature(page)).day).toEqual([21, 22, 24.5, 27, 28]);
+});

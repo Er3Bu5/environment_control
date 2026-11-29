@@ -814,11 +814,13 @@ export class EcApp extends LitElement {
   /* A helper moved past a stored Low or High sets it to that limit and stores it, also once at load for values already
      past. Only a helper's change asks, so a Targets apply that lowers a Min and the Low under it together isn't undone
      before its helper write reports. One save at a time: helpers often move together, and a second save from the same
-     revision would be refused. */
+     revision would be refused. While a Targets apply's helper writes are out, a helper that reports first would be
+     judged against helpers still on their old values and undo what was just applied, so it waits for them all. */
   private ordering = false;
   private orderAgain = false;
+  private applying = false;
   private keepLimitsInOrder(): void {
-    if (this.ordering) {
+    if (this.ordering || this.applying) {
       this.orderAgain = true;
       return;
     }
@@ -1901,6 +1903,19 @@ export class EcApp extends LitElement {
   /* Environment Control's own record first, so the values after it land on whatever they now come from; then each helper
      holding something different, counting only once HA reports it. With everything in, the step is confirmed. */
   private async applySched(d: SchedDraft): Promise<Result> {
+    this.applying = true;
+    try {
+      return await this.applySchedHeld(d);
+    } finally {
+      this.applying = false;
+      if (this.orderAgain) {
+        this.orderAgain = false;
+        this.keepLimitsInOrder();
+      }
+    }
+  }
+
+  private async applySchedHeld(d: SchedDraft): Promise<Result> {
     const raw = this.raw(d.zoneId), tg = this.ownTgt(d.zoneId), changes = this.schedChangeList(d), z = this.zoneById(d.zoneId), mine = !this.takes(d.zoneId).lights;
     const names: Record<string, string> = { day: "Lights on", night: "Lights off", ...EM_NAME };
     const sends = [
