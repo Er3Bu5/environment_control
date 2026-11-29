@@ -5,11 +5,11 @@ import { GROUP, suggestGroup } from "./automations";
 import type { IconName } from "./icons";
 import { look } from "./map-view";
 import { SLOT_NAME } from "./mapping";
-import type { ActCause, ActEntry, ActTrigger } from "./messages";
+import type { ActCause, ActEntry, ActTrigger, ClimateLevel } from "./messages";
 import type { AutomationGroup } from "./model";
+import { METRIC } from "./readings";
 
-/* Lights and devices are told apart by the panel's own device type, not by the entity's domain: a light plug is a switch.
-   Climate entries aren't sent by the backend yet, so its chip can only be empty for now. */
+/* Lights and devices are told apart by the panel's own device type, not by the entity's domain: a light plug is a switch. */
 export const ACT_KIND = {
   device: { icon: "plug", c: "var(--primary)", label: "Devices" },
   lights: { icon: "sun", c: "var(--sun)", label: "Lights" },
@@ -119,15 +119,18 @@ export function actKind(ctx: ActContext, e: ActEntry): ActKind {
 }
 /* An alert re-fires on every update while its limit is breached, so its streak "fired". Anything else "ran". */
 function runVerb(ctx: ActContext, e: ActEntry): string {
-  const g = ctx.link(e.kind === "sensor" ? "" : e.entity, "")?.group ?? (e.kind === "sensor" ? null : suggestGroup(e.entity));
+  const entity = "entity" in e ? e.entity : null;
+  const g = ctx.link(entity ?? "", "")?.group ?? (entity === null ? null : suggestGroup(entity));
   return g && GROUP[g].chip === "alert" ? "fired" : "ran";
 }
 function actName(ctx: ActContext, e: ActEntry): string {
+  if (e.kind === "climate") return METRIC[e.metric].label;
   if (e.kind === "sensor") return e.name || "A sensor";
   const named = e.kind === "device" ? ctx.device(e.entity)?.name : ctx.link(e.entity, "")?.name;
   return named || e.name || e.entity;
 }
 const STATE_WORDS: Record<string, string> = { on: "turned on", off: "turned off", unavailable: "went unavailable" };
+const CLIMATE_WORDS: Record<ClimateLevel, string> = { ok: "back in ideal zone", low: "below ideal zone", high: "above ideal zone", critlow: "critical low", crithigh: "critical high" };
 /* Which reading a sensor row is about, under the name the panel gives it everywhere else, mid-sentence: VPD and pwEC
    keep their capitals. All of them at once is the board itself dropping off, so it reads as the sensor. */
 function readingWords(r: string): string {
@@ -142,6 +145,10 @@ export function actText(ctx: ActContext, e: ActEntry): string {
     const verb = runVerb(ctx, e);
     return e.count === 1 ? `${actName(ctx, e)} ${verb} at ${atClock(e.first)}` : `${actName(ctx, e)} ${verb} ${e.count.toLocaleString("en-NZ")} times, ${atClock(e.first)} to ${atClock(e.last)}`;
   }
+  if (e.kind === "climate") {
+    const m = METRIC[e.metric];
+    return `${m.label} ${CLIMATE_WORDS[e.level]} at ${e.value.toFixed(m.dp)}${m.unit === "%" ? "%" : ` ${m.unit}`}`;
+  }
   if (e.kind !== "sensor") return "";
   const which = e.reading && e.reading !== "all" ? ` ${readingWords(e.reading)}` : "";
   return `${actName(ctx, e)}${which} ${e.state === "back" ? "came back" : "stopped reporting"}`;
@@ -149,6 +156,7 @@ export function actText(ctx: ActContext, e: ActEntry): string {
 export function actSub(ctx: ActContext, e: ActEntry): string {
   if (e.kind === "run") return cap(triggerWords(e.trigger));
   if (e.kind === "sensor") return e.cause.type === "startup" ? causeWords(ctx, e.cause) : "";
+  if (e.kind === "climate") return "";
   return causeWords(ctx, e.cause);
 }
 export const unavailable = (e: ActEntry) => e.kind === "device" && e.state === "unavailable";
