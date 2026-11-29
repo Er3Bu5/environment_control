@@ -1,6 +1,6 @@
 /* The real built host and frame, mounted on a page that plays Home Assistant with the mock's fake HA. */
 import { expect, test } from "@playwright/test";
-import { PAGE, app, frameText, goTo, leaveAsks, moreButton, openNav, panelFrame, serviceCalls, tab, zoneMenu } from "./helpers";
+import { PAGE, app, frameText, goTo, leaveAsks, moreButton, openNav, panelFrame, serviceCalls, tab, zoneHeading, zoneMenu } from "./helpers";
 
 test.describe("talking to HA", () => {
   test("the frame shows what HA has stored: a tab and a card per zone, and the release on Setup", async ({ page }) => {
@@ -17,13 +17,13 @@ test.describe("talking to HA", () => {
     await page.goto(PAGE);
     const frame = await panelFrame(page);
     await goTo(frame, "Veg");
-    await expect(app(frame).getByRole("heading", { level: 1, name: "Veg", exact: true })).toBeVisible();
+    await expect(zoneHeading(frame, "Veg")).toBeVisible();
     await openNav(frame);
     await expect(tab(frame, "Veg")).toHaveAttribute("aria-current", "page");
     await goTo(frame, "Overview");
     /* By its name: Veg's card names Nursery too, as the zone linked to it. */
     await app(frame).locator(".zone-card", { has: frame.locator("h2", { hasText: "Nursery" }) }).click();
-    await expect(app(frame).getByRole("heading", { level: 1, name: "Nursery", exact: true })).toBeVisible();
+    await expect(zoneHeading(frame, "Nursery")).toBeVisible();
   });
 
   test("the pages are in a menu behind one button, in place of a title bar and tabs, and a page's heading is centred", async ({ page }) => {
@@ -44,7 +44,7 @@ test.describe("talking to HA", () => {
     await expect(items).toHaveCount(0);
     await goTo(frame, "Garden");
     await expect(items).toHaveCount(0);
-    const head = app(frame).getByRole("heading", { level: 1, name: "Garden", exact: true });
+    const head = zoneHeading(frame, "Garden");
     const [h, w] = [await head.boundingBox(), await app(frame).locator(".wrap").boundingBox()];
     expect(Math.abs(h!.x + h!.width / 2 - (w!.x + w!.width / 2))).toBeLessThan(2);
     /* The menu button at the left edge and the zone's own menu at the right, both level with the foot of the heading block. */
@@ -127,7 +127,7 @@ test.describe("talking to HA", () => {
     await expect(items).toHaveCount(3);
     await page.evaluate(() => history.back());
     await expect(items).toHaveCount(0);
-    await expect(app(frame).getByRole("heading", { level: 1, name: "Garden", exact: true })).toBeVisible();
+    await expect(zoneHeading(frame, "Garden")).toBeVisible();
   });
 
   test("the back gesture goes back a step inside the panel, and leaves it only from where it started", async ({ page }) => {
@@ -140,13 +140,13 @@ test.describe("talking to HA", () => {
     await expect(h1("Overview")).toBeVisible();
     expect(await held()).toBe(false);
     await goTo(frame, "Garden");
-    await expect(h1("Garden")).toBeVisible();
+    await expect(zoneHeading(frame, "Garden")).toBeVisible();
     await expect.poll(held).toBe(true);
     await goTo(frame, "Setup");
     await expect(h1("Setup")).toBeVisible();
     const entries = await page.evaluate(() => history.length);
     await back();
-    await expect(h1("Garden")).toBeVisible();
+    await expect(zoneHeading(frame, "Garden")).toBeVisible();
     await expect.poll(held).toBe(true);
     await back();
     await expect(h1("Overview")).toBeVisible();

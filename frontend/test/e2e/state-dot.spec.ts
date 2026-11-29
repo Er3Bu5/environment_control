@@ -145,6 +145,25 @@ for (const width of [390, 1280]) {
       }
     });
 
+    test("a zone's page has the dot left of its title, the title still centred", async ({ page }) => {
+      const frame = await fourZones(page);
+      await theme(frame, "Dark");
+      for (const [zone, cls, words] of [["Garden", "crit", "Critical: Environment left humidity"], ["Spare", "dead", "No data: Spare right"], ["Nursery", "ok", "Ideal"]]) {
+        await goTo(frame, zone);
+        await expect(app(frame).locator(".pagehead h1 .zdot")).toHaveCount(1);
+        const [s] = (await dots(frame, ".pagehead h1")).seen;
+        expect(s, zone).toMatchObject({ name: zone, dots: 1, cls: `zdot ${cls}`, role: "img", label: words, title: words });
+        await expect(app(frame).locator(".pagehead h1").getByRole("img", { name: words, exact: true })).toBeVisible();
+        expect(s.gap, `${zone}: gap`).toBeGreaterThanOrEqual(0);
+        expect(s.gap, `${zone}: gap`).toBeLessThan(14);
+        expect(Math.abs(s.level), `${zone}: level`).toBeLessThan(3);
+        expect(Math.abs(s.offCentre), `${zone}: centred`).toBeLessThan(1.5);
+        if (process.env.DOT_SHOTS && width === 1280 && zone === "Garden") {
+          fs.mkdirSync(process.env.DOT_SHOTS, { recursive: true });
+          await app(frame).locator(".pagehead").screenshot({ path: `${process.env.DOT_SHOTS}/zone-heading-dark.png` });
+        }
+      }
+    });
   });
 }
 

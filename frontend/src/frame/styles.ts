@@ -88,6 +88,11 @@ export const styles = css`
   .zdot.warn { background: var(--warn); }
   .zdot.crit { background: var(--crit); }
   .zdot.dead, .zdot.unset { background: none; border: 2px solid var(--dead); }
+  /* On a zone's own page the dot hangs in padding as wide on the name's right as on its left, so the name stays centred
+     where it was. --zgap is the gap a link icon beside the name takes too, so the icon sits as close to the name as the
+     dot does. */
+  .zname { --zgap: .35em; display: inline-block; position: relative; padding-inline: calc(.5em + var(--zgap)); }
+  .zname > .zdot { position: absolute; left: 0; top: 50%; transform: translateY(-50%); }
   .cardnote { margin-left: auto; text-align: right; min-width: 0; align-self: baseline; }
   /* While sorting, a card opens nothing, so it doesn't light up as if it would. The bar at the foot is kept clear of the
      card that was moved, as it is scrolled into view. */

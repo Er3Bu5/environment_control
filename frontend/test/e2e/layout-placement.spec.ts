@@ -1,6 +1,6 @@
 /* The real built host and frame, mounted on a page that plays Home Assistant with the mock's fake HA. */
 import { type Frame, type Page, expect, test } from "@playwright/test";
-import { PAGE, app, goTo, panelFrame, zoneMenu } from "./helpers";
+import { PAGE, app, goTo, panelFrame, zoneHeading, zoneMenu } from "./helpers";
 
 test.describe("zone layout and placement", () => {
   type Zone = { id: string; layout: { w: number; d: number; units: number; rows: number; cols: number }; sensors: { id: string; pos: number[] | null; level?: string; kind?: string }[]; virtual?: { id: string; name: string; pos: number[] }[]; setup?: Record<string, string> };
@@ -111,7 +111,7 @@ test.describe("zone layout and placement", () => {
     await zoneMenu(frame, "View targets");
     await dialog(frame).getByRole("button", { name: "Set targets" }).click();
     await app(frame).getByRole("button", { name: "Back", exact: true }).click();
-    await expect(app(frame).getByRole("heading", { level: 1, name: "Garden", exact: true })).toBeVisible();
+    await expect(zoneHeading(frame, "Garden")).toBeVisible();
   });
 
   test("a wizard's step headers go to their step: back freely, forward only past steps that are answered", async ({ page }) => {

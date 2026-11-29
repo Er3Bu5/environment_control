@@ -3188,7 +3188,7 @@ export class EcApp extends LitElement {
     const left = stepsLeft(z), L = storedLayout(this.raw(z.id));
     return html`<div class="pagehead">
         <div>
-          <h1>${z.name}</h1>
+          <h1><span class="zname">${z.name}${this.stateDot(z)}</span></h1>
           ${z.description ? html`<p class="muted">${z.description}</p>` : nothing}${this.linkLine(z)}
           <p class="muted small">${L.w} x ${L.d} m, ${plural(L.units, "unit")}</p>
         </div>

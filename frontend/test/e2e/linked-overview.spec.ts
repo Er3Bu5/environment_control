@@ -2,7 +2,7 @@
    badge and linked lines on the name's line, its halves kept level, and Sort moving a family as one block. The sample
    room has Nursery linked to Veg, after Garden on its own. */
 import { type Frame, type Locator, type Page, expect, test } from "@playwright/test";
-import { PAGE, app, goTo, panelFrame } from "./helpers";
+import { PAGE, app, goTo, panelFrame, zoneHeading } from "./helpers";
 
 const cards = (frame: Frame) => app(frame).locator(".zone-card");
 const card = (frame: Frame, name: string) => cards(frame).filter({ has: frame.locator("h2", { hasText: new RegExp(`^${name}`) }) });
@@ -119,7 +119,7 @@ test.describe("linked zones on Overview", () => {
     await expect(row("Garden").locator(".zlinked")).toHaveCount(0);
     await goTo(frame, "Overview");
     await card(frame, "Nursery").click();
-    await expect(app(frame).getByRole("heading", { level: 1, name: "Nursery", exact: true })).toBeVisible();
+    await expect(zoneHeading(frame, "Nursery")).toBeVisible();
     await expect(app(frame).locator(".pagehead .zlinked")).toHaveText("Linked to Zone: Veg");
   });
 
