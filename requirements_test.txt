@@ -1,5 +1,6 @@
 # Pinned: the harness pins the matching Home Assistant release.
 pytest-homeassistant-custom-component==0.13.375
-# HA's own frontend package, at the version that release of HA requires, so panel_custom can load.
+# HA's own frontend package, at the version that release of HA requires, so panel_custom can load. It moves only
+# with the harness: tests/test_frontend_pin.py fails, naming the version, when the two disagree.
 home-assistant-frontend==20260930.5
 ruff==0.17.5
