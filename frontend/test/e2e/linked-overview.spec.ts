@@ -1,5 +1,5 @@
-/* Linked zones on Overview (#91), second piece: a family drawn as one joined card with a seam and a link tab, its Parent
-   badge and linked lines on the name's line, its halves kept level, and Sort moving a family as one block. The sample
+/* Linked zones on Overview (#91), second piece: a family drawn as one joined card with a seam and a link tab that says how
+   they're linked (#189), its halves kept level, and Sort moving a family as one block. The sample
    room has Nursery linked to Veg, after Garden on its own. */
 import { type Frame, type Locator, type Page, expect, test } from "@playwright/test";
 import { PAGE, app, goTo, panelFrame, zoneHeading } from "./helpers";
@@ -89,28 +89,28 @@ test.describe("linked zones on Overview", () => {
     expect(gaps.below, "clear of the text below").toBeGreaterThanOrEqual(6);
   });
 
-  test("the parent carries a Parent badge, and both halves say how they're linked on the name's line", async ({ page }) => {
+  test("no card carries a Parent badge or the link's words: the tab between the pair says them on hover and to a screen reader, and goes nowhere", async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 900 });
     const frame = await room(page);
-    const veg = card(frame, "Veg"), nursery = card(frame, "Nursery");
-    await expect(veg.locator(".card-head .parentbadge")).toHaveText("Parent");
-    await expect(nursery.locator(".parentbadge")).toHaveCount(0);
-    await expect(card(frame, "Garden").locator(".parentbadge")).toHaveCount(0);
-    await expect(card(frame, "Garden").locator(".zlinked")).toHaveCount(0);
-    for (const [c, said] of [[veg, "Zone: Nursery is linked to this zone"], [nursery, "Linked to Zone: Veg"]] as const) {
-      const line = c.locator(".card-head .cardnote .zlinked");
-      await expect(line).toHaveText(said);
-      const name = await box(c.locator("h2")), at = await box(line);
-      expect(at.y, said).toBeLessThan(name.y + name.height);
-      expect(at.y + at.height, said).toBeGreaterThan(name.y);
-      expect(at.x, said).toBeGreaterThan(name.x + name.width);
+    for (const name of ["Garden", "Veg", "Nursery"]) {
+      const c = card(frame, name);
+      await expect(c.locator(".parentbadge")).toHaveCount(0);
+      await expect(c.locator(".card-head")).not.toContainText("Parent");
+      await expect(c.locator(".zlinked")).toHaveCount(0);
+      await expect(c).not.toContainText("linked to");
+      await expect(c.locator(".card-head")).not.toContainText("Linked to");
     }
-    const badge = await box(veg.locator(".parentbadge")), name = await box(veg.locator("h2"));
-    expect(badge.x).toBeGreaterThan(name.x + name.width);
-    expect(badge.y).toBeLessThan(name.y + name.height);
+    const said = "Zone: Nursery is linked to Zone: Veg";
+    const tabs = app(frame).locator(".linktab");
+    await expect(tabs).toHaveCount(1);
+    await expect(tabs).toHaveAttribute("role", "img");
+    await expect(tabs).toHaveAttribute("title", said);
+    await expect(app(frame).getByRole("img", { name: said, exact: true })).toHaveCount(1);
+    expect(await tabs.evaluate((t) => t.tagName)).toBe("SPAN");
+    await expect(tabs.locator("button, a")).toHaveCount(0);
   });
 
-  test("Setup's zone rows and a zone's own heading say how it's linked, as Overview does", async ({ page }) => {
+  test("Setup's zone rows say how a zone is linked, and its own heading says it on the link icon", async ({ page }) => {
     const frame = await room(page);
     await goTo(frame, "Setup");
     const row = (name: string) => app(frame).locator(".task", { has: frame.locator("strong", { hasText: new RegExp(`^${name}$`) }) });
@@ -120,7 +120,9 @@ test.describe("linked zones on Overview", () => {
     await goTo(frame, "Overview");
     await card(frame, "Nursery").click();
     await expect(zoneHeading(frame, "Nursery")).toBeVisible();
-    await expect(app(frame).locator(".pagehead .zlinked")).toHaveText("Linked to Zone: Veg");
+    /* On the zone's own page the words are only the link icon's (#189). */
+    await expect(app(frame).locator(".pagehead .zlinked")).toHaveCount(0);
+    await expect(app(frame).locator(".pagehead .zlink")).toHaveAttribute("aria-label", "Linked to Zone: Veg");
   });
 
   test("the halves start their first reading row level, side by side and stacked, also when a name wraps on one half only", async ({ page }) => {

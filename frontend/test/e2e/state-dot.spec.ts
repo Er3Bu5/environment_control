@@ -145,10 +145,11 @@ for (const width of [390, 1280]) {
       }
     });
 
+    /* Zones with no link icon; a linked zone's dot, name and icon are centred as one group (link-icon.spec.ts). */
     test("a zone's page has the dot left of its title, the title still centred", async ({ page }) => {
       const frame = await fourZones(page);
       await theme(frame, "Dark");
-      for (const [zone, cls, words] of [["Garden", "crit", "Critical: Environment left humidity"], ["Spare", "dead", "No data: Spare right"], ["Nursery", "ok", "Ideal"]]) {
+      for (const [zone, cls, words] of [["Garden", "crit", "Critical: Environment left humidity"], ["Spare", "dead", "No data: Spare right"]]) {
         await goTo(frame, zone);
         await expect(app(frame).locator(".pagehead h1 .zdot")).toHaveCount(1);
         const [s] = (await dots(frame, ".pagehead h1")).seen;

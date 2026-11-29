@@ -6,7 +6,7 @@ import { LitElement, type PropertyValues, html, nothing, svg, type TemplateResul
 import { live } from "lit/directives/live.js";
 import { repeat } from "lit/directives/repeat.js";
 import { icon } from "./icons";
-import { familyOrder, familyRuns, linkText, linkedZones, moveWords, parentChoices, parentOf, setParent, zoneList } from "./family";
+import { familyOrder, familyRuns, linkText, linkedTo, linkedZones, moveWords, oneLinkOnly, parentChoices, parentOf, setParent, takenParents } from "./family";
 import { editIn, effectiveZone, notHereWords, takesOf, type Takes } from "./inherit";
 import { inOrder, moveFamily, moveZone, orderZones } from "./sort";
 import {
@@ -1992,7 +1992,7 @@ export class EcApp extends LitElement {
       ["Devices", devicesWord],
       ["Targets", "Day and night values kept here"],
       removeRow(z),
-      ["Linked zones", kids.length ? `${andList(kids.map((o) => o.name))} ${kids.length === 1 ? "is" : "are"} unlinked` : ""],
+      ["Linked zone", kids.length ? `${kids[0].name} is unlinked` : ""],
     ];
     this.confirmText = "";
     this.modal = {
@@ -2777,13 +2777,13 @@ export class EcApp extends LitElement {
         : html`<button class="card zone-card" @click=${() => this.go("zone", z.id)}>${tab(z)}${body}</button>`;
     const zoneCard = (z: Zone) => {
       const n = this.readingsOf(z.id).filter((s) => s.counted && s.health === "ok").length, light = this.zoneNow(z.id, "light").value;
-      const parts = [[linkText(shown, z), "zlinked"], [n >= 2 ? `${METHODS[this.methodOf(z.id)]} of ${n} sensors` : "", "zcombined"]].filter(([t]) => t);
+      /* The stakeholder (#189): the link's words are only the link tab's hover text, so a linked card's head carries none. */
+      const parts = [[n >= 2 ? `${METHODS[this.methodOf(z.id)]} of ${n} sensors` : "", "zcombined"]].filter(([t]) => t);
       const note = parts.length
         ? html`<span class="small muted cardnote">${parts.map(([t, c], i) => html`${i ? html`<span aria-hidden="true"> · </span>` : nothing}<span class=${c}>${t}</span>`)}</span>`
         : nothing;
-      const badge = runs[runOf(z)].zones.length > 1 && !parentOf(shown, z) ? html`<span class="pill plain parentbadge">Parent</span>` : nothing;
       return card(z, html`
-        <div class="card-head"><h2>${z.name}${this.stateDot(z)}</h2>${badge}${note}${stepsLeft(z).length ? html`<span class="pill warn">Not set up</span>` : nothing}${sorting ? cardArrows(z) : nothing}</div>
+        <div class="card-head"><h2>${z.name}${this.stateDot(z)}</h2>${note}${stepsLeft(z).length ? html`<span class="pill warn">Not set up</span>` : nothing}${sorting ? cardArrows(z) : nothing}</div>
         ${this.periodBlock(z)}
         <div class="rows">
           ${METRICS.map(
@@ -3206,8 +3206,8 @@ export class EcApp extends LitElement {
     const left = stepsLeft(z), L = storedLayout(this.raw(z.id));
     return html`<div class="pagehead">
         <div>
-          <h1><span class="zname">${z.name}${this.stateDot(z)}</span></h1>
-          ${z.description ? html`<p class="muted">${z.description}</p>` : nothing}${this.linkLine(z)}
+          ${this.titleWithLink(z)}
+          ${z.description ? html`<p class="muted">${z.description}</p>` : nothing}
           <p class="muted small">${L.w} x ${L.d} m, ${plural(L.units, "unit")}</p>
         </div>
         ${this.zoneMore(z)}
@@ -3492,7 +3492,7 @@ export class EcApp extends LitElement {
   private linkedBox(w: Wizard) {
     const kids = w.id ? linkedZones(this.zones, w.id) : [];
     if (kids.length)
-      return html`<p class="small" id="wiz-linked">${zoneList(kids)} ${kids.length === 1 ? "is" : "are"} linked to this zone, so it can't be linked to another.</p>`;
+      return html`<p class="small" id="wiz-linked">Zone: ${kids[0].name} is linked to this zone, so it can't be linked to another.</p>`;
     return html`<div id="wiz-linked">
       <label class="inavg"
         ><input type="checkbox" id="wiz-linkme" .checked=${live(w.linked)} @change=${(e: Event) => {
@@ -3500,11 +3500,40 @@ export class EcApp extends LitElement {
           this.wiz = { ...w, linked: on, parent: on ? w.parent : "" };
         }} />This is a linked zone</label
       >
-      ${w.linked
-        ? this.chips("Linked to", "wiz-parent", parentChoices(this.zones, w.id).map((o) => ({ value: o.id, label: `Zone: ${o.name}` })), w.parent, (v) => (this.wiz = { ...w, parent: v }))
-        : nothing}
+      ${w.linked ? this.parentChips(w) : nothing}
       <p class="small muted">A linked zone is part of the same space as its parent. What it shares with the parent is set in the parent.</p>
     </div>`;
+  }
+
+  /* One to one for now (the stakeholder, #189): a zone that already has a linked zone stays in the list, so the list reads
+     the same each time, but can't be picked. Pressing it opens the dialog that says why, as a refused automation does in
+     Link automations, so it stays reachable and pressable (aria-disabled, not disabled), and the line under the chips
+     stays as its cue. */
+  private parentChips(w: Wizard) {
+    const zones = this.zones, taken = takenParents(zones, w.id), names = taken.map((o) => o.name);
+    const why = !taken.length ? "" : taken.length === 1 ? `Zone: ${oneLinkOnly(names[0])}` : `Zone: ${andList(names)} each already have a linked zone. For now a zone can have only one.`;
+    const refuse = (e: Event, o: Zone) => {
+      e.preventDefault();
+      this.modal = { kind: "guard", title: `Zone: ${o.name}`, text: `Zone: ${oneLinkOnly(o.name)}`, keep: "", go: "OK", only: true, safe: true, action: () => {} };
+    };
+    return html`<fieldset class="chips">
+      <legend>Linked to</legend>
+      <div class="chiprow">
+        ${parentChoices(zones, w.id).map((o) => {
+          const off = taken.includes(o);
+          return html`<label class="chip ${off ? "taken" : ""}"
+            ><input type="radio" name="wiz-parent" .value=${o.id} .checked=${live(w.parent === o.id)} aria-disabled=${off ? "true" : nothing} ?data-wtaken=${off}
+              aria-describedby=${off ? "wiz-parent-why" : nothing} @click=${(e: Event) => off && refuse(e, o)}
+              @change=${(e: Event) => {
+                /* An arrow key can tick it without a click, so the change is undone and says why too. */
+                if (off) ((e.target as HTMLInputElement).checked = false), refuse(e, o);
+                else this.wiz = { ...w, parent: o.id };
+              }} />Zone: ${o.name}</label
+          >`;
+        })}
+      </div>
+      ${why ? html`<p class="small muted" id="wiz-parent-why">${why}</p>` : nothing}
+    </fieldset>`;
   }
 
   /* A step that can't be done yet says why rather than offering a button that does nothing. */
@@ -4863,6 +4892,27 @@ export class EcApp extends LitElement {
           ? "Values on your helpers are read from them, so your alerts read the same numbers. Low and High, and anything without a helper, are stored here."
           : "All stored here. They can be linked to your helpers on Targets, day and night."}
       </p>`}`;
+  }
+
+  /* The stakeholder's call (#189): on a zone's page the link is only an icon beside the name, its old line kept as the
+     hover text and the name a screen reader says. Pressing it opens the other end of the link. */
+  private titleWithLink(z: Zone) {
+    const said = linkText(this.zones, z), to = linkedTo(this.zones, z);
+    const name = html`<h1><span class="zname">${z.name}${this.stateDot(z)}</span></h1>`;
+    if (!said || !to) return name;
+    return html`<div class="ztitle">${name}<button class="zlink" aria-label=${said} title=${said} @click=${() => this.openLinked(to.id)}>${icon("link")}</button></div>`;
+  }
+
+  /* The button that was pressed stays on the new page pointing back, so focus goes to the heading, as the mock's does:
+     a screen reader then hears which zone opened, not the same button again. */
+  private openLinked(id: string): void {
+    this.leaveTo("zone", id);
+    void this.updateComplete.then(() => {
+      if (this.screen !== "zone" || this.zoneId !== id || this.modal) return;
+      const h = this.shadowRoot?.querySelector("main h1") as HTMLElement | null;
+      if (h && !h.hasAttribute("tabindex")) h.setAttribute("tabindex", "-1");
+      h?.focus({ preventScroll: true });
+    });
   }
 
   private linkLine(z: Zone) {

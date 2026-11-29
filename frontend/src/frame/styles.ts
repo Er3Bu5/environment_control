@@ -41,6 +41,16 @@ export const styles = css`
   .pagehead { display: grid; grid-template-columns: minmax(44px, 1fr) minmax(0, auto) minmax(max-content, 1fr); align-items: end; gap: 8px; }
   .pagehead > div { grid-column: 2; grid-row: 1; min-width: 0; }
   .pagehead > .zmenu, .pagehead > .btn { grid-column: 3; grid-row: 1; justify-self: end; }
+  /* A linked zone's name with its link icon (#189). Dot, name and icon read as one group and the group is what's centred
+     (#191): reserving the icon's room on both sides as well left it 28px adrift of the name. A long name wraps before it
+     reaches the icon. */
+  .ztitle { display: inline-flex; align-items: center; max-width: 100%; vertical-align: top; }
+  .ztitle > h1 { min-width: 0; }
+  .ztitle .zname { padding-right: var(--zgap); }
+  .zlink { flex: none; width: 32px; height: 32px; padding: 0; border-radius: 16px; display: flex; align-items: center; justify-content: center; background: var(--card); border: 2px solid var(--line); color: var(--fg); }
+  .zlink svg { width: 16px; height: 16px; fill: currentColor; }
+  .zlink:hover { border-color: var(--primary); }
+  .zlink:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
   /* Overview's Sort sits where a zone's More button does, as tall as it. */
   .pagehead > .headbtn { height: 34px; }
   /* A page's own action is a word or two wide, not a button's width, so on a phone it takes the heading's last line, at
@@ -88,9 +98,9 @@ export const styles = css`
   .zdot.warn { background: var(--warn); }
   .zdot.crit { background: var(--crit); }
   .zdot.dead, .zdot.unset { background: none; border: 2px solid var(--dead); }
-  /* On a zone's own page the dot hangs in padding as wide on the name's right as on its left, so the name stays centred
-     where it was. --zgap is the gap a link icon beside the name takes too, so the icon sits as close to the name as the
-     dot does. */
+  /* On a zone's own page the dot hangs in padding as wide on the name's right as on its left, so a zone with no link icon
+     keeps its name centred where it was. With the icon the right-hand padding shrinks to the same gap, and the name
+     moves by half the difference between the icon and the dot rather than by the whole dot. */
   .zname { --zgap: .35em; display: inline-block; position: relative; padding-inline: calc(.5em + var(--zgap)); }
   .zname > .zdot { position: absolute; left: 0; top: 50%; transform: translateY(-50%); }
   .cardnote { margin-left: auto; text-align: right; min-width: 0; align-self: baseline; }
@@ -116,8 +126,6 @@ export const styles = css`
   /* Offset by half the seam: the cards overlap by its whole width, so a card's inner edge is the seam's far side. */
   .linktab.after { bottom: calc(var(--seam) / -2); transform: translate(-50%, 50%); }
   .linktab.before { top: calc(var(--seam) / -2); transform: translate(-50%, -50%); }
-  /* Beside the name, not pushed to the far side with the rest of the heading. */
-  .parentbadge { color: var(--fg); margin-right: auto; }
   /* While sorting, the family's own arrows sit on a strip joined to the top of its cards. */
   .fambar { display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 12px; background: var(--tile); border: 1px solid var(--line); border-bottom: 0; border-radius: 12px 12px 0 0; }
   .fambar .ic { flex: none; }
@@ -291,7 +299,9 @@ export const styles = css`
   .pickwrap:has(.pickrow[aria-pressed="true"]) { border-color: var(--primary); }
   .pickrow { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px; border: 0; background: none; text-align: left; }
   .tick { width: 22px; height: 22px; flex: none; display: grid; place-items: center; border: 1px solid var(--off); border-radius: 6px; font-size: 14px; }
-  .pickrow[aria-disabled="true"] { cursor: help; }
+  /* Unavailable, yet still a button: tapping it says why it can't be picked. Every refused choice shows the same
+     pointer, the parent Zone details won't take as much as the automation another zone has (#189). */
+  .chip input[data-wtaken], .pickrow[aria-disabled="true"] { cursor: not-allowed; }
   .pickrow[aria-disabled="true"] .pick-text, .pickrow[aria-disabled="true"] .pill { opacity: .6; }
   .pickrow[aria-disabled="true"] .tick { border-style: dashed; }
   .linkopts { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 10px; }
@@ -313,6 +323,7 @@ export const styles = css`
   .chip { position: relative; }
   .chip input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
   .chip input:disabled { cursor: not-allowed; }
+  .chip.taken { opacity: var(--ro-dim); }
   .chip:has(input:checked) { border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary); font-weight: 500; }
   .chip:has(input:focus-visible) { outline: 2px solid var(--primary); outline-offset: 2px; }
   /* A chip that is one of several ticked says so with a tick, so it doesn't read as the one choice of a set. The tick
