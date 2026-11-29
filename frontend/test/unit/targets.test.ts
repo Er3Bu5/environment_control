@@ -385,18 +385,18 @@ describe("limits in order", () => {
     return { moved: orderLimits(c, s), bands: c.zones[0].bands as ReturnType<typeof bands> };
   };
 
-  it("sets a Low a Min moved above to the Min, and a High a Max moved below to the Max", () => {
+  it("sets a Low a Min moved above to the Min, and a High a Max moved below to the Max, storing the helpers' values too", () => {
     const s = at({ [MIN]: "24.5", [MAX]: "26.5" });
     expect(liveBands(linked(), s).day.temperature).toEqual([24.5, 24.5, 25, 26.5, 26.5]);
     const r = ordered(linked(), s);
     expect(r.moved).toBe(true);
-    expect(r.bands.day.temperature).toEqual([23, 24.5, 25, 26.5, 28]);
+    expect(r.bands.day.temperature).toEqual([24.5, 24.5, 25, 26.5, 26.5]);
     expect(r.bands.night.temperature).toEqual(bands().night.temperature);
   });
 
   it("sets a Low a Target moved below to the Target, and a High a Target moved above to the Target", () => {
-    expect(ordered(linked(), at({ [TGT]: "23.5" })).bands.day.temperature).toEqual([23, 23.5, 25, 27, 28]);
-    expect(ordered(linked(), at({ [TGT]: "27.5" })).bands.day.temperature).toEqual([23, 24, 25, 27.5, 28]);
+    expect(ordered(linked(), at({ [TGT]: "23.5" })).bands.day.temperature).toEqual([22.5, 23.5, 23.5, 27, 28]);
+    expect(ordered(linked(), at({ [TGT]: "27.5" })).bands.day.temperature).toEqual([22.5, 24, 27.5, 27.5, 28]);
   });
 
   it("without a Target, holds Low to Min..Max and High to Low..Max", () => {
@@ -405,13 +405,13 @@ describe("limits in order", () => {
       for (const p of [b.day, b.night]) for (const v of [p.temperature, p.humidity, p.vpd]) v[2] = null as unknown as number;
       return b;
     };
-    expect(ordered(linked({ bands: none() }), at({ [MAX]: "23.5" })).bands.day.temperature).toEqual([23, 23.5, null, 23.5, 28]);
-    expect(ordered(linked({ bands: none() }), at({ [MIN]: "27.5" })).bands.day.temperature).toEqual([23, 27.5, null, 27.5, 28]);
+    expect(ordered(linked({ bands: none() }), at({ [MAX]: "23.5" })).bands.day.temperature).toEqual([22.5, 23.5, null, 23.5, 23.5]);
+    expect(ordered(linked({ bands: none() }), at({ [MIN]: "27.5" })).bands.day.temperature).toEqual([27.5, 27.5, null, 27.5, 28]);
   });
 
   it("judges night on its own", () => {
     const r = ordered(linked(), at({}, { [NMIN]: "21", [NMAX]: "24" }));
-    expect(r.bands.night.temperature).toEqual([16, 21, 23, 24, 26]);
+    expect(r.bands.night.temperature).toEqual([21, 21, 23, 24, 24]);
     expect(r.bands.day.temperature).toEqual(bands().day.temperature);
   });
 

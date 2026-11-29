@@ -828,13 +828,16 @@ def test_equal_neighbours_are_allowed() -> None:
     validate_config(_tent([18, 18, None, 30, 30]))
 
 
-def test_a_linked_min_is_judged_at_home_assistant_s_value() -> None:
-    before = _tent([18, 20, 24, 26, 30], {"min": "input_number.tent_day_min"})
+def test_a_linked_min_is_judged_at_the_value_the_save_sends() -> None:
+    """The stored Min is only the last known: the helper moved to 21 and the Low was set to it, then the stakeholder put
+    Min back to 18 with a Low of 19. The panel writes 18 to the helper straight after the save."""
+    before = _tent([18, 21, 24, 26, 30], {"min": "input_number.tent_day_min"})
     c = copy.deepcopy(before)
     c["zones"][0]["bands"]["day"]["temperature"][1] = 19
-    validate_config(c, before, _held({"input_number.tent_day_min": 18.5}))
+    validate_config(c, before, _held({"input_number.tent_day_min": 21}))
+    c["zones"][0]["bands"]["day"]["temperature"][1] = 17
     with pytest.raises(InvalidConfig, match=r"Day Temperature Low has to be between Min and Target"):
-        validate_config(c, before, _held({"input_number.tent_day_min": 19.5}))
+        validate_config(c, before, _held({"input_number.tent_day_min": 21}))
 
 
 def test_a_linked_value_the_save_brings_is_judged_instead_of_home_assistant_s() -> None:
@@ -849,6 +852,15 @@ def test_a_helper_newly_linked_is_judged_at_what_it_holds() -> None:
     c = _tent([18, 20, 24, 26, 30], {"max": "input_number.tent_day_max"})
     with pytest.raises(InvalidConfig, match=r"Day Temperature High has to be between Target and Max"):
         validate_config(c, before, _held({"input_number.tent_day_max": 25}))
+    validate_config(c, before, _held({"input_number.tent_day_max": 29}))
+
+
+def test_a_helper_moved_to_another_slot_is_judged_at_what_it_holds() -> None:
+    """Made-up numbers: Min moves from one helper to another, which holds 21, above the Low the save keeps."""
+    before = _tent([18, 20, 24, 26, 30], {"min": "input_number.tent_day_min"})
+    c = _tent([18, 20, 24, 26, 30], {"min": "input_number.tent_spare_min"})
+    with pytest.raises(InvalidConfig, match=r"Day Temperature Low has to be between Min and Target"):
+        validate_config(c, before, _held({"input_number.tent_day_min": 18, "input_number.tent_spare_min": 21}))
 
 
 def test_a_rename_after_a_helper_drifted_still_saves() -> None:

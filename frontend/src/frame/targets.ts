@@ -191,7 +191,9 @@ export function liveBands(z: Record<string, unknown> | undefined, states: Record
 }
 
 /* Sets each stored Low or High that a helper has left out of order to the limit it passed, day and night each on
-   their own. True when anything changed, so nothing is saved when all is in order. */
+   their own, and stores that reading's helpers at what they hold: the backend judges a save at the values it sends, so
+   a stale copy of a helper's value would let the next save judge the Low or High against the wrong neighbour. True when
+   anything changed, so nothing is saved when all is in order. */
 export function orderLimits(c: RawConfig, states: Record<string, HaState>): boolean {
   let moved = false;
   for (const z of c.zones) {
@@ -201,7 +203,7 @@ export function orderLimits(c: RawConfig, states: Record<string, HaState>): bool
         const raw = isObj(bands[p]) ? (bands[p] as Record<string, unknown>)[k] : undefined, b = live[p][k];
         if (!Array.isArray(raw) || raw.length !== 5 || ![raw[1], raw[3]].every((x) => typeof x === "number" && Number.isFinite(x))) continue;
         if ((raw[1] === b[1] && raw[3] === b[3]) || !inOrder(b)) continue;
-        [raw[1], raw[3]] = [b[1], b[3]];
+        raw.splice(0, 5, ...b);
         moved = true;
       }
   }

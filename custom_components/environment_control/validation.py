@@ -161,10 +161,10 @@ def _check_limit_order(
 ) -> None:
     """Each reading runs Min <= Low <= Target <= High <= Max, equal neighbours allowed, as in the mock's fake backend.
 
-    A linked Min, Target or Max is judged at what Home Assistant holds, unless this save brings a new value, which the
-    panel writes to the helper straight after; a helper this save newly links is only read, so its value is in force.
-    Only a reading whose limits or links this save changes is judged: a helper moved in Home Assistant must not make an
-    unrelated save, such as a rename, fail.
+    Each limit is judged at the value the save sends: the panel writes a linked one to its helper straight after, and a
+    stored copy of a helper's value is only the last known. A helper this save newly links is only read, never written,
+    so the value it holds is in force. Only a reading whose limits or links this save changes is judged: a helper moved
+    in Home Assistant must not make an unrelated save, such as a rename, fail.
     """
     before = {z.get("id"): z for z in stored}
     for z in zones:
@@ -177,22 +177,16 @@ def _check_limit_order(
                     continue
                 old_bands = (old or {}).get("bands")
                 was = ((old_bands or {}).get(p) or {}).get(k) if isinstance(old_bands, dict) else None
-                was = was if isinstance(was, list) and len(was) == 5 else [None] * 5
                 links, was_links = _reading_links(z, p, k), _reading_links(old, p, k)
-
-                def ha(i: int, links: dict[str, Any] = links) -> float | None:
-                    e = links.get(HELPER_SLOTS.get(i, ""))
-                    return held(e) if isinstance(e, str) else None
-
-                def relinked(i: int, links: dict[str, Any] = links, was_links: dict[str, Any] = was_links) -> bool:
-                    return i in HELPER_SLOTS and links.get(HELPER_SLOTS[i]) != was_links.get(HELPER_SLOTS[i])
-
-                def brings(i: int, b: list[Any] = b, was: list[Any] = was) -> bool:
-                    return b[i] != was[i] and (ha(i) is None or (not relinked(i) and b[i] != ha(i)))
-
-                if not any(brings(i) or relinked(i) for i in range(5)):
+                newly = {
+                    i: e
+                    for i, s in HELPER_SLOTS.items()
+                    if isinstance(e := links.get(s), str) and e != was_links.get(s)
+                }
+                if b == was and not newly:
                     continue
-                mn, lo, tg, hi, mx = (x if x is None or ha(i) is None or brings(i) else ha(i) for i, x in enumerate(b))
+                in_force = [held(newly[i]) if i in newly else None for i in range(5)]
+                mn, lo, tg, hi, mx = (x if x is None or f is None else f for x, f in zip(b, in_force, strict=True))
                 named = f"Zone: {_zone_name(z)}'s {period} {metric}"
                 if lo < mn or lo > (mx if tg is None else tg):
                     edge = "Max" if tg is None else "Target"
