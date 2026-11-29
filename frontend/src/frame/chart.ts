@@ -2,7 +2,7 @@
    a line, and with two or more the combined line is worked out bucket by bucket with the zone's own method. The last
    point is always now, taken from the live readings, so a chart ends on exactly the value its tile shows. */
 import type { Method } from "./mapping";
-import type { Bucket, History } from "./messages";
+import { type Bucket, type DayNight, type History, type Limits, MAX_LIMIT_STEPS, SLOTS, type Steps } from "./messages";
 import { type HaState, type Metric, type StoredSensor, calcVpd, combine, isDay, leafOf } from "./readings";
 
 /* The History card's ranges, in hours, with the bucket count each is drawn at: 5 minute steps up to a day, then 15
@@ -151,6 +151,72 @@ export function periodRuns(points: Point[], dayAt: number, nightAt: number): { f
 }
 export const nightRuns = (points: Point[], dayAt: number, nightAt: number): [number, number][] =>
   periodRuns(points, dayAt, nightAt).filter((r) => !r.day).map((r) => [r.from, r.to]);
+
+/* The limits as they are now standing in for the whole range, which is all the chart had before the backend answered
+   with their past, and what it draws when that answer is missing or dropped: flat at today's limits, switching with the
+   zone's times as they are now, or no period at all for a zone following switches. */
+export function limitsNow(points: Point[], bands: { day: (number | null)[] | null; night: (number | null)[] | null } | null, times: { dayAt: number; nightAt: number } | null): Limits {
+  const t0 = points.length ? points[0].t : 0;
+  const side = (b: (number | null)[] | null) => Object.fromEntries(SLOTS.map((s, i) => [s, [[t0, b?.[i] ?? null]]])) as Limits["day"];
+  const period: Steps<DayNight | null> = times ? periodRuns(points, times.dayAt, times.nightAt).map((r) => [points[r.from].t, r.day ? "day" : "night"]) : [[t0, null]];
+  return { day: side(bands?.day ?? null), night: side(bands?.night ?? null), period, knownFrom: null };
+}
+
+/* One stretch in which the period and all five limits in force hold, from t to end. vals are min, low, target, high and
+   max, all null where day or night isn't known, since neither one's limits can be said to apply. */
+export interface LimitStep {
+  t: number;
+  end: number;
+  p: DayNight | null;
+  vals: (number | null)[];
+}
+/* What a series held at t: its last step at or before t. Before its first step that is the first step's value, the value
+   at the range's start, unless the backend dropped older steps to keep the series short; then it isn't known. */
+function heldAt<V>(ser: Steps<V>, t: number, pos: { i: number }): V | null {
+  while (pos.i + 1 < ser.length && ser[pos.i + 1][0] <= t) pos.i++;
+  if (ser[pos.i][0] <= t || ser.length < MAX_LIMIT_STEPS) return ser[pos.i][1];
+  return null;
+}
+/* The stretches from t0 to t1: one per change to the period or to any limit inside the range, with equal neighbours merged. */
+export function limitSteps(lim: Limits, t0: number, t1: number): LimitStep[] {
+  const limits = (["day", "night"] as const).flatMap((p) => SLOTS.map((s) => lim[p][s]));
+  const cuts = [...new Set([lim.period, ...limits].flatMap((ser: Steps<unknown>) => ser.map(([t]) => t)).filter((t) => t > t0 && t < t1))].sort((a, b) => a - b);
+  const pp = { i: 0 }, pos = limits.map(() => ({ i: 0 })), out: Omit<LimitStep, "end">[] = [];
+  for (const t of [t0, ...cuts]) {
+    const p = heldAt(lim.period, t, pp), cur = limits.map((ser, i) => heldAt(ser, t, pos[i]));
+    const vals = SLOTS.map((_, j) => (p === null ? null : cur[(p === "day" ? 0 : 5) + j]));
+    const last = out[out.length - 1];
+    if (last && last.p === p && last.vals.every((v, j) => v === vals[j])) continue;
+    out.push({ t, p, vals });
+  }
+  return out.map((st, i) => ({ ...st, end: i + 1 < out.length ? out[i + 1].t : t1 }));
+}
+
+/* Runs of stretches drawn without a break, each segment with its x span and the y values f gives it; f giving null
+   breaks the run. Stretches narrower than half a pixel fold into the one before, so hundreds of changes over a week
+   can't swell the path. */
+export interface StepSeg { a: number; b: number; ys: number[] }
+export function stepRuns(steps: LimitStep[], XT: (t: number) => number, f: (st: LimitStep) => number[] | null): StepSeg[][] {
+  const runs: StepSeg[][] = [];
+  let run: StepSeg[] | null = null;
+  for (const st of steps) {
+    const ys = f(st);
+    if (!ys) { run = null; continue; }
+    const seg = { a: XT(st.t), b: XT(st.end), ys }, last = run && run[run.length - 1];
+    if (!run || !last) runs.push((run = [seg]));
+    else if (last.ys.every((y, i) => y === ys[i]) || seg.b - seg.a < 0.5) last.b = seg.b;
+    else run.push(seg);
+  }
+  return runs;
+}
+const n2 = (v: number) => +v.toFixed(2);
+/* A step line along each run's first y, and a filled step band between its first and second. */
+export const stepLine = (runs: StepSeg[][]): string =>
+  runs.map((r) => `M${n2(r[0].a)} ${n2(r[0].ys[0])}` + r.map((g, i) => `${i && g.ys[0] !== r[i - 1].ys[0] ? `V${n2(g.ys[0])}` : ""}H${n2(g.b)}`).join("")).join("");
+export const stepArea = (runs: StepSeg[][]): string =>
+  runs
+    .map((r) => stepLine([r]) + `V${n2(r[r.length - 1].ys[1])}` + [...r].reverse().map((g, i, all) => `${i && g.ys[1] !== all[i - 1].ys[1] ? `V${n2(g.ys[1])}` : ""}H${n2(g.a)}`).join("") + "Z")
+    .join("");
 
 const DOW = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const hhmm = (d: Date) => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;

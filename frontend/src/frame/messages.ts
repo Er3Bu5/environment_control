@@ -72,6 +72,20 @@ export interface History {
   end: number;
   step: number;
   series: Record<string, { first: number | null; values: Bucket[] }>;
+  /* Present when the chart named a zone and a reading: that zone's limits over the same range (#148). */
+  limits?: Limits;
+}
+/* A zone's limits over a range, as the backend steps them: each limit's value at the start and then at each change,
+   day and night apiece, and which of the two was in force. Times in seconds. A period of null is a source following
+   switches while none of them reports. Before `knownFrom` the stored limits weren't recorded and are assumed. */
+export type Slot = "min" | "low" | "target" | "high" | "max";
+export type DayNight = "day" | "night";
+export type Steps<V> = [number, V][];
+export interface Limits {
+  day: Record<Slot, Steps<number | null>>;
+  night: Record<Slot, Steps<number | null>>;
+  period: Steps<DayNight | null>;
+  knownFrom: number | null;
 }
 /* A page of a zone's Activity as the host passes it on: newest first, times in seconds. `more` means this page stopped
    at the backend's row limit and the rest of the same span is read with `nextEnd` as its end. */
@@ -211,7 +225,35 @@ export function readHistory(h: unknown): History | null {
     const values = raw.values.map((b): Bucket => (Array.isArray(b) && b.length === 3 && b.every(finite) ? [b[0], b[1], b[2]] : null));
     series[entity] = { first: finite(raw.first) ? raw.first : null, values };
   }
-  return { start: h.start, end: h.end, step: h.step, series };
+  const limits = readLimits(h.limits);
+  return { start: h.start, end: h.end, step: h.step, series, ...(limits ? { limits } : {}) };
+}
+
+export const SLOTS: readonly Slot[] = ["min", "low", "target", "high", "max"];
+/* The backend keeps at most this many steps a series, dropping the oldest. */
+export const MAX_LIMIT_STEPS = 200;
+/* Anything off the backend's shape drops the limits whole, and the chart draws the limits as they are now instead. */
+export function readLimits(l: unknown): Limits | null {
+  const steps = <V>(ser: unknown, ok: (v: unknown) => v is V): Steps<V> | null =>
+    Array.isArray(ser) && ser.length >= 1 && ser.length <= MAX_LIMIT_STEPS &&
+    ser.every((x, i) => Array.isArray(x) && x.length === 2 && finite(x[0]) && (i === 0 || x[0] >= (ser[i - 1] as number[])[0]) && ok(x[1]))
+      ? ser.map((x) => [x[0], x[1]] as [number, V])
+      : null;
+  const value = (v: unknown): v is number | null => v === null || finite(v);
+  const period = (v: unknown): v is DayNight | null => v === null || v === "day" || v === "night";
+  if (!isObj(l) || !(l.known_from === null || finite(l.known_from))) return null;
+  const side = (raw: unknown): Record<Slot, Steps<number | null>> | null => {
+    if (!isObj(raw)) return null;
+    const out: Partial<Record<Slot, Steps<number | null>>> = {};
+    for (const s of SLOTS) {
+      const got = steps(raw[s], value);
+      if (!got) return null;
+      out[s] = got;
+    }
+    return out as Record<Slot, Steps<number | null>>;
+  };
+  const day = side(l.day), night = side(l.night), p = steps(l.period, period);
+  return day && night && p ? { day, night, period: p, knownFrom: l.known_from as number | null } : null;
 }
 
 const text = (v: unknown): string => (typeof v === "string" ? v : "");

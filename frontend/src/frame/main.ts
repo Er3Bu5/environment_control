@@ -14,6 +14,7 @@ import {
   type CatalogDevice,
   type CatalogEntity,
   type History,
+  type Limits,
   type HostMessage,
   type LinkKind,
   type PathKind,
@@ -301,7 +302,7 @@ import { type ActChip, type ActContext, type ActDay, type ActWant, dayKey, dayWa
 import { activityDialog } from "./activity-view";
 import { alertsCard, automationsDialog, failsafeNoticeView, linkPage, parentFailsafeNoticeView } from "./automations-view";
 import { placeOpenDrop } from "./droplist";
-import { LIGHT_LINE, RANGES, type Point, chartGutters, combinedLine, endingNow, entitiesFor, extremes, keptNote, lineColor, niceTicks, periodRuns, sensorLine, tickWords, timeTicks, whenWords, yRange } from "./chart";
+import { LIGHT_LINE, RANGES, type Point, chartGutters, combinedLine, endingNow, entitiesFor, extremes, keptNote, limitSteps, limitsNow, lineColor, niceTicks, sensorLine, stepArea, stepLine, stepRuns, tickWords, timeTicks, whenWords, yRange } from "./chart";
 
 declare const __VERSION__: string;
 
@@ -412,6 +413,9 @@ interface HistEntry {
   at: number;
   error: string;
   loading: boolean;
+  /* For a chart that asked for a zone's limits: the setup's revision and that zone's limits and times as they were when
+     asked. A change to any of them is asked for again at once, rather than drawn stale for minutes. */
+  sig?: string;
 }
 const HISTORY_REFRESH_MS = 5 * 60 * 1000;
 const NO_LIGHT_LIMITS = "No light sensor in this zone, so it has no light limits.";
@@ -2363,14 +2367,35 @@ export class EcApp extends LitElement {
     return noLightSensor(sensorsOf(this.raw(id)));
   }
 
-  private histWant(id: string, k: Metric, hours: number, buckets: number) {
+  private histWant(id: string, k: Metric, hours: number, buckets: number, limitsOf: string | null = null) {
     const entities = [...new Set(this.envOf(id).flatMap((s) => entitiesFor(s, k)))];
-    return entities.length ? { key: `${hours}|${buckets}|${entities.join(",")}`, entities, hours, buckets } : null;
+    if (!entities.length) return null;
+    const lim = limitsOf ? { zone: limitsOf, metric: k } : null;
+    return { key: `${hours}|${buckets}|${lim ? `${lim.zone}|${k}|` : ""}${entities.join(",")}`, entities, hours, buckets, lim, sig: lim ? this.limitsSig(lim.zone, k) : undefined };
+  }
+
+  private limitsSig(zoneId: string, k: Metric): string {
+    const raw = this.raw(zoneId), live = withLiveLimits(raw, this.states);
+    return JSON.stringify([this.stored?.revision ?? null, bandsOf(live, "day", k), bandsOf(live, "night", k), timesOf(raw, this.states)]);
+  }
+
+  /* Which zone's limits a zone's chart is judged by, and which zone's day and night it follows: its own, or its parent's
+     where it shares that hardware (#91). The backend answers for the zone asked about, so the chart asks for those. */
+  private limitZones(id: string): { targets: string; schedule: string } {
+    const t = this.takes(id), p = t.parent ? String(t.parent.id) : id;
+    return { targets: t.sensor ? p : id, schedule: t.lights ? p : id };
   }
 
   private chartWant(id: string) {
-    const r = RANGES.find((x) => x.hours === this.range) ?? RANGES[1];
-    return this.histWant(id, opensOn(this.noLight(id), this.metric), r.hours, r.buckets);
+    const r = RANGES.find((x) => x.hours === this.range) ?? RANGES[1], k = opensOn(this.noLight(id), this.metric);
+    return this.histWant(id, k, r.hours, r.buckets, k === "light" ? null : this.limitZones(id).targets);
+  }
+
+  /* A zone following another zone's day and night than the one its limits come from asks for that zone's period apart,
+     at the fewest buckets the backend takes, since only its limits are read. */
+  private periodWant(id: string) {
+    const r = RANGES.find((x) => x.hours === this.range) ?? RANGES[1], k = opensOn(this.noLight(id), this.metric), lz = this.limitZones(id);
+    return k === "light" || lz.schedule === lz.targets ? null : this.histWant(id, k, r.hours, 12, lz.schedule);
   }
 
   private lightWant(id: string) {
@@ -2381,15 +2406,15 @@ export class EcApp extends LitElement {
   private fetchWanted(): void {
     if (!this.stored) return;
     const ids = this.screen === "zone" && this.zoneId ? [this.zoneId] : this.screen === "overview" ? this.zones.map((z) => z.id) : [];
-    const wants = ids.flatMap((id) => [this.lightWant(id), this.screen === "zone" ? this.chartWant(id) : null]);
+    const wants = ids.flatMap((id) => [this.lightWant(id), ...(this.screen === "zone" ? [this.chartWant(id), this.periodWant(id)] : [])]);
     for (const w of wants) {
       if (!w) continue;
       const e = this.hist[w.key];
-      if (e && (e.loading || this.now - e.at < HISTORY_REFRESH_MS)) continue;
-      this.hist = { ...this.hist, [w.key]: { h: e?.h ?? null, at: this.now, error: "", loading: true } };
-      void this.ask("history", { entities: w.entities, hours: w.hours, buckets: w.buckets }).then((r) => {
+      if (e && (e.loading || (this.now - e.at < HISTORY_REFRESH_MS && e.sig === w.sig))) continue;
+      this.hist = { ...this.hist, [w.key]: { h: e?.h ?? null, at: this.now, error: "", loading: true, sig: w.sig } };
+      void this.ask("history", { entities: w.entities, hours: w.hours, buckets: w.buckets, ...(w.lim ?? {}) }).then((r) => {
         const h = r.ok && r.history ? r.history : null;
-        this.hist = { ...this.hist, [w.key]: { h: h ?? e?.h ?? null, at: Date.now(), error: h ? "" : (r.error ?? "Home Assistant sent something this panel can't read."), loading: false } };
+        this.hist = { ...this.hist, [w.key]: { h: h ?? e?.h ?? null, at: Date.now(), error: h ? "" : (r.error ?? "Home Assistant sent something this panel can't read."), loading: false, sig: w.sig } };
       });
     }
   }
@@ -2477,7 +2502,9 @@ export class EcApp extends LitElement {
     const raw = this.eff(z.id), judged = this.judged(z), times = this.judged(z, "schedule") ? timesOf(raw, this.states) : null;
     const live = withLiveLimits(raw, this.states);
     const bands = judged && k !== "light" ? { day: bandsOf(live, "day", k), night: bandsOf(live, "night", k) } : null;
-    const limits = bands ? [bands.day, bands.night].flatMap((b) => (b ? [b[0], b[4]].filter((x): x is number => x !== null) : [])) : [];
+    const t0 = rows[0].line[0].t, t1 = rows[0].line[n].t;
+    const lim = this.chartLimits(z, k, rows[0].line, bands, times), steps = limitSteps(lim, t0, t1);
+    const limits = bands ? [bands.day, bands.night, ...steps.map((st) => st.vals)].flatMap((b) => (b ? [b[0], b[4]].filter((x): x is number => x !== null) : [])) : [];
     const [lo, hi] = yRange(rows.map((r) => r.line), k, limits);
     /* Both axes are labelled at round numbers and round clock times, wherever those fall inside the plot. */
     const yt = niceTicks(lo, hi);
@@ -2486,24 +2513,24 @@ export class EcApp extends LitElement {
     const { L, R: Rm, PW } = chartGutters(W, yt.at.map((v) => this.labelWidth(axis(v))));
     this.chartGeom = { W, L, PW, n };
     const X = (i: number) => L + (n ? i / n : 0) * PW, Y = (v: number) => T + (1 - (v - lo) / (hi - lo)) * PH;
-    /* A zone following its switches has no times to shade by; that waits for their recorded history. */
-    const runs = times ? periodRuns(rows[0].line, times.dayAt, times.nightAt) : [];
+    /* Night shading and the bands step on the same moments: each lights on and off, and each change to a limit. */
+    const XT = (t: number) => L + ((t - t0) / (t1 - t0 || 1)) * PW;
     const parts: TemplateResult[] = [];
-    for (const r of runs) {
-      const x = X(r.from), w = X(Math.min(n, r.to + 1)) - x;
-      if (!r.day) parts.push(svg`<rect x=${x} y=${T} width=${w} height=${PH} fill="var(--shade)"></rect>`);
-      const b = bands?.[r.day ? "day" : "night"];
-      if (b) {
-        const [mn, l2, tg, h2, mx] = b.map((v) => v ?? 0);
-        parts.push(svg`<rect x=${x} y=${Y(mx)} width=${w} height=${Math.max(0, Y(mn) - Y(mx))} fill="var(--band)"></rect><rect x=${x} y=${Y(h2)} width=${w} height=${Math.max(0, Y(l2) - Y(h2))} fill="var(--ideal)"></rect>`);
-        if (b[2] !== null) parts.push(svg`<line x1=${x} x2=${x + w} y1=${Y(tg)} y2=${Y(tg)} stroke="var(--muted)" stroke-dasharray="3 3"></line>`);
-      }
+    const nights = stepRuns(steps, XT, (st) => (st.p === "night" ? [0] : null));
+    for (const r of nights) parts.push(svg`<rect x=${r[0].a} y=${T} width=${r[r.length - 1].b - r[0].a} height=${PH} fill="var(--shade)"></rect>`);
+    if (bands) {
+      const pair = (top: number, bottom: number) => (st: { vals: (number | null)[] }) => {
+        const a = st.vals[top], b = st.vals[bottom];
+        return a === null || b === null ? null : [Y(a), Y(b)];
+      };
+      parts.push(svg`<path data-band="range" d=${stepArea(stepRuns(steps, XT, pair(4, 0)))} fill="var(--band)"></path><path data-band="ideal" d=${stepArea(stepRuns(steps, XT, pair(3, 1)))} fill="var(--ideal)"></path>`);
+      const tg = stepLine(stepRuns(steps, XT, (st) => (st.vals[2] === null ? null : [Y(st.vals[2])])));
+      if (tg) parts.push(svg`<path data-band="target" d=${tg} fill="none" stroke="var(--muted)" stroke-dasharray="3 3"></path>`);
     }
     for (const v of yt.at) {
       const y = Y(v);
       parts.push(svg`<line x1=${L} x2=${W - Rm} y1=${y} y2=${y} stroke="var(--line)"></line><text x=${L - 6} y=${y + 4} text-anchor="end">${axis(v)}</text>`);
     }
-    const t0 = rows[0].line[0].t, t1 = rows[0].line[n].t;
     for (const t of n ? timeTicks(t0, t1, R.hours, W < 520) : []) {
       const x = L + ((t - t0) / (t1 - t0)) * PW;
       parts.push(svg`<line x1=${x} x2=${x} y1=${T + PH} y2=${T + PH + 4} stroke="var(--line)"></line><text x=${x} y=${H - 6} text-anchor=${x < L + 18 ? "start" : x > W - Rm - 18 ? "end" : "middle"}>${tickWords(t, R.hours)}</text>`);
@@ -2528,6 +2555,8 @@ export class EcApp extends LitElement {
     const showExtremes = k !== "light";
     const cell = (m: { v: number; t: number } | null) => (m ? html`${fmt(k, m.v)}<span class="sub">${whenWords(m.t, R.hours)}</span>` : "--");
     const note = keptNote(h, R.hours);
+    /* Said only when the record of stored limits starts inside the range drawn: before it they're assumed. */
+    const known = bands && lim.knownFrom !== null && lim.knownFrom > t0 && lim.knownFrom < t1 ? whenWords(Math.round(lim.knownFrom), R.hours) : "";
     return html`<section class="card">
       ${head}
       <div class="chart">
@@ -2568,10 +2597,23 @@ export class EcApp extends LitElement {
       ${note ? html`<p class="chart-note">${note}</p>` : nothing}
       <div class="key">
         ${bands ? html`<span><i style="background:var(--ideal)"></i>Ideal zone</span><span><i style="background:var(--band);outline:1px solid var(--line)"></i>Min to max</span>` : nothing}
-        ${runs.some((r) => !r.day) ? html`<span><i style="background:var(--shade);outline:1px solid var(--line)"></i>Lights off</span>` : nothing}
+        ${nights.length ? html`<span><i style="background:var(--shade);outline:1px solid var(--line)"></i>Lights off</span>` : nothing}
+        ${known ? html`<span class="keyline" id="chart-kf">Limits before ${known} are shown as they were at ${known}.</span>` : nothing}
       </div>
       ${setDefault}
     </section>`;
+  }
+
+  /* The limits as they were over the chart's range, from the history answers: the targets zone's limits, and the period
+     of the zone whose day and night it follows. Until an answer arrives, or where it was dropped, the limits as they are
+     now stand in. A zone whose day and night aren't judged yet draws no period, so no bands, as before. */
+  private chartLimits(z: Zone, k: Metric, points: Point[], bands: { day: (number | null)[] | null; night: (number | null)[] | null } | null, times: { dayAt: number; nightAt: number } | null): Limits {
+    const now = limitsNow(points, bands, times);
+    if (k === "light") return now;
+    const answer = (w: { key: string } | null) => (w ? this.hist[w.key]?.h?.limits : undefined);
+    const a = answer(this.chartWant(z.id)), pw = this.periodWant(z.id), b = pw ? answer(pw) : a;
+    const period = this.judged(z, "schedule") ? (b ?? now).period : now.period;
+    return { day: (a ?? now).day, night: (a ?? now).night, period, knownFrom: a?.knownFrom ?? null };
   }
 
   /* Stored with the zone, so it's the same on every screen the panel is opened on, and reviewed like any other change. */
