@@ -744,8 +744,13 @@ await phone(390, 844);
     if (!a.side && a.cs.some((c) => c.w > 700 || Math.abs(c.l - c.r) > 1)) oneWide[w] = a.cs;
   }
   check("Grid: from 600px to 1400px, whenever two cards sit side by side every track is at least 150px long", Object.keys(short).length === 0, short);
-  const at900 = await across(900), at1000 = await across(1000), at1100 = await across(1100);
-  check("Grid: at 900px and 1000px Overview is one across and goes two across by 1100px", !at900.side && !at1000.side && at1100.side, { at900, at1000, at1100 });
+  const at900 = await across(900), at1000 = await across(1000), at1200 = await across(1200), at1280 = await across(1280);
+  check("Grid: at 900px, 1000px and 1200px Overview is one across and goes two across by 1280px", !at900.side && !at1000.side && !at1200.side && at1280.side, { at900, at1000, at1200, at1280 });
+  /* #187: the stakeholder chose two across only once each card gets about 600px, so the step down from a 700px card one
+     across is small. */
+  const one1200 = await overviewRows(1200), two1280 = await overviewRows(1280);
+  check("Grid: at 1200px Overview is one across with a 700px card", one1200.cols === 1 && one1200.rows.flat().every((c) => c.w <= 700) && Math.max(...one1200.rows.flat().map((c) => c.w)) >= 699, one1200);
+  check("Grid: at 1280px Overview is two across with every card about 600px or wider", two1280.cols === 2 && two1280.rows.flat().every((c) => c.w >= 595), two1280);
   /* #119: stacked, the seam runs across, and the tab clears the foot of the card above and the title of the card below. */
   await across(900); await ev(`window.scrollTo(0,0)`);
   const seamStack = await ev(`(()=>{const c=(id)=>document.querySelector('#main .zone-card[data-zone="'+id+'"]'),n=c("nursery"),v=c("veg"),t=document.querySelector("#main .linktab"),tr=t.getBoundingClientRect(),[a,b]=n.getBoundingClientRect().top<v.getBoundingClientRect().top?[n,v]:[v,n],kids=(e)=>[...e.children].filter(k=>!k.classList.contains("linktab")).map(k=>k.getBoundingClientRect());return {seam:[getComputedStyle(a).borderBottomWidth,getComputedStyle(b).borderTopWidth],above:Math.round(tr.top-Math.max(...kids(a).map(k=>k.bottom))),below:Math.round(Math.min(...kids(b).map(k=>k.top))-tr.bottom)}})()`);
