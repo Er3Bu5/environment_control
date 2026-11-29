@@ -477,6 +477,30 @@ async def test_a_failure_before_the_read_starts_leaves_activity_free(room, monke
     assert r["success"], r
 
 
+async def test_a_read_that_ends_as_it_starts_leaves_activity_free(room, hass, monkeypatch) -> None:
+    from concurrent.futures import wait
+
+    from homeassistant.components.recorder import get_instance
+
+    recorder = get_instance(hass)
+
+    def finished_first(target, *args):
+        # A loaded machine can let the executor's thread finish a job before the loop chains a future to it. The
+        # future handed back is then already done, awaiting it doesn't suspend, and the whole read can run to its end
+        # inside the call that starts it.
+        job = recorder._db_executor.submit(target, *args)
+        wait([job])
+        return asyncio.wrap_future(job)
+
+    monkeypatch.setattr(recorder, "async_add_executor_job", finished_first)
+    msg = _day()
+    r = await _activity(room, **msg)
+    assert r["success"], r
+    assert activity._READ not in hass.data
+    r = await _activity(room, **{**msg, "end": msg["end"] - 60})
+    assert r["success"], r
+
+
 async def test_a_read_that_fails_with_nobody_waiting_is_logged(room, monkeypatch, caplog) -> None:
     def failing(*_args):
         time.sleep(0.2)

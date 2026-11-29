@@ -502,8 +502,11 @@ async def async_activity(hass: HomeAssistant, zone_id: str, zone: Zone, start: f
         )
         read.task.add_done_callback(lambda t: _done(read, t))
         # Only once the task exists, whose end clears it: set any earlier, a line above that raised would leave
-        # Activity busy until Home Assistant restarts.
-        hass.data[_READ] = read
+        # Activity busy until Home Assistant restarts. And only while it runs: it starts eagerly, and when the
+        # executor finishes each job before it is awaited the read ends inside the call above, its own clean-up long
+        # past, so a guard set now would never be cleared and every other page would be told busy.
+        if not read.task.done():
+            hass.data[_READ] = read
     else:
         read.waiters += 1
     assert read.task is not None
