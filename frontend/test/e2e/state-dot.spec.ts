@@ -205,7 +205,7 @@ test.describe("state dot", () => {
   });
 
   for (const mode of ["Dark", "Light"] as const) {
-    test(`in ${mode.toLowerCase()} the Outside ideal zone entries take the warning colour and Critical's keep theirs`, async ({ page }) => {
+    test(`in ${mode.toLowerCase()} the Outside ideal zone entries take the warning colour and Critical's the critical colour`, async ({ page }) => {
       const frame = await fourZones(page);
       await theme(frame, mode);
       await goTo(frame, "Overview");
@@ -221,13 +221,13 @@ test.describe("state dot", () => {
           return c;
         };
         const colours = (sel: string) => [...root.querySelectorAll(sel)].map((e) => getComputedStyle(e).color);
-        return { warn: resolve("var(--warn)"), primary: resolve("var(--primary)"), amber: colours(".notice.warn .fixlink"), critical: colours(".notice.critical .fixlink") };
+        return { warn: resolve("var(--warn)"), crit: resolve("var(--crit)"), primary: resolve("var(--primary)"), amber: colours(".notice.warn .fixlink"), critical: colours(".notice.critical .fixlink") };
       });
       expect(seen.amber.length).toBeGreaterThan(0);
       for (const c of seen.amber) expect(c).toBe(seen.warn);
       expect(seen.critical.length).toBeGreaterThan(0);
-      for (const c of seen.critical) expect(c).toBe(seen.primary);
-      expect(seen.warn).not.toBe(seen.primary);
+      for (const c of seen.critical) expect(c).toBe(seen.crit);
+      expect(new Set([seen.warn, seen.crit, seen.primary]).size).toBe(3);
     });
   }
 });
