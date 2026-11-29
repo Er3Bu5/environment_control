@@ -80,6 +80,14 @@ export const styles = css`
   .zone-card .card-head h2 { min-width: 0; overflow-wrap: anywhere; align-self: baseline; }
   /* Given a row's height by levelHeads, the head keeps its name at the top rather than floating in the middle. */
   .zone-card .card-head { align-content: flex-start; }
+  /* The dot sits in the heading after the name but is drawn on its left. The name keeps the heading's baseline, so the
+     card's other items stay where they were. A zone it can't judge gets a ring, not a colour, so it can't pass for any
+     of the three (#191). */
+  .zone-card .card-head h2 { display: flex; align-items: baseline; gap: .35em; }
+  .zdot { order: -1; flex: none; align-self: center; width: .5em; height: .5em; border-radius: 50%; box-sizing: border-box; background: var(--ok); }
+  .zdot.warn { background: var(--warn); }
+  .zdot.crit { background: var(--crit); }
+  .zdot.dead, .zdot.unset { background: none; border: 2px solid var(--dead); }
   .cardnote { margin-left: auto; text-align: right; min-width: 0; align-self: baseline; }
   /* While sorting, a card opens nothing, so it doesn't light up as if it would. The bar at the foot is kept clear of the
      card that was moved, as it is scrolled into view. */

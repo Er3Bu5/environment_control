@@ -173,6 +173,7 @@ import {
   type Metric,
   type SensorReading,
   type ZoneReading,
+  type ZoneVerdict,
   ago,
   bandState,
   bandsOf,
@@ -187,6 +188,7 @@ import {
   readState,
   sensorsOf,
   zoneReading,
+  zoneVerdict,
 } from "./readings";
 import { onColor } from "./colour";
 import { levelledHeights, rowShifts } from "./heads";
@@ -2626,6 +2628,17 @@ export class EcApp extends LitElement {
     return bandState(this.bandNow(z, k), this.zoneNow(z.id, k).value, this.judged(z));
   }
 
+  private verdictOf(z: Zone): ZoneVerdict {
+    return zoneVerdict(this.readingsOf(z.id), this.methodOf(z.id), withLiveLimits(this.eff(z.id), this.states), this.periodNow(z), this.judged(z));
+  }
+
+  /* Inside the heading and after the name, so a screen reader meets the name first, but drawn on its left (the
+     stakeholder's call). Not carried by colour alone: the words are its hover text and its name. */
+  private stateDot(z: Zone) {
+    const { state, words } = this.verdictOf(z);
+    return html`<span class="zdot ${state}" role="img" aria-label=${words} title=${words}></span>`;
+  }
+
   private pill(state: BandState) {
     return html`<span class="pill ${state === "unset" ? "plain" : state}">${BAND_WORDS[state]}</span>`;
   }
@@ -2752,7 +2765,7 @@ export class EcApp extends LitElement {
         : nothing;
       const badge = runs[runOf(z)].zones.length > 1 && !parentOf(shown, z) ? html`<span class="pill plain parentbadge">Parent</span>` : nothing;
       return card(z, html`
-        <div class="card-head"><h2>${z.name}</h2>${badge}${note}${stepsLeft(z).length ? html`<span class="pill warn">Not set up</span>` : nothing}${sorting ? cardArrows(z) : nothing}</div>
+        <div class="card-head"><h2>${z.name}${this.stateDot(z)}</h2>${badge}${note}${stepsLeft(z).length ? html`<span class="pill warn">Not set up</span>` : nothing}${sorting ? cardArrows(z) : nothing}</div>
         ${this.periodBlock(z)}
         <div class="rows">
           ${METRICS.map(
