@@ -26,15 +26,14 @@ describe("families", () => {
     expect(ids(parentChoices(list, null))).toEqual(["garden", "veg", "tent"]);
   });
 
-  it("one to one (#189): a parent that has a linked zone can't be picked, unless it is the zone's own saved parent", () => {
+  it("one to one (#189): a parent that has a linked zone can't be picked, unless that zone is this one", () => {
     const one = [Z("garden"), Z("veg"), Z("nursery", "veg"), Z("tent")];
     expect(ids(takenParents(one, "garden"))).toEqual(["veg"]);
     expect(ids(takenParents(one, null))).toEqual(["veg"]);
     expect(takenParents(one, "nursery")).toEqual([]);
-    /* Stored before the rule with two linked to Veg: each keeps Veg pickable, and a third zone can't pick it. */
-    expect(takenParents(list, "nursery")).toEqual([]);
-    expect(takenParents(list, "seedlings")).toEqual([]);
-    expect(ids(takenParents(list, "tent"))).toEqual(["veg"]);
+    /* Two linked to Veg is refused (#231), so neither of them keeps Veg pickable as its own. */
+    expect(ids(takenParents(list, "nursery"))).toEqual(["veg"]);
+    expect(ids(takenParents(list, "seedlings"))).toEqual(["veg"]);
   });
 
   it("reads the parent from what's stored, and null when there's none", () => {
@@ -113,10 +112,6 @@ describe("sharing a sensor", () => {
     expect(sensorRefusal([Z("veg"), Z("garden"), Z("tent", "garden")], "veg", ["tent"])).toBe(
       "This sensor is already associated to Zone: Tent. Tent is itself linked to Zone: Garden, so it can't be this zone's parent.",
     );
-    /* Stored before links were one to one: the first linked zone is named, never a list. */
-    expect(sensorRefusal([...zones, Z("seedlings", "veg")], "veg", ["garden"])).toBe(
-      "This sensor is already associated to Zone: Garden. Zone: Nursery is linked to this zone, so it can't be linked to another.",
-    );
   });
 });
 
@@ -133,13 +128,6 @@ describe("linkText", () => {
     expect(linkedTo(zones, zones[1])?.id).toBe("nursery");
     expect(linkedTo(zones, zones[0])).toBeNull();
     expect(linkedTo(zones, zones[3])).toBeNull();
-  });
-
-  it("names only the first of two zones stored linked to one parent before links were one to one (#189)", () => {
-    const two = [...zones, { id: "seedlings", name: "Seedlings", parent: "veg" }];
-    expect(linkText(two, two[1])).toBe("Zone: Nursery is linked to this zone");
-    expect(linkedTo(two, two[1])?.id).toBe("nursery");
-    expect(linkText(two, two[4])).toBe("Linked to Zone: Veg");
   });
 
   it("says nothing for a zone on its own, or one linked to a zone that's gone", () => {
