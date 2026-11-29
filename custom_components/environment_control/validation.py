@@ -152,7 +152,8 @@ METRIC_WORDS = {"temperature": "Temperature", "humidity": "Humidity", "vpd": "VP
 def _reading_links(z: dict[str, Any] | None, p: str, k: str) -> dict[str, Any]:
     h = (z or {}).get("helpers")
     bands = h.get("bands") if isinstance(h, dict) else None
-    links = ((bands or {}).get(p) or {}).get(k) if isinstance(bands, dict) else None
+    per = bands.get(p) if isinstance(bands, dict) else None
+    links = per.get(k) if isinstance(per, dict) else None
     return links if isinstance(links, dict) else {}
 
 
@@ -525,6 +526,15 @@ def validate_config(
         ]
         if any(e is not None and not e.startswith("input_number.") for e in numbers):
             _fail(f"{zid} links a number setting to something that isn't a number helper")
+        linked_bands = h.get("bands")
+        if linked_bands is not None and not (
+            isinstance(linked_bands, dict)
+            and all(
+                isinstance(per, dict) and all(isinstance(v, dict) for v in per.values())
+                for per in linked_bands.values()
+            )
+        ):
+            _fail(f"{zid} links its limits to helpers by something other than day or night, reading and limit")
         period = z.get("periodMode")
         if period is not None and period not in PERIOD_MODES:
             _fail(f"{zid} has a day and night source this panel doesn't know")

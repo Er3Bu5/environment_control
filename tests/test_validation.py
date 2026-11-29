@@ -868,3 +868,25 @@ def test_a_rename_after_a_helper_drifted_still_saves() -> None:
     c = copy.deepcopy(before)
     c["zones"][0]["name"] = "Big tent"
     validate_config(c, before, _held({"input_number.tent_day_max": 25}))
+
+
+@pytest.mark.parametrize(
+    "bands",
+    [{"day": "input_number.tent_day"}, {"day": {"temperature": "input_number.tent_day_temperature"}}],
+)
+def test_limits_linked_in_an_unknown_shape_are_refused_in_plain_words(bands) -> None:
+    c = _tent([18, 20, 24, 26, 30])
+    c["zones"][0]["helpers"] = {"bands": bands}
+    with pytest.raises(
+        InvalidConfig,
+        match=r"^tent links its limits to helpers by something other than day or night, reading and limit$",
+    ):
+        validate_config(c, _tent([18, 19, 24, 26, 30]), _held({}))
+
+
+def test_a_stored_setup_with_limits_linked_in_an_unknown_shape_still_judges_the_next_save() -> None:
+    before = _tent([18, 20, 24, 26, 30])
+    before["zones"][0]["helpers"] = {"bands": {"day": "input_number.tent_day"}}
+    validate_config(_tent([18, 19, 24, 26, 30]), before, _held({}))
+    with pytest.raises(InvalidConfig, match=r"Day Temperature Low has to be between Min and Target"):
+        validate_config(_tent([18, 17, 24, 26, 30]), before, _held({}))
