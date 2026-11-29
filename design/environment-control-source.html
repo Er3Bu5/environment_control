@@ -43,8 +43,12 @@ body { display: block; min-height: 100vh; background: var(--bg); color: var(--fg
   .pagehead { display: grid; grid-template-columns: minmax(44px, 1fr) minmax(0, auto) minmax(max-content, 1fr); align-items: end; gap: 8px; }
   .pagehead > div { grid-column: 2; grid-row: 1; min-width: 0; }
   .pagehead > .zmenu { grid-column: 3; grid-row: 1; justify-self: end; }
-  .ztitle { position: relative; display: inline-block; max-width: 100%; padding-inline: 40px; box-sizing: border-box; }
-  .zlink { position: absolute; right: 0; top: 1px; width: 32px; height: 32px; padding: 0; border-radius: 16px; display: flex; align-items: center; justify-content: center; background: var(--card); border: 2px solid var(--line); color: var(--fg); }
+  /* Dot, name and link icon read as one group and the group is what's centred (#191): reserving the icon's room on both
+     sides as well left it 28px adrift of the name. */
+  .ztitle { display: inline-flex; align-items: center; max-width: 100%; vertical-align: top; }
+  .ztitle > h1 { min-width: 0; }
+  .ztitle .zname { padding-right: var(--zgap); }
+  .zlink { flex: none; width: 32px; height: 32px; padding: 0; border-radius: 16px; display: flex; align-items: center; justify-content: center; background: var(--card); border: 2px solid var(--line); color: var(--fg); }
   .zlink svg { width: 16px; height: 16px; fill: currentColor; }
   .zlink:hover { border-color: var(--primary); }
   .zlink:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
@@ -105,9 +109,10 @@ body { display: block; min-height: 100vh; background: var(--bg); color: var(--fg
   .zdot.warn { background: var(--warn); }
   .zdot.crit { background: var(--crit); }
   .zdot.dead, .zdot.unset { background: none; border: 2px solid var(--dead); }
-  /* On a zone's own page the dot hangs in padding as wide on the name's right as on its left, so the name stays centred
-     where it was, and anything else that keeps it centred the same way can sit beside it without moving it. */
-  .zname { display: inline-block; position: relative; padding-inline: .85em; }
+  /* On a zone's own page the dot hangs in padding as wide on the name's right as on its left, so a zone with no link icon
+     keeps its name centred where it was. With the icon the right-hand padding shrinks to the same gap, and the name
+     moves by half the difference between the icon and the dot rather than by the whole dot. */
+  .zname { --zgap: .35em; display: inline-block; position: relative; padding-inline: calc(.5em + var(--zgap)); }
   .zname > .zdot { position: absolute; left: 0; top: 50%; transform: translateY(-50%); }
   .cardnote { margin-left: auto; text-align: right; min-width: 0; align-self: baseline; }
   /* While sorting, the family's own arrows sit on a strip joined to the top of its cards. */
@@ -866,8 +871,8 @@ function linkText(z) {
   return kids.length ? `Zone: ${kids[0].name} is linked to this zone` : "";
 }
 /* The stakeholder's call (#189): on a zone's page the link is only an icon beside the name, its old line kept as the
-   hover text and the name a screen reader says. Pressing it goes to the other end of the link. The gap is reserved on
-   both sides of the name, so the name stays centred and a long one wraps before it reaches the icon. */
+   hover text and the name a screen reader says. Pressing it goes to the other end of the link. It sits as close to the
+   name as the dot does, and a long name wraps before it reaches the icon. */
 function titleWithLink(z) {
   const t = linkText(z), to = parentOf(z) || linkedZones(z)[0];
   const name = `<h1><span class="zname">${esc(z.name)}${stateDot(z)}</span></h1>`;
