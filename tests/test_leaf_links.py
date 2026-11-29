@@ -85,3 +85,17 @@ async def test_an_offset_kept_here_needs_no_entity(hass, loaded, boards, hass_ws
     config["zones"][0]["sensors"][0].update(leafUnused=True, leaf=-1.5)
     r = await _save(await hass_ws_client(hass), 0, config)
     assert r["success"], r
+
+
+async def test_a_save_judges_a_linked_limit_at_the_helper_s_state(hass, loaded, hass_ws_client) -> None:
+    """Made-up numbers: the stored Min is 18, but the helper it sits on holds 21, above the Low this save sets."""
+    period = {"temperature": [18, 20, 24, 26, 30], "humidity": [40, 50, 55, 60, 70], "vpd": [0.6, 0.8, 1.0, 1.2, 1.4]}
+    zone = {"id": "tent", "name": "Tent", "bands": {"day": period, "night": period}}
+    zone["helpers"] = {"bands": {"day": {"temperature": {"min": "input_number.tent_day_min"}}}}
+    client = await hass_ws_client(hass)
+    hass.states.async_set("input_number.tent_day_min", "18.0")
+    assert (await _save(client, 0, {"zones": [zone], "devices": []}))["success"]
+    hass.states.async_set("input_number.tent_day_min", "21.0")
+    zone["bands"] = {"day": {**period, "temperature": [18, 19, 24, 26, 30]}, "night": period}
+    r = await _save(client, 1, {"zones": [zone], "devices": []})
+    assert not r["success"] and "Low has to be between Min and Target" in r["error"]["message"]

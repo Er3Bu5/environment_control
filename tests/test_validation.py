@@ -790,3 +790,69 @@ def test_a_bad_zone_name_is_refused_before_a_removal_message_can_carry_it(sample
     _zone(c, "nursery")["name"] = "Nur\nsery"
     with pytest.raises(InvalidConfig, match=r"^nursery has a name that isn't short text$"):
         unlink_removed_parents(before, c)
+
+
+# Limits in order (#202). Made-up numbers. Only Min, Target and Max can sit on helpers, so a linked one is judged at
+# what Home Assistant holds unless the save brings a new value.
+def _tent(temperature: list, helpers: dict | None = None) -> dict:
+    period = {"temperature": temperature, "humidity": [40, 50, 55, 60, 70], "vpd": [0.6, 0.8, 1.0, 1.2, 1.4]}
+    z = {"id": "tent", "name": "Tent", "bands": {"day": copy.deepcopy(period), "night": copy.deepcopy(period)}}
+    if helpers:
+        z["helpers"] = {"bands": {"day": {"temperature": helpers}}}
+    return {"zones": [z], "devices": []}
+
+
+def _held(values: dict):
+    return lambda e: values.get(e)
+
+
+@pytest.mark.parametrize(
+    ("temperature", "why"),
+    [
+        ([18, 17, 24, 26, 30], r"Day Temperature Low has to be between Min and Target"),
+        ([18, 25, 24, 26, 30], r"Day Temperature Low has to be between Min and Target"),
+        ([18, 20, 24, 23, 30], r"Day Temperature High has to be between Target and Max"),
+        ([18, 20, 24, 31, 30], r"Day Temperature High has to be between Target and Max"),
+        ([18, 31, None, 26, 30], r"Day Temperature Low has to be between Min and Max"),
+        ([18, 22, None, 21, 30], r"Day Temperature High has to be between Low and Max"),
+    ],
+)
+def test_limits_out_of_order_are_refused(temperature, why) -> None:
+    with pytest.raises(InvalidConfig, match=r"^Zone: Tent's " + why + r"\. They run Min, Low, Target, High, Max\.$"):
+        validate_config(_tent(temperature))
+
+
+def test_equal_neighbours_are_allowed() -> None:
+    validate_config(_tent([20, 20, 20, 20, 20]))
+    validate_config(_tent([18, 24, 24, 24, 30]))
+    validate_config(_tent([18, 18, None, 30, 30]))
+
+
+def test_a_linked_min_is_judged_at_home_assistant_s_value() -> None:
+    before = _tent([18, 20, 24, 26, 30], {"min": "input_number.tent_day_min"})
+    c = copy.deepcopy(before)
+    c["zones"][0]["bands"]["day"]["temperature"][1] = 19
+    validate_config(c, before, _held({"input_number.tent_day_min": 18.5}))
+    with pytest.raises(InvalidConfig, match=r"Day Temperature Low has to be between Min and Target"):
+        validate_config(c, before, _held({"input_number.tent_day_min": 19.5}))
+
+
+def test_a_linked_value_the_save_brings_is_judged_instead_of_home_assistant_s() -> None:
+    before = _tent([18, 20, 24, 26, 30], {"min": "input_number.tent_day_min"})
+    c = copy.deepcopy(before)
+    c["zones"][0]["bands"]["day"]["temperature"][:2] = [16, 17]
+    validate_config(c, before, _held({"input_number.tent_day_min": 18}))
+
+
+def test_a_helper_newly_linked_is_judged_at_what_it_holds() -> None:
+    before = _tent([18, 20, 24, 26, 30])
+    c = _tent([18, 20, 24, 26, 30], {"max": "input_number.tent_day_max"})
+    with pytest.raises(InvalidConfig, match=r"Day Temperature High has to be between Target and Max"):
+        validate_config(c, before, _held({"input_number.tent_day_max": 25}))
+
+
+def test_a_rename_after_a_helper_drifted_still_saves() -> None:
+    before = _tent([18, 20, 24, 26, 30], {"max": "input_number.tent_day_max"})
+    c = copy.deepcopy(before)
+    c["zones"][0]["name"] = "Big tent"
+    validate_config(c, before, _held({"input_number.tent_day_max": 25}))
