@@ -112,7 +112,7 @@ for (const width of [390, 1280]) {
   test.describe(`state dot at ${width} px`, () => {
     test.beforeEach(async ({ page }) => page.setViewportSize({ width, height: 900 }));
 
-    test("each Overview card has one dot left of its name, red, amber, green or grey by every sensor, its state in words", async ({ page }) => {
+    test("each Overview card has one dot left of its name, red for a critical or missing reading, amber or green by every sensor, its state in words", async ({ page }) => {
       const frame = await fourZones(page);
       await theme(frame, "Dark");
       await goTo(frame, "Overview");
@@ -129,8 +129,8 @@ for (const width of [390, 1280]) {
         const s = by[zone];
         expect(s, zone).toMatchObject({ dots: 1, cls: `zdot ${state}`, role: "img", label: words, title: words });
         await expect(card(frame, zone).getByRole("img", { name: words, exact: true })).toBeVisible();
-        if (state === "dead") expect([s.fill, s.ring], zone).toEqual(["rgba(0, 0, 0, 0)", `2px ${token.dead}`]);
-        else expect(s.fill, zone).toBe(token[state]);
+        /* #232: a missing reading is as red as a critical one. */
+        expect(s.fill, zone).toBe(token[state === "dead" ? "crit" : state]);
         /* Left of the name, close to it and level with it. */
         expect(s.gap, `${zone}: gap`).toBeGreaterThanOrEqual(0);
         expect(s.gap, `${zone}: gap`).toBeLessThan(12);
@@ -185,13 +185,15 @@ test.describe("state dot", () => {
   });
 
   const entries = (frame: Frame, title: string) => app(frame).locator(".notice", { has: frame.locator("strong", { hasText: new RegExp(`^${title}$`) }) }).locator(".fixlink");
+  /* Spare right has no data at all, and since #232 that is listed under Critical, each reading with the sensor's name. */
+  const spareRight = ["Temp", "RH", "VPD"].map((m) => `Spare Spare right ${m} no data ›`);
 
   test("Overview's banners list one sensor's problem with its name, and a combined one once", async ({ page }) => {
     const frame = await fourZones(page, { g_right: [22, 75, 1] });
     await goTo(frame, "Overview");
     /* Garden's average humidity (80) is High and Environment left alone is critical, while Environment right's High is the
        zone's own problem. Veg's one sensor is the zone's figure. */
-    await expect(entries(frame, "Critical")).toHaveText(["Garden Environment left RH critical high ›"]);
+    await expect(entries(frame, "Critical")).toHaveText(["Garden Environment left RH critical high ›", ...spareRight]);
     await expect(entries(frame, "Outside ideal zone")).toHaveText(["Garden RH high ›", "Veg RH high ›"]);
     await entries(frame, "Critical").first().click();
     await expect(app(frame).locator(".pagehead h1")).toHaveText("Garden");
@@ -200,8 +202,32 @@ test.describe("state dot", () => {
   test("a problem every sensor shares with the combined figure is listed once, as the zone's", async ({ page }) => {
     const frame = await fourZones(page, { g_left: [22, 85, 1], g_right: [22, 83, 1] });
     await goTo(frame, "Overview");
-    await expect(entries(frame, "Critical")).toHaveText(["Garden RH critical high ›"]);
+    await expect(entries(frame, "Critical")).toHaveText(["Garden RH critical high ›", ...spareRight]);
     await expect(card(frame, "Garden").locator(".zdot")).toHaveAttribute("title", "Critical");
+  });
+
+  test("a sensor with no data beside a reading outside ideal turns the dot red, saying No data, its readings under Critical (#232)", async ({ page }) => {
+    const frame = await fourZones(page, { g_left: [22, 75, 1], g_right: null });
+    await goTo(frame, "Overview");
+    const dot = card(frame, "Garden").locator(".zdot");
+    await expect(dot).toHaveClass("zdot dead");
+    await expect(dot).toHaveAttribute("title", "No data: Environment right");
+    await expect(card(frame, "Garden").locator(".pillcell .pill")).toHaveText(["Ideal", "High", "Ideal"]);
+    await expect(entries(frame, "Critical")).toHaveText([...["Temp", "RH", "VPD"].map((m) => `Garden Environment right ${m} no data ›`), ...spareRight]);
+    await expect(entries(frame, "Outside ideal zone")).toHaveText(["Garden RH high ›", "Veg RH high ›"]);
+  });
+
+  test("a zone whose targets aren't confirmed stays a grey ring with no reading at all, and isn't in the banners (#232)", async ({ page }) => {
+    const frame = await fourZones(page, { g_left: null, g_right: null, g_under: null }, "todo");
+    await goTo(frame, "Overview");
+    const dot = card(frame, "Garden").locator(".zdot");
+    await expect(dot).toHaveClass("zdot unset");
+    await expect(dot).toHaveAttribute("title", "No targets yet");
+    await expect(card(frame, "Garden").locator(".pillcell .pill")).toHaveText(["No targets yet", "No targets yet", "No targets yet"]);
+    await expect(entries(frame, "Critical")).toHaveText(spareRight);
+    const { token, seen } = await dots(frame, ".zone-card .card-head h2");
+    const garden = seen.find((s) => s.name === "Garden")!;
+    expect([garden.fill, garden.ring]).toEqual(["rgba(0, 0, 0, 0)", `2px ${token.dead}`]);
   });
 
   for (const mode of ["Dark", "Light"] as const) {
@@ -210,6 +236,7 @@ test.describe("state dot", () => {
       await theme(frame, mode);
       await goTo(frame, "Overview");
       await expect(entries(frame, "Outside ideal zone")).toHaveText(["Veg RH high ›"]);
+      await expect(entries(frame, "Critical")).toHaveText(["Garden Environment left RH critical high ›", ...spareRight]);
       const seen = await app(frame).evaluate((el) => {
         const root = el.shadowRoot!;
         const resolve = (value: string) => {
@@ -228,6 +255,57 @@ test.describe("state dot", () => {
       expect(seen.critical.length).toBeGreaterThan(0);
       for (const c of seen.critical) expect(c).toBe(seen.crit);
       expect(new Set([seen.warn, seen.crit, seen.primary]).size).toBe(3);
+    });
+
+    /* #232: Garden is critical on temperature so its Critical pill is there to compare with; Spare has no reading at all. A
+       device that's down keeps the dashed grey pill, which isn't a reading. */
+    test(`in ${mode.toLowerCase()} a zone with no reading at all is red, saying No data, its pills drawn as a Critical pill on Overview and its page`, async ({ page }) => {
+      await page.setViewportSize({ width: 1280, height: 1400 });
+      const frame = await fourZones(page, { g_left: [31, 60, 1], g_right: [31, 60, 1], spare_a: null, spare_b: null });
+      await theme(frame, mode);
+      await goTo(frame, "Overview");
+      await expect(entries(frame, "Critical")).toHaveText(["Garden Temp critical high ›", ...["Temp", "RH", "VPD"].map((m) => `Spare ${m} no data ›`)]);
+      await expect(card(frame, "Spare").locator(".pillcell .pill")).toHaveText(["No data", "No data", "No data"]);
+      /* The Spare card's or the zone page's No data pills and dot, any Critical pill on Overview, and a device's down pill. */
+      const looks = (heading: string) =>
+        app(frame).evaluate((el, heading) => {
+          const root = el.shadowRoot!;
+          const probe = document.createElement("i");
+          probe.style.background = "var(--crit)";
+          root.appendChild(probe);
+          const crit = getComputedStyle(probe).backgroundColor;
+          probe.style.background = "";
+          probe.className = "pill dead";
+          const down = getComputedStyle(probe);
+          const grey = [down.borderTopStyle, down.backgroundColor !== crit];
+          probe.remove();
+          const look = (e: Element) => { const c = getComputedStyle(e); return [c.backgroundColor, c.color, c.borderTopColor, c.borderTopStyle].join(" "); };
+          const h = [...root.querySelectorAll(heading)].find((x) => x.textContent!.trim() === "Spare")!;
+          const scope = h.closest(".zone-card") ?? root;
+          const dot = h.querySelector(".zdot")!;
+          return {
+            crit,
+            grey,
+            critical: [...root.querySelectorAll(".zone-card .pill")].filter((p) => p.textContent === "Critical").map(look),
+            noData: [...scope.querySelectorAll(".pill")].filter((p) => p.textContent === "No data").map(look),
+            dot: [dot.className, dot.getAttribute("title"), getComputedStyle(dot).backgroundColor],
+          };
+        }, heading);
+      const overview = await looks(".zone-card .card-head h2");
+      expect(overview.critical.length).toBeGreaterThan(0);
+      expect(overview.noData).toEqual([overview.critical[0], overview.critical[0], overview.critical[0]]);
+      expect(overview.dot).toEqual(["zdot dead", "No data", overview.crit]);
+      expect(overview.grey).toEqual(["dashed", true]);
+      if (process.env.DOT_SHOTS) {
+        fs.mkdirSync(process.env.DOT_SHOTS, { recursive: true });
+        await page.screenshot({ path: `${process.env.DOT_SHOTS}/nodata-overview-${mode.toLowerCase()}.png`, fullPage: true });
+      }
+      await goTo(frame, "Spare");
+      const zone = await looks(".pagehead h1");
+      expect(zone.noData.length).toBeGreaterThanOrEqual(3);
+      for (const l of zone.noData) expect(l).toBe(overview.critical[0]);
+      expect(zone.dot).toEqual(["zdot dead", "No data", overview.crit]);
+      if (process.env.DOT_SHOTS) await page.screenshot({ path: `${process.env.DOT_SHOTS}/nodata-zone-${mode.toLowerCase()}.png`, fullPage: true });
     });
   }
 });

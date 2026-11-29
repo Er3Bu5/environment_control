@@ -183,8 +183,8 @@ import {
   fmt,
   healthOf,
   historyMetrics,
-  isCrit,
-  isWarn,
+  isProblem,
+  isRed,
   leafOf,
   noLightSensor,
   numberOf,
@@ -2682,7 +2682,7 @@ export class EcApp extends LitElement {
   }
 
   private pill(state: BandState) {
-    return html`<span class="pill ${state === "unset" ? "plain" : state}">${BAND_WORDS[state]}</span>`;
+    return html`<span class="pill ${state === "unset" ? "plain" : state === "dead" ? "nodata" : state}">${BAND_WORDS[state]}</span>`;
   }
 
   private ic(name: "thermo" | "drop" | "gauge" | "sun" | "link", color: string) {
@@ -2757,17 +2757,18 @@ export class EcApp extends LitElement {
     const METRICS: Metric[] = ["temperature", "humidity", "vpd"];
     /* The banners list the causes the dots are judged on, so a red dot always has its line under Critical (#191). A
        problem only a single sensor has names the sensor, worded as the zone's own would be, critical high or low. A
-       reading with no data is listed only for the combined figure, and with one sensor the zone's figure is that
+       reading with no data is listed under Critical with the critical ones, a single sensor's too, since it turns the
+       dot red (#232), and a zone left with no sensors is listed as well. With one sensor the zone's figure is that
        sensor's, so naming it would only repeat the zone. */
     const issues = this.zones
-      .filter((z) => this.judged(z) && this.readingsOf(z.id).length)
+      .filter((z) => this.judged(z))
       .flatMap((z) => {
         const many = this.readingsOf(z.id).filter((s) => s.counted).length > 1;
         const lines = this.verdictOf(z)
-          .causes.filter((c) => (c.sensor ? isCrit(c.state) || isWarn(c.state) : !["ok", "unset"].includes(c.state)))
+          .causes.filter((c) => isProblem(c.state))
           .map((c) => ({
             z,
-            crit: isCrit(c.state),
+            crit: isRed(c.state),
             text: `${z.name} ${c.sensor && many ? `${c.sensor.name} ` : ""}${METRIC[c.k].short} ${ISSUE[c.state]}`,
           }));
         return lines.filter((l, i) => lines.findIndex((m) => m.text === l.text) === i);
@@ -2831,7 +2832,7 @@ export class EcApp extends LitElement {
               ${this.ic(...EcApp.LOOKS[k])}
               <div><div class="t1">${METRIC[k].label}</div><div class="t2">${fmt(k, this.zoneNow(z.id, k).value)}<span>${METRIC[k].unit}</span></div></div>
               ${this.track(z, k)}
-              <div class="pillcell">${this.pill(this.readingsOf(z.id).length ? this.stateOf(z, k) : "unset")}</div>
+              <div class="pillcell">${this.pill(this.stateOf(z, k))}</div>
             </div>`,
           )}
           ${this.noLight(z.id)

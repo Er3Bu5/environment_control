@@ -96,8 +96,8 @@ export const styles = css`
   .zone-card .card-head h2 { display: flex; align-items: baseline; gap: .35em; }
   .zdot { order: -1; flex: none; align-self: center; width: .5em; height: .5em; border-radius: 50%; box-sizing: border-box; background: var(--ok); }
   .zdot.warn { background: var(--warn); }
-  .zdot.crit { background: var(--crit); }
-  .zdot.dead, .zdot.unset { background: none; border: 2px solid var(--dead); }
+  .zdot.crit, .zdot.dead { background: var(--crit); }
+  .zdot.unset { background: none; border: 2px solid var(--dead); }
   /* On a zone's own page the dot hangs in padding as wide on the name's right as on its left, so a zone with no link icon
      keeps its name centred where it was. With the icon the right-hand padding shrinks to the same gap, and the name
      moves by half the difference between the icon and the dot rather than by the whole dot. */
@@ -366,7 +366,8 @@ export const styles = css`
   /* Low and High are the warning member of the state pills, between Ideal's outline and Critical's solid fill, so a
      row's pill, bar and marker all read the traffic light colours (#192). */
   .pill.low, .pill.high { color: var(--fg); background: color-mix(in srgb, var(--warn) 22%, var(--card)); border-color: var(--warn); }
-  .pill.critlow, .pill.crithigh { color: #FFFFFF; background: var(--crit); border-color: var(--crit); }
+  /* A reading with no data is red like a critical one (#232); a device that's down or not known keeps the dashed grey. */
+  .pill.critlow, .pill.crithigh, .pill.nodata { color: #FFFFFF; background: var(--crit); border-color: var(--crit); }
   .pill.dead { color: var(--dead); border-style: dashed; }
   .notice.critical { background: color-mix(in srgb, var(--crit) 16%, var(--card)); }
   /* Amber or red like the dot and pills, so an entry reads as its state rather than in Home Assistant's own colour. */
