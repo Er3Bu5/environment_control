@@ -40,9 +40,13 @@ const card = (frame: Frame) => app(frame).locator("section.card", { has: frame.g
    the axis labels, and a time's x from the bucket times (the first and last bucket's middles are the plot's ends). */
 async function geometry(frame: Frame, hours: number, buckets: number) {
   const g = await card(frame).locator(".chart svg").evaluate((svg) => {
-    const grid = svg.querySelector('line[stroke="var(--line)"]')!;
-    const labels = [...svg.querySelectorAll('text[text-anchor="end"]')].map((t) => [Number(t.textContent), Number(t.getAttribute("y")) - 4]);
-    return { L: Number(grid.getAttribute("x1")), right: Number(grid.getAttribute("x2")), labels };
+    const grid = svg.querySelector('line[stroke="var(--line)"]')!, L = Number(grid.getAttribute("x1"));
+    /* Only the y axis's own labels, just left of the plot: the newest time tick is end-anchored too when it falls near
+       the right edge, which depends on the time of day. */
+    const labels = [...svg.querySelectorAll('text[text-anchor="end"]')]
+      .filter((t) => Math.abs(Number(t.getAttribute("x")) - (L - 6)) < 0.01)
+      .map((t) => [Number(t.textContent), Number(t.getAttribute("y")) - 4]);
+    return { L, right: Number(grid.getAttribute("x2")), labels };
   });
   const [[v0, y0], [v1, y1]] = [g.labels[0], g.labels[g.labels.length - 1]];
   return {
@@ -170,12 +174,16 @@ test("a linked zone sharing its parent's sensor draws the parent's limits, with 
   await limits(page, `(l, s, e, at) => { if (msg.zone === "garden") l.day.max = [[s, 29], [at(0.25), 28]]; else l.period = [[s, "day"], [at(0.5), "night"]]; return l; }`);
   await page.evaluate("historyCalls.length = 0");
   await goTo(frame, "Bench");
+  /* Bench's day and night arrive on a request of their own, after the chart has first drawn with its times as they are
+     now, so this waits for the steps that answer brings. */
+  await expect(async () => {
+    const g = await geometry(frame, 24, 288);
+    const v = verticals(topEdge((await outline(frame, "range"))!, g.right));
+    expect(v.length, JSON.stringify(v)).toBe(2);
+    expect(near(v[0][0], g.X(0.25), 1.5) && near(v[0][1], g.Y(29), 0.6) && near(v[0][2], g.Y(28), 0.6), JSON.stringify(v)).toBe(true);
+    expect(near(v[1][0], g.X(0.5), 1.5) && near(v[1][2], g.Y(24), 0.6), JSON.stringify(v)).toBe(true);
+  }).toPass({ timeout: 5000 });
   await expect(card(frame).locator('.chart svg rect[fill="var(--shade)"]')).toHaveCount(1);
-  const g = await geometry(frame, 24, 288);
-  const v = verticals(topEdge((await outline(frame, "range"))!, g.right));
-  expect(v.length, JSON.stringify(v)).toBe(2);
-  expect(near(v[0][0], g.X(0.25), 1.5) && near(v[0][1], g.Y(29), 0.6) && near(v[0][2], g.Y(28), 0.6), JSON.stringify(v)).toBe(true);
-  expect(near(v[1][0], g.X(0.5), 1.5) && near(v[1][2], g.Y(24), 0.6), JSON.stringify(v)).toBe(true);
   const asked = await page.evaluate<{ zone?: string; metric?: string; buckets: number }[]>("historyCalls.filter((m) => m.zone).map((m) => ({ zone: m.zone, metric: m.metric, buckets: m.buckets }))");
   expect(asked).toEqual(expect.arrayContaining([{ zone: "garden", metric: "temperature", buckets: 288 }, { zone: "bench", metric: "temperature", buckets: 12 }]));
 });
