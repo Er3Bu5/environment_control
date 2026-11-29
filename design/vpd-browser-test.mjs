@@ -3166,7 +3166,7 @@ check("Linked: ticking it shows the parent as radio chips, every zone that isn't
 const VEG_WHY = "Zone: Veg already has a linked zone. For now a zone can have only one.";
 check("Linked: a zone that already has a linked zone can't be picked as the parent, stays reachable, and a short line under the chips says why", same(dl.off, ["Zone: Veg|why"]) && dl.why === VEG_WHY && (await ev(`(()=>{const i=document.querySelector('[data-wparent="veg"]');return i.closest(".chip").classList.contains("taken")&&!i.disabled})()`)) === true, dl);
 const vegCursor = await ev(`getComputedStyle(document.querySelector('[data-wparent="veg"]')).cursor`);
-check("Linked: the pointer over Veg is the one over a refused automation in Link automations", !!refusedAutoCursor && vegCursor === refusedAutoCursor, [vegCursor, refusedAutoCursor]);
+check("Linked: the pointer over Veg is the one over a refused automation in Link automations, the not-allowed one (#189)", refusedAutoCursor === "not-allowed" && vegCursor === refusedAutoCursor, [vegCursor, refusedAutoCursor]);
 await tap('[data-wparent="veg"]');
 check("Linked: tapping Veg opens the panel's dialog saying why, with one ordinary OK button, and picks nothing", same(await okAsk(), { role: "alertdialog", title: "Zone: Veg", text: VEG_WHY, buttons: ["OK|btn primary"], focus: "dlg-title" }) && (await ev(`ui.wiz.parent`)) === "", await okAsk());
 await key("Escape", 27);
