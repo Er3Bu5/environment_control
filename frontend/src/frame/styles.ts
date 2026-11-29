@@ -41,6 +41,13 @@ export const styles = css`
   .pagehead { display: grid; grid-template-columns: minmax(44px, 1fr) minmax(0, auto) minmax(max-content, 1fr); align-items: end; gap: 8px; }
   .pagehead > div { grid-column: 2; grid-row: 1; min-width: 0; }
   .pagehead > .zmenu, .pagehead > .btn { grid-column: 3; grid-row: 1; justify-self: end; }
+  /* A linked zone's name with its link icon (#189): the icon's width is reserved on both sides, so the name stays centred
+     and a long one wraps before it reaches the icon. */
+  .ztitle { position: relative; display: inline-block; max-width: 100%; padding-inline: 40px; box-sizing: border-box; }
+  .zlink { position: absolute; right: 0; top: 1px; width: 32px; height: 32px; padding: 0; border-radius: 16px; display: flex; align-items: center; justify-content: center; background: var(--card); border: 2px solid var(--line); color: var(--fg); }
+  .zlink svg { width: 16px; height: 16px; fill: currentColor; }
+  .zlink:hover { border-color: var(--primary); }
+  .zlink:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
   /* Overview's Sort sits where a zone's More button does, as tall as it. */
   .pagehead > .headbtn { height: 34px; }
   /* A page's own action is a word or two wide, not a button's width, so on a phone it takes the heading's last line, at

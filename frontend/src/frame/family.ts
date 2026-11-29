@@ -109,9 +109,13 @@ export function moveWords<T extends Kin>(list: readonly T[], z: T, parent: strin
   return `${name || "This zone"} moves next to ${nameOf(p)}${others ? " and the zones linked to it" : ""} on Overview, in the menu and on Setup.`;
 }
 
-/* What a zone's card, its page and its Setup row say about its link, in the design mock's words. */
+/* The other end of a zone's link, which its page's link icon opens. A parent stored with several linked zones from
+   before links were one to one opens the first, in the zone order, as its words name it. */
+export const linkedTo = <T extends Kin>(list: readonly T[], z: T): T | null => parentOf(list, z) ?? linkedZones(list, idOf(z))[0] ?? null;
+
+/* What a zone's page link icon and its Setup row say about its link, in the design mock's words. */
 export function linkText<T extends Kin>(list: readonly T[], z: T): string {
   const p = parentOf(list, z), kids = linkedZones(list, idOf(z));
   if (p) return `Linked to Zone: ${nameOf(p)}`;
-  return kids.length ? `${zoneList(kids)} ${kids.length === 1 ? "is" : "are"} linked to this zone` : "";
+  return kids.length ? `Zone: ${nameOf(kids[0])} is linked to this zone` : "";
 }

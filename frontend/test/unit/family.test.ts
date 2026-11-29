@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { familyOf, familyOrder, linkText, linkedOrder, linkedZones, moveWords, parentChoices, sameFamily, sensorRefusal, setParent } from "../../src/frame/family";
+import { familyOf, familyOrder, linkText, linkedOrder, linkedTo, linkedZones, moveWords, parentChoices, sameFamily, sensorRefusal, setParent } from "../../src/frame/family";
 import { sensorShare } from "../../src/frame/mapping";
 import { copyConfig, readZones } from "../../src/frame/model";
 
@@ -109,12 +109,18 @@ describe("linkText", () => {
     expect(linkText(zones, zones[1])).toBe("Zone: Nursery is linked to this zone");
   });
 
-  it("says Zone: once for two or three linked zones, then the bare names", () => {
+  it("names the other end of the link, which the page's icon opens", () => {
+    expect(linkedTo(zones, zones[2])?.id).toBe("veg");
+    expect(linkedTo(zones, zones[1])?.id).toBe("nursery");
+    expect(linkedTo(zones, zones[0])).toBeNull();
+    expect(linkedTo(zones, zones[3])).toBeNull();
+  });
+
+  it("names only the first of two zones stored linked to one parent before links were one to one (#189)", () => {
     const two = [...zones, { id: "seedlings", name: "Seedlings", parent: "veg" }];
-    expect(linkText(two, two[1])).toBe("Zone: Nursery and Seedlings are linked to this zone");
-    const three = [...two, { id: "clones", name: "Clones", parent: "veg" }];
-    expect(linkText(three, three[1])).toBe("Zone: Nursery, Seedlings and Clones are linked to this zone");
-    expect(linkText(three, three[2])).toBe("Linked to Zone: Veg");
+    expect(linkText(two, two[1])).toBe("Zone: Nursery is linked to this zone");
+    expect(linkedTo(two, two[1])?.id).toBe("nursery");
+    expect(linkText(two, two[4])).toBe("Linked to Zone: Veg");
   });
 
   it("says nothing for a zone on its own, or one linked to a zone that's gone", () => {

@@ -120,7 +120,9 @@ test.describe("linked zones on Overview", () => {
     await goTo(frame, "Overview");
     await card(frame, "Nursery").click();
     await expect(app(frame).getByRole("heading", { level: 1, name: "Nursery", exact: true })).toBeVisible();
-    await expect(app(frame).locator(".pagehead .zlinked")).toHaveText("Linked to Zone: Veg");
+    /* On the zone's own page the words are only the link icon's (#189). */
+    await expect(app(frame).locator(".pagehead .zlinked")).toHaveCount(0);
+    await expect(app(frame).locator(".pagehead .zlink")).toHaveAttribute("aria-label", "Linked to Zone: Veg");
   });
 
   test("the halves start their first reading row level, side by side and stacked, also when a name wraps on one half only", async ({ page }) => {

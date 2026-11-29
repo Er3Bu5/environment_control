@@ -6,7 +6,7 @@ import { LitElement, type PropertyValues, html, nothing, svg, type TemplateResul
 import { live } from "lit/directives/live.js";
 import { repeat } from "lit/directives/repeat.js";
 import { icon } from "./icons";
-import { familyOrder, familyRuns, linkText, linkedZones, moveWords, parentChoices, parentOf, setParent, zoneList } from "./family";
+import { familyOrder, familyRuns, linkText, linkedTo, linkedZones, moveWords, parentChoices, parentOf, setParent, zoneList } from "./family";
 import { editIn, effectiveZone, notHereWords, takesOf, type Takes } from "./inherit";
 import { inOrder, moveFamily, moveZone, orderZones } from "./sort";
 import {
@@ -3156,8 +3156,8 @@ export class EcApp extends LitElement {
     const left = stepsLeft(z), L = storedLayout(this.raw(z.id));
     return html`<div class="pagehead">
         <div>
-          <h1>${z.name}</h1>
-          ${z.description ? html`<p class="muted">${z.description}</p>` : nothing}${this.linkLine(z)}
+          ${this.titleWithLink(z)}
+          ${z.description ? html`<p class="muted">${z.description}</p>` : nothing}
           <p class="muted small">${L.w} x ${L.d} m, ${plural(L.units, "unit")}</p>
         </div>
         ${this.zoneMore(z)}
@@ -4813,6 +4813,26 @@ export class EcApp extends LitElement {
           ? "Values on your helpers are read from them, so your alerts read the same numbers. Low and High, and anything without a helper, are stored here."
           : "All stored here. They can be linked to your helpers on Targets, day and night."}
       </p>`}`;
+  }
+
+  /* The stakeholder's call (#189): on a zone's page the link is only an icon beside the name, its old line kept as the
+     hover text and the name a screen reader says. Pressing it opens the other end of the link. */
+  private titleWithLink(z: Zone) {
+    const said = linkText(this.zones, z), to = linkedTo(this.zones, z);
+    if (!said || !to) return html`<h1>${z.name}</h1>`;
+    return html`<div class="ztitle"><h1>${z.name}</h1><button class="zlink" aria-label=${said} title=${said} @click=${() => this.openLinked(to.id)}>${icon("link")}</button></div>`;
+  }
+
+  /* The button that was pressed stays on the new page pointing back, so focus goes to the heading, as the mock's does:
+     a screen reader then hears which zone opened, not the same button again. */
+  private openLinked(id: string): void {
+    this.leaveTo("zone", id);
+    void this.updateComplete.then(() => {
+      if (this.screen !== "zone" || this.zoneId !== id || this.modal) return;
+      const h = this.shadowRoot?.querySelector("main h1") as HTMLElement | null;
+      if (h && !h.hasAttribute("tabindex")) h.setAttribute("tabindex", "-1");
+      h?.focus({ preventScroll: true });
+    });
   }
 
   private linkLine(z: Zone) {
