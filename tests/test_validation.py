@@ -2,10 +2,16 @@
 
 import copy
 import re
+from types import SimpleNamespace
 
 import pytest
 
-from custom_components.environment_control.validation import InvalidConfig, unlink_removed_parents, validate_config
+from custom_components.environment_control.validation import (
+    InvalidConfig,
+    helper_number,
+    unlink_removed_parents,
+    validate_config,
+)
 
 
 def test_the_sample_room_is_valid(sample_config) -> None:
@@ -530,6 +536,7 @@ def _bench(c, parent, *sensors):
 
 
 SHARED = "A sensor can only be shared between a zone and the zones linked to it."
+ONE_LINK = "Zone: Veg already has a linked zone. For now a zone can have only one."
 LINK_CASES = {
     "a parent that isn't text": (
         lambda c: _zone(c, "nursery").update(parent=5),
@@ -598,6 +605,18 @@ LINK_CASES = {
         ),
         "garden is linked to a zone that is itself linked to another",
     ),
+    "a second zone linked to a parent": (
+        lambda c: _bench(c, "veg"),
+        ONE_LINK,
+    ),
+    "a plain zone linked to a parent that has a linked zone": (
+        lambda c: _zone(c, "garden").update(parent="veg"),
+        ONE_LINK,
+    ),
+    "two zones linked to one parent in one save": (
+        lambda c: (_zone(c, "nursery").update(parent="garden"), _bench(c, "garden")),
+        "Zone: Garden already has a linked zone. For now a zone can have only one.",
+    ),
     "a zone name that isn't text": (
         lambda c: _zone(c, "garden").update(name=5),
         "garden has a name that isn't short text",
@@ -632,10 +651,6 @@ ALLOWED = {
     "a parent taking its linked zone's sensor": lambda c: _zone(c, "veg")["sensors"].append(
         _sensor(c, "nursery", "n-env")
     ),
-    "two linked zones sharing the parent's sensor": lambda c: (
-        _zone(c, "nursery")["sensors"].append(_sensor(c, "veg", "v-env")),
-        _bench(c, "veg", ("veg", "v-env"), ("nursery", "n-env")),
-    ),
     "a new zone linked to a plain zone": lambda c: _bench(c, "garden", ("garden", "g-under")),
     "a zone with no parent": lambda c: _zone(c, "nursery").pop("parent"),
     "a device in unrelated zones": lambda c: c["devices"][0].update(zones=["garden", "veg", "nursery"]),
@@ -645,6 +660,33 @@ ALLOWED = {
 @pytest.mark.parametrize("name", list(ALLOWED))
 def test_a_family_may_share_sensors_and_any_zones_devices(sample_config, name) -> None:
     validate_config(_bad(sample_config, ALLOWED[name]), _room(sample_config))
+
+
+def test_a_first_setup_with_two_zones_linked_to_one_parent_is_refused(sample_config) -> None:
+    c = _room(sample_config)
+    _bench(c, "veg")
+    with pytest.raises(InvalidConfig, match=f"^{re.escape(ONE_LINK)}$"):
+        validate_config(c)
+
+
+def test_a_stored_setup_with_two_zones_linked_to_one_parent_is_refused_whatever_the_save_changes(sample_config) -> None:
+    stored = _room(sample_config)
+    _bench(stored, "veg")
+    renamed = copy.deepcopy(stored)
+    _zone(renamed, "garden")["name"] = "Flower"
+    for c in (renamed, copy.deepcopy(stored)):
+        with pytest.raises(InvalidConfig, match=f"^{re.escape(ONE_LINK)}$"):
+            validate_config(c, stored)
+
+
+def test_a_zone_relinked_from_one_parent_to_another_is_allowed(sample_config) -> None:
+    before = _room(sample_config)
+    c = copy.deepcopy(before)
+    _zone(c, "nursery")["parent"] = "garden"
+    validate_config(c, before)
+    # Veg is free again once Nursery has moved, so another zone may take its place in the same save.
+    _bench(c, "veg")
+    validate_config(c, before)
 
 
 def test_the_sample_room_has_a_linked_zone(sample_config) -> None:
@@ -790,3 +832,131 @@ def test_a_bad_zone_name_is_refused_before_a_removal_message_can_carry_it(sample
     _zone(c, "nursery")["name"] = "Nur\nsery"
     with pytest.raises(InvalidConfig, match=r"^nursery has a name that isn't short text$"):
         unlink_removed_parents(before, c)
+
+
+# Limits in order (#202). Made-up numbers. Only Min, Target and Max can sit on helpers, so a linked one is judged at
+# what Home Assistant holds unless the save brings a new value.
+def _tent(temperature: list, helpers: dict | None = None) -> dict:
+    period = {"temperature": temperature, "humidity": [40, 50, 55, 60, 70], "vpd": [0.6, 0.8, 1.0, 1.2, 1.4]}
+    z = {"id": "tent", "name": "Tent", "bands": {"day": copy.deepcopy(period), "night": copy.deepcopy(period)}}
+    if helpers:
+        z["helpers"] = {"bands": {"day": {"temperature": helpers}}}
+    return {"zones": [z], "devices": []}
+
+
+def _held(values: dict):
+    return lambda e: values.get(e)
+
+
+@pytest.mark.parametrize(
+    ("temperature", "why"),
+    [
+        ([18, 17, 24, 26, 30], r"Day Temperature Low has to be between Min and Target"),
+        ([18, 25, 24, 26, 30], r"Day Temperature Low has to be between Min and Target"),
+        ([18, 20, 24, 23, 30], r"Day Temperature High has to be between Target and Max"),
+        ([18, 20, 24, 31, 30], r"Day Temperature High has to be between Target and Max"),
+        ([18, 31, None, 26, 30], r"Day Temperature Low has to be between Min and Max"),
+        ([18, 22, None, 21, 30], r"Day Temperature High has to be between Low and Max"),
+    ],
+)
+def test_limits_out_of_order_are_refused(temperature, why) -> None:
+    with pytest.raises(InvalidConfig, match=r"^Zone: Tent's " + why + r"\. They run Min, Low, Target, High, Max\.$"):
+        validate_config(_tent(temperature))
+
+
+def test_equal_neighbours_are_allowed() -> None:
+    validate_config(_tent([20, 20, 20, 20, 20]))
+    validate_config(_tent([18, 24, 24, 24, 30]))
+    validate_config(_tent([18, 18, None, 30, 30]))
+
+
+def test_a_linked_min_is_judged_at_the_value_the_save_sends() -> None:
+    """The stored Min is only the last known: the helper moved to 21 and the Low was set to it, then the stakeholder put
+    Min back to 18 with a Low of 19. The panel writes 18 to the helper straight after the save."""
+    before = _tent([18, 21, 24, 26, 30], {"min": "input_number.tent_day_min"})
+    c = copy.deepcopy(before)
+    c["zones"][0]["bands"]["day"]["temperature"][1] = 19
+    validate_config(c, before, _held({"input_number.tent_day_min": 21}))
+    c["zones"][0]["bands"]["day"]["temperature"][1] = 17
+    with pytest.raises(InvalidConfig, match=r"Day Temperature Low has to be between Min and Target"):
+        validate_config(c, before, _held({"input_number.tent_day_min": 21}))
+
+
+def test_a_linked_value_the_save_brings_is_judged_instead_of_home_assistant_s() -> None:
+    before = _tent([18, 20, 24, 26, 30], {"min": "input_number.tent_day_min"})
+    c = copy.deepcopy(before)
+    c["zones"][0]["bands"]["day"]["temperature"][:2] = [16, 17]
+    validate_config(c, before, _held({"input_number.tent_day_min": 18}))
+
+
+def test_a_helper_newly_linked_is_judged_at_what_it_holds() -> None:
+    before = _tent([18, 20, 24, 26, 30])
+    c = _tent([18, 20, 24, 26, 30], {"max": "input_number.tent_day_max"})
+    with pytest.raises(InvalidConfig, match=r"Day Temperature High has to be between Target and Max"):
+        validate_config(c, before, _held({"input_number.tent_day_max": 25}))
+    validate_config(c, before, _held({"input_number.tent_day_max": 29}))
+
+
+def test_a_helper_moved_to_another_slot_is_judged_at_what_it_holds() -> None:
+    """Made-up numbers: Min moves from one helper to another, which holds 21, above the Low the save keeps."""
+    before = _tent([18, 20, 24, 26, 30], {"min": "input_number.tent_day_min"})
+    c = _tent([18, 20, 24, 26, 30], {"min": "input_number.tent_spare_min"})
+    with pytest.raises(InvalidConfig, match=r"Day Temperature Low has to be between Min and Target"):
+        validate_config(c, before, _held({"input_number.tent_day_min": 18, "input_number.tent_spare_min": 21}))
+
+
+def test_a_rename_after_a_helper_drifted_still_saves() -> None:
+    before = _tent([18, 20, 24, 26, 30], {"max": "input_number.tent_day_max"})
+    c = copy.deepcopy(before)
+    c["zones"][0]["name"] = "Big tent"
+    validate_config(c, before, _held({"input_number.tent_day_max": 25}))
+
+
+@pytest.mark.parametrize(
+    "bands",
+    [{"day": "input_number.tent_day"}, {"day": {"temperature": "input_number.tent_day_temperature"}}],
+)
+def test_limits_linked_in_an_unknown_shape_are_refused_in_plain_words(bands) -> None:
+    c = _tent([18, 20, 24, 26, 30])
+    c["zones"][0]["helpers"] = {"bands": bands}
+    with pytest.raises(
+        InvalidConfig,
+        match=r"^tent links its limits to helpers by something other than day or night, reading and limit$",
+    ):
+        validate_config(c, _tent([18, 19, 24, 26, 30]), _held({}))
+
+
+def test_a_stored_setup_with_limits_linked_in_an_unknown_shape_still_judges_the_next_save() -> None:
+    before = _tent([18, 20, 24, 26, 30])
+    before["zones"][0]["helpers"] = {"bands": {"day": "input_number.tent_day"}}
+    validate_config(_tent([18, 19, 24, 26, 30]), before, _held({}))
+    with pytest.raises(InvalidConfig, match=r"Day Temperature Low has to be between Min and Target"):
+        validate_config(_tent([18, 17, 24, 26, 30]), before, _held({}))
+
+
+@pytest.mark.parametrize("state", [None, "unavailable", "unknown", "nan", "inf", "-inf", ""])
+def test_a_helper_with_no_number_to_give_holds_nothing(state) -> None:
+    assert helper_number(None if state is None else SimpleNamespace(state=state)) is None
+    assert helper_number(SimpleNamespace(state="21.5")) == 21.5
+
+
+def test_a_newly_linked_helper_with_no_number_is_judged_at_the_value_the_save_sends() -> None:
+    before = _tent([18, 20, 24, 26, 30])
+    c = _tent([18, 20, 24, 26, 30], {"min": "input_number.tent_day_min"})
+    validate_config(c, before, _held({}))
+    c["zones"][0]["bands"]["day"]["temperature"][1] = 17
+    with pytest.raises(InvalidConfig, match=r"Day Temperature Low has to be between Min and Target"):
+        validate_config(c, before, _held({}))
+
+
+def test_night_and_other_readings_are_judged_on_their_own_after_a_helper_drifted() -> None:
+    """Made-up numbers: the day temperature Min helper moved above the stored Low; edits elsewhere are judged alone."""
+    before = _tent([18, 20, 24, 26, 30], {"min": "input_number.tent_day_min"})
+    drifted = _held({"input_number.tent_day_min": 22})
+    c = copy.deepcopy(before)
+    c["zones"][0]["bands"]["night"]["temperature"] = [16, 17, 20, 22, 24]
+    c["zones"][0]["bands"]["day"]["humidity"] = [42, 50, 55, 60, 70]
+    validate_config(c, before, drifted)
+    c["zones"][0]["bands"]["night"]["temperature"] = [16, 21, 20, 22, 24]
+    with pytest.raises(InvalidConfig, match=r"^Zone: Tent's Night Temperature Low has to be between Min and Target\."):
+        validate_config(c, before, drifted)

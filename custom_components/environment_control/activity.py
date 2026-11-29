@@ -13,7 +13,8 @@ that identifies a
 login, a context or a device leaves here: a person is sent by name, an automation outside the zone by name only, a
 trigger as its kind, named only when what it watched is the zone's own, and a sensor by its id and name in the setup,
 never its entities or its readings' values. Home Assistant's own wording of a trigger can name any entity, topic or
-place.
+place. A climate row (climate.py) carries the zone's combined reading where it crossed a limit, the figure the panel
+shows for the zone anyway, and never which sensors made it.
 """
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ from typing import Any, NamedTuple
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
+from .climate import Plan, climate_rows
 from .const import DOMAIN, MAX_LOOKBACK_HOURS
 from .history import number, recorded, sensor_readings
 
@@ -218,7 +220,8 @@ def turns(rows: list[tuple[float, Any]]) -> list[Turn]:
 
 @dataclass
 class SensorRow:
-    """A sensor row on its way to the panel, with when each of its readings stopped kept beside it."""
+    """A row worked out from history on its way to the panel: a sensor's, with when each of its readings stopped kept
+    beside it, or a climate row, with nothing beside it."""
 
     row: dict[str, Any]
     since: dict[str, float | None]
@@ -289,6 +292,16 @@ def _sensor_read(hass: HomeAssistant, readings: list[Reading], start: float, end
     return sensor_rows(readings, found, start, end, _startups(hass, lo, hi))
 
 
+def _climate_read(hass: HomeAssistant, plan: Plan, start: float, end: float, now: float) -> list[SensorRow]:
+    """In the recorder's executor: one slice of the climate rows, from start up to but not including end."""
+
+    def fetch(entity: str, lo: float, hi: float) -> list[tuple[float, Any]]:
+        # A microsecond off, as in _sensor_read: the recorder drops a row timed exactly at a read's start.
+        return recorded(hass, entity, dt_util.utc_from_timestamp(lo - 1e-6), dt_util.utc_from_timestamp(hi))
+
+    return [SensorRow(row, {}) for row in climate_rows(plan, fetch, start, end, now)]
+
+
 def _when(x: dict[str, Any] | SensorRow) -> Any:
     return x.row["when"] if isinstance(x, SensorRow) else x["when"]
 
@@ -301,7 +314,7 @@ class Collapse:
     the walk stops before the next row that would add an entry, never between two rows of the same time, so `next_end`
     (the oldest row taken) splits the log cleanly: the next page, asked to end there, holds exactly the rows not taken
     here. A streak still open at that point carries on as a row of its own on the next page; its runs are counted once
-    either way. A sensor row is taken like a device change.
+    either way. A sensor or climate row is taken like a device change.
     """
 
     def __init__(self, devices: set[str], linked: set[str], names: dict[str, str], cap: int) -> None:
@@ -321,10 +334,11 @@ class Collapse:
         users: dict[str, str | None],
         startups: list[float],
         sensors: list[SensorRow] | None = None,
+        climate: list[SensorRow] | None = None,
     ) -> bool:
         """Take one slice, oldest first as the logbook gives it. False once the page is full and wants no older row."""
         merged = heapq.merge(
-            rows, sensors or [], key=lambda x: x.row["when"] if isinstance(x, SensorRow) else x["when"]
+            rows, sensors or [], climate or [], key=lambda x: x.row["when"] if isinstance(x, SensorRow) else x["when"]
         )
         for row in reversed(list(merged)):
             if isinstance(row, SensorRow):
@@ -332,7 +346,10 @@ class Collapse:
                     self.more = True
                     return False
                 self.next_end = row.row["when"]
-                self._sensor(row)
+                if row.row["kind"] == "sensor":
+                    self._sensor(row)
+                else:
+                    self.entries.append(row.row)
                 continue
             entity, when = row.get("entity_id"), row.get("when")
             if not isinstance(entity, str) or not isinstance(when, int | float):
@@ -425,6 +442,7 @@ async def _page(
     readings: list[Reading],
     event_types: Any,
     page: dict[str, float],
+    climate: Plan | None = None,
 ) -> dict[str, Any] | None:
     from homeassistant.components.logbook.processor import EventProcessor
     from homeassistant.components.recorder import get_instance
@@ -451,7 +469,12 @@ async def _page(
                 sensors = await get_instance(hass).async_add_executor_job(
                     _sensor_read, hass, readings, slice_start, slice_end
                 )
-            if not collapse.feed(rows, await _user_names(hass, rows), startups, sensors):
+            judged = []
+            if climate is not None:
+                judged = await get_instance(hass).async_add_executor_job(
+                    _climate_read, hass, climate, slice_start, slice_end, dt_util.utcnow().timestamp()
+                )
+            if not collapse.feed(rows, await _user_names(hass, rows), startups, sensors, judged):
                 break
             slice_end = slice_start
         return {
@@ -473,8 +496,13 @@ def _done(read: _Read, task: asyncio.Task[Any]) -> None:
     _LOGGER.error("An Activity read failed after every caller had stopped waiting", exc_info=err)
 
 
-async def async_activity(hass: HomeAssistant, zone_id: str, zone: Zone, start: float, end: float) -> dict[str, Any]:
-    """One page of a zone's Activity, from start up to end, with start clamped to the oldest moment Activity reaches."""
+async def async_activity(
+    hass: HomeAssistant, zone_id: str, zone: Zone, start: float, end: float, climate: Plan | None = None
+) -> dict[str, Any]:
+    """One page of a zone's Activity, from start up to end, with start clamped to the oldest moment Activity reaches.
+
+    `climate` is what judging the zone's readings needs, or None where they aren't judged.
+    """
     from homeassistant.components.logbook.helpers import async_determine_event_types, async_filter_entities
     from homeassistant.components.recorder import get_instance
 
@@ -487,7 +515,7 @@ async def async_activity(hass: HomeAssistant, zone_id: str, zone: Zone, start: f
     start = max(start, earliest)
     page = {"start": start, "end": end, "earliest": earliest}
     entities = async_filter_entities(hass, list(dict.fromkeys([*devices, *sorted(linked)])))
-    if not entities and not readings:
+    if not entities and not readings and climate is None:
         return {**page, "entries": [], "more": False, "next_end": None}
     read = hass.data.get(_READ)
     if read is not None and read.key != key:
@@ -498,21 +526,32 @@ async def async_activity(hass: HomeAssistant, zone_id: str, zone: Zone, start: f
         collapse = Collapse(set(devices) & kept, linked & kept, names, MAX_ENTRIES)
         event_types = async_determine_event_types(hass, entities, None)
         read.task = hass.async_create_background_task(
-            _page(hass, read, collapse, entities, readings, event_types, page), name=f"{DOMAIN} activity read"
+            _page(hass, read, collapse, entities, readings, event_types, page, climate), name=f"{DOMAIN} activity read"
         )
         read.task.add_done_callback(lambda t: _done(read, t))
         # Only once the task exists, whose end clears it: set any earlier, a line above that raised would leave
-        # Activity busy until Home Assistant restarts.
-        hass.data[_READ] = read
+        # Activity busy until Home Assistant restarts. And only while it runs: it starts eagerly, and when the
+        # executor finishes each job before it is awaited the read ends inside the call above, its own clean-up long
+        # past, so a guard set now would never be cleared and every other page would be told busy.
+        if not read.task.done():
+            hass.data[_READ] = read
     else:
         read.waiters += 1
+    assert read.task is not None
     try:
-        async with asyncio.timeout(QUERY_TIMEOUT_S):
-            assert read.task is not None
-            result = await asyncio.shield(read.task)
-    except TimeoutError as err:
-        raise ActivityTimeout from err
-    finally:
+        # Not asyncio.shield: on some Python 3.14 releases a shielded task that fails after its caller stopped
+        # waiting is reported to the loop as well, so the failure _done already logs would be logged twice.
+        done, _ = await asyncio.wait({read.task}, timeout=QUERY_TIMEOUT_S)
+    except asyncio.CancelledError:
         read.waiters -= 1
+        # Cancelled after the read ended but before waking to its result: _done counted this caller as waiting, so
+        # with nobody else left the failure would go unlogged.
+        if not read.waiters and read.task.done():
+            _done(read, read.task)
+        raise
+    read.waiters -= 1
+    if not done:
+        raise ActivityTimeout
+    result = read.task.result()
     assert result is not None
     return result

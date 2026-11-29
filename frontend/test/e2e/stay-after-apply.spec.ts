@@ -2,7 +2,7 @@
    (#156). Back still goes wherever the page was opened from, and only Add zone, Remove zone and a step that has to carry
    on still leave. */
 import { type Frame, type Page, expect, test } from "@playwright/test";
-import { PAGE, app, goTo, panelFrame, zoneMenu } from "./helpers";
+import { PAGE, app, goTo, panelFrame, zoneHeading, zoneMenu } from "./helpers";
 
 const dialog = (frame: Frame) => app(frame).getByRole("dialog");
 const heading = (frame: Frame, name: string) => app(frame).getByRole("heading", { level: 1, name, exact: true });
@@ -47,7 +47,7 @@ test("Targets opened from the zone's page stays after applying, with the saved t
   await expect(bar(frame)).toHaveCount(0);
   expect(await focused(frame)).toBe("H1 Targets, day and night: Garden");
   await back(frame).click();
-  await expect(heading(frame, "Garden")).toBeVisible();
+  await expect(zoneHeading(frame, "Garden")).toBeVisible();
   await expect(app(frame).locator(".period").first()).toContainText("06:30 - 19:00");
 });
 

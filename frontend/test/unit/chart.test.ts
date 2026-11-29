@@ -54,7 +54,7 @@ describe("the combined line", () => {
     for (const method of ["mean", "median", "highest", "lowest"] as const) {
       const lines = [endingNow(a, 24), endingNow(b, 26), endingNow(c, 21)];
       const tile = zoneReading(
-        [24, 26, 21].map((v, i) => ({ id: String(i), name: String(i), counted: true, health: "ok" as const, values: { temperature: v }, at: null })),
+        [24, 26, 21].map((v, i) => ({ id: String(i), name: String(i), counted: true, health: "ok" as const, values: { temperature: v }, reads: ["temperature" as const], at: null })),
         "temperature",
         method,
       ).value;

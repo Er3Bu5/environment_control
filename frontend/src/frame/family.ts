@@ -2,8 +2,6 @@
    family. The parent link is the only way one zone's data may ever show in another, so everything that crosses zones
    asks these. Each takes zones as stored (or as read), so it works the same on a save's copy and on what's shown. */
 
-import { andList } from "./model";
-
 export interface Kin {
   id?: unknown;
   name?: unknown;
@@ -68,8 +66,14 @@ export function familyRuns<T extends Kin>(list: readonly T[]): { root: string; z
   return runs;
 }
 
-/* "Zone:" once for the whole list, as the person reads it once per paragraph: "Zone: Nursery and Seedlings". */
-export const zoneList = (list: readonly Kin[]) => (list.length ? `Zone: ${andList(list.map(nameOf))}` : "");
+/* One wording wherever a zone with a linked zone is refused as a parent, so Zone details and a shared sensor agree. */
+export const oneLinkOnly = (name: string) => `${name} already has a linked zone. For now a zone can have only one.`;
+
+/* One to one for now (the stakeholder, #189): a possible parent that already has a linked zone can't be picked. The
+   zone's own saved parent always can, so opening Zone details never takes away a link that's already stored. */
+export function takenParents<T extends Kin>(list: readonly T[], self: string | null): T[] {
+  return parentChoices(list, self).filter((o) => linkedZones(list, idOf(o)).some((k) => k.id !== self));
+}
 
 /* A sensor in two zones shows one zone's readings in another, which only the parent link may do, so every zone a sensor
    is in has to be one family. Empty when sharing is allowed, else what to tell the person: and where linking to the
@@ -80,9 +84,10 @@ export function sensorRefusal<T extends Kin>(list: readonly T[], zoneId: string,
   const target = holders.length === 1 ? holders[0] : list.find((o) => o.id === familyRoot(holders[0])) ?? holders[0];
   const said = `This sensor is already associated to ${holders.length > 1 ? "Zones" : "Zone"}: ${holders.map(nameOf).join(", ")}.`;
   const kids = linkedZones(list, zoneId), p = parentOf(list, z), tp = parentOf(list, target);
-  if (kids.length) return `${said} ${zoneList(kids)} ${kids.length === 1 ? "is" : "are"} linked to this zone, so it can't be linked to another.`;
+  if (kids.length) return `${said} Zone: ${nameOf(kids[0])} is linked to this zone, so it can't be linked to another.`;
   if (p) return `${said} This zone is already linked to Zone: ${nameOf(p)}, and a zone is linked to one other zone only.`;
   if (tp) return `${said} ${nameOf(target)} is itself linked to Zone: ${nameOf(tp)}, so it can't be this zone's parent.`;
+  if (linkedZones(list, idOf(target)).length) return `${said} ${oneLinkOnly(nameOf(target))}`;
   return `${said} If you want a duplicate here, this zone must be linked to ${nameOf(target)}. This can be done in the Zone details section of Setup.`;
 }
 
@@ -105,13 +110,18 @@ export function moveWords<T extends Kin>(list: readonly T[], z: T, parent: strin
   if (!p || parentId(z) === parent) return "";
   const before = list.includes(z) ? list : [...list, z], after = linkedOrder(before, z, parent);
   if (before.every((o, i) => o === after[i])) return "";
-  const others = linkedZones(list, parent).filter((o) => o.id !== z.id).length;
-  return `${name || "This zone"} moves next to ${nameOf(p)}${others ? " and the zones linked to it" : ""} on Overview, in the menu and on Setup.`;
+  return `${name || "This zone"} moves next to ${nameOf(p)} on Overview, in the menu and on Setup.`;
 }
 
-/* What a zone's card, its page and its Setup row say about its link, in the design mock's words. */
+/* Links are one to one (#189), so a parent has at most one linked zone. */
+const linkedZone = <T extends Kin>(list: readonly T[], z: Kin): T | null => list.find((o) => parentId(o) === idOf(z)) ?? null;
+
+/* The other end of a zone's link, which its page's link icon opens. */
+export const linkedTo = <T extends Kin>(list: readonly T[], z: T): T | null => parentOf(list, z) ?? linkedZone(list, z);
+
+/* What a zone's page link icon and its Setup row say about its link, in the design mock's words. */
 export function linkText<T extends Kin>(list: readonly T[], z: T): string {
-  const p = parentOf(list, z), kids = linkedZones(list, idOf(z));
+  const p = parentOf(list, z), kid = linkedZone(list, z);
   if (p) return `Linked to Zone: ${nameOf(p)}`;
-  return kids.length ? `${zoneList(kids)} ${kids.length === 1 ? "is" : "are"} linked to this zone` : "";
+  return kid ? `Zone: ${nameOf(kid)} is linked to this zone` : "";
 }

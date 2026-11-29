@@ -6,44 +6,44 @@ import { inOrder, moveFamily, moveZone, orderZones } from "../../src/frame/sort"
 const order = ["garden", "nursery", "veg"];
 
 describe("moveZone with linked zones", () => {
-  const zones = [{ id: "garden" }, { id: "veg" }, { id: "nursery", parent: "veg" }, { id: "seedlings", parent: "veg" }, { id: "tent" }];
+  const zones = [{ id: "garden" }, { id: "veg" }, { id: "nursery", parent: "veg" }, { id: "tent" }];
   const all = zones.map((z) => z.id);
 
   it("steps a zone in a family only inside it, so the family is never split", () => {
-    expect(moveZone(all, "nursery", -1, zones)).toEqual(["garden", "nursery", "veg", "seedlings", "tent"]);
-    expect(moveZone(all, "seedlings", 1, zones)).toEqual(all);
+    expect(moveZone(all, "nursery", -1, zones)).toEqual(["garden", "nursery", "veg", "tent"]);
+    expect(moveZone(all, "nursery", 1, zones)).toEqual(all);
     expect(moveZone(all, "veg", -1, zones)).toEqual(all);
-    expect(moveZone(all, "veg", 1, zones)).toEqual(["garden", "nursery", "veg", "seedlings", "tent"]);
+    expect(moveZone(all, "veg", 1, zones)).toEqual(["garden", "nursery", "veg", "tent"]);
   });
 
   it("steps a zone on its own past a whole family in one press", () => {
-    expect(moveZone(all, "garden", 1, zones)).toEqual(["veg", "nursery", "seedlings", "garden", "tent"]);
-    expect(moveZone(all, "tent", -1, zones)).toEqual(["garden", "tent", "veg", "nursery", "seedlings"]);
+    expect(moveZone(all, "garden", 1, zones)).toEqual(["veg", "nursery", "garden", "tent"]);
+    expect(moveZone(all, "tent", -1, zones)).toEqual(["garden", "tent", "veg", "nursery"]);
     expect(moveZone(all, "tent", 1, zones)).toEqual(all);
   });
 });
 
 describe("moveFamily", () => {
-  const zones = [{ id: "garden" }, { id: "veg" }, { id: "nursery", parent: "veg" }, { id: "seedlings", parent: "veg" }, { id: "tent" }, { id: "flower" }, { id: "clones", parent: "flower" }];
+  const zones = [{ id: "garden" }, { id: "veg" }, { id: "nursery", parent: "veg" }, { id: "tent" }, { id: "flower" }, { id: "clones", parent: "flower" }];
   const all = zones.map((z) => z.id);
 
   it("steps a whole family past a zone on its own, keeping its order inside", () => {
-    expect(moveFamily(all, "veg", -1, zones)).toEqual(["veg", "nursery", "seedlings", "garden", "tent", "flower", "clones"]);
-    expect(moveFamily(all, "veg", 1, zones)).toEqual(["garden", "tent", "veg", "nursery", "seedlings", "flower", "clones"]);
-    const inside = ["garden", "seedlings", "veg", "nursery", "tent", "flower", "clones"];
-    expect(moveFamily(inside, "veg", -1, zones)).toEqual(["seedlings", "veg", "nursery", "garden", "tent", "flower", "clones"]);
+    expect(moveFamily(all, "veg", -1, zones)).toEqual(["veg", "nursery", "garden", "tent", "flower", "clones"]);
+    expect(moveFamily(all, "veg", 1, zones)).toEqual(["garden", "tent", "veg", "nursery", "flower", "clones"]);
+    const inside = ["garden", "nursery", "veg", "tent", "flower", "clones"];
+    expect(moveFamily(inside, "veg", -1, zones)).toEqual(["nursery", "veg", "garden", "tent", "flower", "clones"]);
   });
 
   it("steps a whole family past another family in one press", () => {
-    expect(moveFamily(all, "flower", -1, zones)).toEqual(["garden", "veg", "nursery", "seedlings", "flower", "clones", "tent"]);
-    const next = ["garden", "veg", "nursery", "seedlings", "flower", "clones", "tent"];
-    expect(moveFamily(next, "veg", 1, zones)).toEqual(["garden", "flower", "clones", "veg", "nursery", "seedlings", "tent"]);
-    expect(moveFamily(next, "flower", -1, zones)).toEqual(["garden", "flower", "clones", "veg", "nursery", "seedlings", "tent"]);
+    expect(moveFamily(all, "flower", -1, zones)).toEqual(["garden", "veg", "nursery", "flower", "clones", "tent"]);
+    const next = ["garden", "veg", "nursery", "flower", "clones", "tent"];
+    expect(moveFamily(next, "veg", 1, zones)).toEqual(["garden", "flower", "clones", "veg", "nursery", "tent"]);
+    expect(moveFamily(next, "flower", -1, zones)).toEqual(["garden", "flower", "clones", "veg", "nursery", "tent"]);
   });
 
   it("leaves a family at either end where it is, and ignores one that isn't in the order", () => {
     expect(moveFamily(all, "flower", 1, zones)).toEqual(all);
-    const first = ["veg", "nursery", "seedlings", "garden", "tent", "flower", "clones"];
+    const first = ["veg", "nursery", "garden", "tent", "flower", "clones"];
     expect(moveFamily(first, "veg", -1, zones)).toEqual(first);
     expect(moveFamily(all, "nowhere", 1, zones)).toEqual(all);
     expect(all).toEqual(zones.map((z) => z.id));

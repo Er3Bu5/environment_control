@@ -8,8 +8,8 @@ const MARKS = { above: "#FF9800", in: "#4CAF50", under: "#7E57C2", temp: "#FF980
 
 /* The panel's own palettes, used as they are for Light and Dark, and under HA's colours for Home Assistant. */
 export const PALETTES = {
-  light: { v0: "#B0BEC5", v1: "#A5D6A7", v2: "#FFCC80", v3: "#CE93D8", vink: "#212121", vline: "#6E6E6E", shade: "#5C6BC014", band: "#9E9E9E2E", ideal: "#4CAF5059", llow: "#000000", lhigh: "#F1C40F", night: "#DDE1EA", tnom: "#43A047", tramp: "#9E9E9E", tcrit: "#D32F2F", "ramp-text": "#616161", bg: "#FAFAFA", card: "#FFFFFF", tile: "#F5F5F5", line: "#E0E0E0", fg: "#212121", muted: "#727272", primary: "#03A9F4", "on-primary": "#111111", ok: "#388E3C", warn: "#EF6C00", crit: "#D32F2F", dead: "#8A8A8A", off: "#BDBDBD", ...MARKS, barbg: "#EEEEEE", barfg: "#212121", barout: "#6B6B6B", barline: "#D0D0D0" },
-  dark: { v0: "#B0BEC5", v1: "#A5D6A7", v2: "#FFCC80", v3: "#CE93D8", vink: "#212121", vline: "#6E6E6E", shade: "#9FA8DA14", band: "#FFFFFF14", ideal: "#66BB6A55", llow: "#616161", lhigh: "#F1C40F", night: "#2A2F3A", tnom: "#66BB6A", tramp: "#757575", tcrit: "#EF5350", "ramp-text": "#BDBDBD", bg: "#111111", card: "#1C1C1C", tile: "#262626", line: "#2F2F2F", fg: "#E1E1E1", muted: "#9B9B9B", primary: "#03A9F4", "on-primary": "#111111", ok: "#66BB6A", warn: "#FFB74D", crit: "#EF5350", dead: "#8F8F8F", off: "#616161", ...MARKS, barbg: "#3A3A3A", barfg: "#E1E1E1", barout: "#A0A0A0", barline: "#4D4D4D" },
+  light: { v0: "#B0BEC5", v1: "#A5D6A7", v2: "#FFCC80", v3: "#CE93D8", vink: "#212121", vline: "#6E6E6E", shade: "#5C6BC014", band: "#9E9E9E2E", ideal: "#4CAF5059", llow: "#000000", lhigh: "#F1C40F", night: "#DDE1EA", tnom: "#43A047", tcrit: "#D32F2F", bg: "#FAFAFA", card: "#FFFFFF", tile: "#F5F5F5", line: "#E0E0E0", fg: "#212121", muted: "#727272", primary: "#03A9F4", "on-primary": "#111111", ok: "#388E3C", warn: "#EF6C00", crit: "#D32F2F", dead: "#8A8A8A", off: "#BDBDBD", ...MARKS, barbg: "#EEEEEE", barfg: "#212121", barout: "#6B6B6B", barline: "#D0D0D0" },
+  dark: { v0: "#B0BEC5", v1: "#A5D6A7", v2: "#FFCC80", v3: "#CE93D8", vink: "#212121", vline: "#6E6E6E", shade: "#9FA8DA14", band: "#FFFFFF14", ideal: "#66BB6A55", llow: "#616161", lhigh: "#F1C40F", night: "#2A2F3A", tnom: "#66BB6A", tcrit: "#EF5350", bg: "#111111", card: "#1C1C1C", tile: "#262626", line: "#2F2F2F", fg: "#E1E1E1", muted: "#9B9B9B", primary: "#03A9F4", "on-primary": "#111111", ok: "#66BB6A", warn: "#FFB74D", crit: "#EF5350", dead: "#8F8F8F", off: "#616161", ...MARKS, barbg: "#3A3A3A", barfg: "#E1E1E1", barout: "#A0A0A0", barline: "#4D4D4D" },
 } as const;
 
 export const styles = css`
@@ -41,6 +41,16 @@ export const styles = css`
   .pagehead { display: grid; grid-template-columns: minmax(44px, 1fr) minmax(0, auto) minmax(max-content, 1fr); align-items: end; gap: 8px; }
   .pagehead > div { grid-column: 2; grid-row: 1; min-width: 0; }
   .pagehead > .zmenu, .pagehead > .btn { grid-column: 3; grid-row: 1; justify-self: end; }
+  /* A linked zone's name with its link icon (#189). Dot, name and icon read as one group and the group is what's centred
+     (#191): reserving the icon's room on both sides as well left it 28px adrift of the name. A long name wraps before it
+     reaches the icon. */
+  .ztitle { display: inline-flex; align-items: center; max-width: 100%; vertical-align: top; }
+  .ztitle > h1 { min-width: 0; }
+  .ztitle .zname { padding-right: var(--zgap); }
+  .zlink { flex: none; width: 32px; height: 32px; padding: 0; border-radius: 16px; display: flex; align-items: center; justify-content: center; background: var(--card); border: 2px solid var(--line); color: var(--fg); }
+  .zlink svg { width: 16px; height: 16px; fill: currentColor; }
+  .zlink:hover { border-color: var(--primary); }
+  .zlink:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
   /* Overview's Sort sits where a zone's More button does, as tall as it. */
   .pagehead > .headbtn { height: 34px; }
   /* A page's own action is a word or two wide, not a button's width, so on a phone it takes the heading's last line, at
@@ -56,17 +66,23 @@ export const styles = css`
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
   .card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
   .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 12px; }
-  /* Zone cards go three across only once each gets 640px: narrower, the tracks and state chips are cramped. Below that a
-     column is kept wider than a third, so the row holds two. The Overview's width is let out only on a screen wide enough
-     for three; under it the page keeps the width every other page has. Four go across on the same 640px, so the width is
-     let out again only on an ultrawide screen with room for four (#119). Two go across only once each gets 520px:
-     narrower, a card's tracks get too short to read (#119). */
-  .cards.zones { container-type: inline-size; grid-template-columns: repeat(auto-fit, minmax(max(min(520px, 100%), min(calc((100% - 24px) / 3 + 1px), 640px)), 1fr)); }
-  /* One across, a card stops at about the widest it gets two across, so the step down from two is a modest change in its
-     size rather than a doubling. A phone is narrower than that, so there it still fills the width. */
-  @container (max-width: 1051.98px) { .cards.zones > .zone-card, .cards.zones > .fam { width: 100%; max-width: 700px; justify-self: center; } }
-  @media (min-width: 1976px) { .wrap:has(> .cards.zones) { max-width: 2100px; } }
-  @media (min-width: 2640px) { .wrap:has(> .cards.zones) { max-width: 2760px; } }
+  /* Two go across only once each gets 600px (a container of 1212px, two cards and the gap), so a card never drops far
+     below the 700px it has one across; at 520px a card's tracks were still readable (#119), but the step down from one
+     across was too large (#187). A card tops out at 700px, the width it has one across, and three or four go across only
+     once each gets that much, so once a screen gives a card 700px a larger one never gives it less (#187). Below that a
+     column is kept wider than a third, so the row holds two. */
+  .cards.zones { container-type: inline-size; grid-template-columns: repeat(auto-fit, minmax(max(min(600px, 100%), min(calc((100% - 24px) / 3 + 1px), 700px)), 1fr)); }
+  /* One across, a card stops at the widest it gets two across, so the step down from two is a modest change in its size
+     rather than a doubling. A phone is narrower than that, so there it still fills the width. */
+  @container (max-width: 1211.98px) { .cards.zones > .zone-card, .cards.zones > .fam { width: 100%; max-width: 700px; justify-self: center; } }
+  /* Overview's page, its banners and heading with its cards, is let out to two, three or four 700px cards across as the
+     frame allows; every other page keeps 1100px. Each step up waits for 24px more than the cards and the page's padding
+     need, as the frame's width counts a scrollbar the page doesn't get. */
+  .wrap:has(> .cards.zones) { max-width: 1412px; }
+  @media (min-width: 2180px) { .wrap:has(> .cards.zones) { max-width: 2124px; } }
+  @media (min-width: 2892px) { .wrap:has(> .cards.zones) { max-width: 2836px; } }
+  /* Moved over by centreRows, so a row that isn't full sits in the middle without changing where any card is placed. */
+  .cards.zones > * { position: relative; left: var(--rowshift, 0px); }
   .zone-card { text-align: left; color: inherit; font: inherit; }
   .zone-card:hover { border-color: var(--primary); }
   /* The linked line and the combine note share the name's line, so they push nothing down and the tracks of every card in
@@ -74,6 +90,19 @@ export const styles = css`
   .zone-card .card-head h2 { min-width: 0; overflow-wrap: anywhere; align-self: baseline; }
   /* Given a row's height by levelHeads, the head keeps its name at the top rather than floating in the middle. */
   .zone-card .card-head { align-content: flex-start; }
+  /* The dot sits in the heading after the name but is drawn on its left. The name keeps the heading's baseline, so the
+     card's other items stay where they were. A zone it can't judge gets a ring, not a colour, so it can't pass for any
+     of the three (#191). */
+  .zone-card .card-head h2 { display: flex; align-items: baseline; gap: .35em; }
+  .zdot { order: -1; flex: none; align-self: center; width: .5em; height: .5em; border-radius: 50%; box-sizing: border-box; background: var(--ok); }
+  .zdot.warn { background: var(--warn); }
+  .zdot.crit, .zdot.dead { background: var(--crit); }
+  .zdot.unset { background: none; border: 2px solid var(--dead); }
+  /* On a zone's own page the dot hangs in padding as wide on the name's right as on its left, so a zone with no link icon
+     keeps its name centred where it was. With the icon the right-hand padding shrinks to the same gap, and the name
+     moves by half the difference between the icon and the dot rather than by the whole dot. */
+  .zname { --zgap: .35em; display: inline-block; position: relative; padding-inline: calc(.5em + var(--zgap)); }
+  .zname > .zdot { position: absolute; left: 0; top: 50%; transform: translateY(-50%); }
   .cardnote { margin-left: auto; text-align: right; min-width: 0; align-self: baseline; }
   /* While sorting, a card opens nothing, so it doesn't light up as if it would. The bar at the foot is kept clear of the
      card that was moved, as it is scrolled into view. */
@@ -97,13 +126,11 @@ export const styles = css`
   /* Offset by half the seam: the cards overlap by its whole width, so a card's inner edge is the seam's far side. */
   .linktab.after { bottom: calc(var(--seam) / -2); transform: translate(-50%, 50%); }
   .linktab.before { top: calc(var(--seam) / -2); transform: translate(-50%, -50%); }
-  /* Beside the name, not pushed to the far side with the rest of the heading. */
-  .parentbadge { color: var(--fg); margin-right: auto; }
   /* While sorting, the family's own arrows sit on a strip joined to the top of its cards. */
   .fambar { display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 12px; background: var(--tile); border: 1px solid var(--line); border-bottom: 0; border-radius: 12px 12px 0 0; }
   .fambar .ic { flex: none; }
   .fam.sorting .famcards > .zone-card:first-child { border-top-left-radius: 0; border-top-right-radius: 0; }
-  @container (min-width: 1052px) {
+  @container (min-width: 1212px) {
     .fam.n2 { grid-column: span 2; grid-row: auto; }
     .fam.n2 .famcards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .fam.n2 .famcards > .zone-card:not(:last-child) { border-bottom-width: 1px; padding-bottom: 14px; border-right-width: var(--seam); padding-right: var(--seampad-inline); }
@@ -176,7 +203,8 @@ export const styles = css`
   .look[aria-pressed="true"] { border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary); font-weight: 500; }
   .look[aria-pressed="true"] svg { fill: var(--primary); }
 
-  .btn.danger { background: var(--crit); border-color: var(--crit); color: #FFFFFF; font-weight: 500; }
+  /* standout is the same red for a button that must not be missed, kept apart from danger so that class still means a destructive action. */
+  .btn.danger, .btn.standout { background: var(--crit); border-color: var(--crit); color: #FFFFFF; font-weight: 500; }
   .fixlink { border: 0; background: none; padding: 2px 0; font: inherit; color: var(--primary); cursor: pointer; text-align: left; }
   .fixlink:hover { text-decoration: underline; }
   .fixlink[hidden] { display: none; }
@@ -229,6 +257,28 @@ export const styles = css`
   /* What a dialog lists keeps its own height and the list scrolls, rather than each part being squeezed and cut short. */
   .review-scroll > * { flex: none; }
   .review-list { border: 1px solid var(--line); border-radius: 8px; }
+  /* Activity, as the mock lays it out. The heading and chips stay put and only the days scroll, however long a day runs. */
+  .act { display: flex; flex-direction: column; }
+  .act-row { display: grid; grid-template-columns: 46px 36px minmax(0, 1fr); gap: 10px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); outline: none; }
+  .act-row:first-child { border-top: 0; }
+  .act-time { font-size: 13px; color: var(--muted); }
+  .act-text { font-size: 14px; }
+  .act-by { font-size: 12px; color: var(--muted); }
+  .dialog > .seg { flex: none; }
+  .act-day h3 { margin: 4px 0 2px; font-size: 13px; font-weight: 600; color: var(--muted); outline: none; }
+  .act-day + .act-day, .act-day + .act-earlier, .act-day + #act-end, .act-day + #act-error, .act-day + .act-loading { margin-top: 6px; }
+  .act-earlier { align-self: flex-start; }
+  .act-loading { outline: none; }
+  /* Unavailable isn't on or off, so it reads as its own thing: a dashed rule and the faded colour sensors use when they go quiet. */
+  .act-row.unavail .act-text, .act-part.unavail span { color: var(--dead); }
+  /* The rule takes its room from the time column, so the icon and text stay in line with the rows around it. */
+  .act-row.unavail { border-left: 3px dashed var(--dead); padding-left: 8px; grid-template-columns: 35px 36px minmax(0, 1fr); }
+  .act-open { display: flex; align-items: center; gap: 6px; width: 100%; padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; min-height: 24px; }
+  .act-chev svg { width: 16px; height: 16px; fill: var(--muted); transition: transform .15s; }
+  .act-open[aria-expanded="true"] .act-chev svg { transform: rotate(180deg); }
+  .act-parts { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+  .act-part { display: flex; align-items: center; gap: 8px; }
+  .act-part .ic { width: 24px; height: 24px; }
   .review-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; padding: 8px 10px; font-size: 14px; }
   .review-row + .review-row { border-top: 1px solid var(--line); }
   .review-row strong { font-weight: 400; }
@@ -249,7 +299,9 @@ export const styles = css`
   .pickwrap:has(.pickrow[aria-pressed="true"]) { border-color: var(--primary); }
   .pickrow { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px; border: 0; background: none; text-align: left; }
   .tick { width: 22px; height: 22px; flex: none; display: grid; place-items: center; border: 1px solid var(--off); border-radius: 6px; font-size: 14px; }
-  .pickrow[aria-disabled="true"] { cursor: help; }
+  /* Unavailable, yet still a button: tapping it says why it can't be picked. Every refused choice shows the same
+     pointer, the parent Zone details won't take as much as the automation another zone has (#189). */
+  .chip input[data-wtaken], .pickrow[aria-disabled="true"] { cursor: not-allowed; }
   .pickrow[aria-disabled="true"] .pick-text, .pickrow[aria-disabled="true"] .pill { opacity: .6; }
   .pickrow[aria-disabled="true"] .tick { border-style: dashed; }
   .linkopts { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 10px; }
@@ -271,6 +323,7 @@ export const styles = css`
   .chip { position: relative; }
   .chip input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
   .chip input:disabled { cursor: not-allowed; }
+  .chip.taken { opacity: var(--ro-dim); }
   .chip:has(input:checked) { border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary); font-weight: 500; }
   .chip:has(input:focus-visible) { outline: 2px solid var(--primary); outline-offset: 2px; }
   /* A chip that is one of several ticked says so with a tick, so it doesn't read as the one choice of a set. The tick
@@ -297,6 +350,7 @@ export const styles = css`
   .mk.dash { border-style: dashed; }
   .key .mk { width: 16px; height: 16px; border-width: 1.5px; border-radius: 4px; }
   .key .mk svg { width: 11px; height: 11px; }
+  .key .keyline { flex-basis: 100%; }
   .opt-name { display: inline-flex; align-items: center; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
   .stepper { display: inline-flex; align-items: center; gap: 8px; }
   .stepper button { width: 36px; height: 36px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); font-size: 18px; }
@@ -310,10 +364,16 @@ export const styles = css`
   /* Live readings, as the mock draws them: tinted-icon tiles, each reading on a line-and-dot band track. */
   .ic { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; flex: none; background: color-mix(in srgb, var(--c) 20%, transparent); }
   .ic svg { width: 21px; height: 21px; fill: var(--c); }
-  .pill.low, .pill.high { color: var(--ramp-text); }
-  .pill.critlow, .pill.crithigh { color: #FFFFFF; background: var(--crit); border-color: var(--crit); }
+  /* Low and High are the warning member of the state pills, between Ideal's outline and Critical's solid fill, so a
+     row's pill, bar and marker all read the traffic light colours (#192). */
+  .pill.low, .pill.high { color: var(--fg); background: color-mix(in srgb, var(--warn) 22%, var(--card)); border-color: var(--warn); }
+  /* A reading with no data is red like a critical one (#232); a device that's down or not known keeps the dashed grey. */
+  .pill.critlow, .pill.crithigh, .pill.nodata { color: #FFFFFF; background: var(--crit); border-color: var(--crit); }
   .pill.dead { color: var(--dead); border-style: dashed; }
   .notice.critical { background: color-mix(in srgb, var(--crit) 16%, var(--card)); }
+  /* Amber or red like the dot and pills, so an entry reads as its state rather than in Home Assistant's own colour. */
+  .notice.warn .fixlink { color: var(--warn); }
+  .notice.critical .fixlink { color: var(--crit); }
   .period { display: flex; flex-direction: column; gap: 5px; }
   .period-top { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 10px; font-size: 13px; }
   .period-top strong { font-weight: 500; }
@@ -324,12 +384,14 @@ export const styles = css`
   .track { position: relative; height: 14px; border-bottom: 1px solid var(--off); min-width: 0; }
   .track .bandc { position: absolute; top: 3px; bottom: 0; left: 0; right: 0; background: var(--tcrit); }
   .track.unset .bandc { background: var(--line); }
-  .track .bandr { position: absolute; top: 3px; bottom: 0; background: var(--tramp); }
+  /* Outside the ideal zone but not critical is the warning colour, so the bar reads red, yellow, green like the
+     zone's state dot (#192). */
+  .track .bandr { position: absolute; top: 3px; bottom: 0; background: var(--warn); }
   .track .bandi { position: absolute; top: 3px; bottom: 0; background: var(--tnom); }
   .track .tick { position: absolute; top: 3px; bottom: 0; width: 1px; background: var(--fg); }
   .track .dot { position: absolute; bottom: -5px; width: 9px; height: 9px; margin-left: -6px; border-radius: 50%; border: 2px solid var(--card); box-sizing: content-box; background: var(--fg); }
   .track .dot.ok { background: var(--tnom); }
-  .track .dot.low, .track .dot.high { background: var(--tramp); }
+  .track .dot.low, .track .dot.high { background: var(--warn); }
   .track .dot.critlow, .track .dot.crithigh { background: var(--crit); }
   .rows { display: flex; flex-direction: column; gap: 12px; }
   .mrow { display: grid; grid-template-columns: 36px 78px minmax(0, 1fr) 76px; gap: 8px; align-items: center; }

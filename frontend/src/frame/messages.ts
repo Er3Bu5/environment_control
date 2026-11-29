@@ -1,5 +1,6 @@
 /* What the host sends the frame, checked before use. The host is trusted, but a message that isn't the right shape is
    dropped rather than half-used, so a host bug shows as nothing happening instead of a broken page. */
+import { JUDGED, type Judged } from "./readings";
 
 export interface Theme {
   appearance: "ha" | "light" | "dark";
@@ -71,6 +72,48 @@ export interface History {
   end: number;
   step: number;
   series: Record<string, { first: number | null; values: Bucket[] }>;
+  /* Present when the chart named a zone and a reading: that zone's limits over the same range (#148). */
+  limits?: Limits;
+}
+/* A zone's limits over a range, as the backend steps them: each limit's value at the start and then at each change,
+   day and night apiece, and which of the two was in force. Times in seconds. A period of null is a source following
+   switches while none of them reports. Before `knownFrom` the stored limits weren't recorded and are assumed. */
+export type Slot = "min" | "low" | "target" | "high" | "max";
+export type DayNight = "day" | "night";
+export type Steps<V> = [number, V][];
+export interface Limits {
+  day: Record<Slot, Steps<number | null>>;
+  night: Record<Slot, Steps<number | null>>;
+  period: Steps<DayNight | null>;
+  knownFrom: number | null;
+}
+/* A page of a zone's Activity as the host passes it on: newest first, times in seconds. `more` means this page stopped
+   at the backend's row limit and the rest of the same span is read with `nextEnd` as its end. */
+/* Where a climate row says the zone's reading went: back in its ideal zone, outside it, or critical. */
+export const CLIMATE_LEVELS = ["ok", "low", "high", "critlow", "crithigh"] as const;
+export type ClimateLevel = (typeof CLIMATE_LEVELS)[number];
+export interface ActTrigger {
+  kind: string;
+  name: string;
+}
+export interface ActCause {
+  type: string;
+  name: string;
+  entity: string;
+  trigger: ActTrigger | null;
+}
+export type ActEntry =
+  | { kind: "device" | "automation"; when: number; entity: string; name: string; state: string; cause: ActCause }
+  | { kind: "run"; when: number; entity: string; name: string; trigger: ActTrigger; count: number; first: number; last: number }
+  | { kind: "sensor"; when: number; sensor: string; name: string; reading: string; state: string; cause: ActCause }
+  | { kind: "climate"; when: number; metric: Judged; level: ClimateLevel; value: number };
+export interface ActivityPage {
+  start: number;
+  end: number;
+  earliest: number | null;
+  more: boolean;
+  nextEnd: number | null;
+  entries: ActEntry[];
 }
 export type HostMessage =
   | ({ type: "init"; states: Record<string, unknown>; theme: Theme; narrow: boolean } & Stored)
@@ -80,7 +123,7 @@ export type HostMessage =
   | { type: "narrow"; narrow: boolean }
   /* The back gesture or button, which the host hears and the frame can't. */
   | { type: "back" }
-  | { type: "result"; req: number; ok: boolean; error?: string; catalog?: Catalog; stored?: Stored; history?: History };
+  | { type: "result"; req: number; ok: boolean; error?: string; code?: string; catalog?: Catalog; stored?: Stored; history?: History; activity?: ActivityPage };
 
 const COLOR = /^(#[0-9a-f]{3,8}|rgba?\(\s*[\d.]+%?\s*,\s*[\d.]+%?\s*,\s*[\d.]+%?\s*(,\s*[\d.]+%?\s*)?\)|[a-z]{3,20})$/i;
 const COLOR_KEYS = ["primary", "bg", "card", "tile", "fg", "muted", "line"];
@@ -182,7 +225,63 @@ export function readHistory(h: unknown): History | null {
     const values = raw.values.map((b): Bucket => (Array.isArray(b) && b.length === 3 && b.every(finite) ? [b[0], b[1], b[2]] : null));
     series[entity] = { first: finite(raw.first) ? raw.first : null, values };
   }
-  return { start: h.start, end: h.end, step: h.step, series };
+  const limits = readLimits(h.limits);
+  return { start: h.start, end: h.end, step: h.step, series, ...(limits ? { limits } : {}) };
+}
+
+export const SLOTS: readonly Slot[] = ["min", "low", "target", "high", "max"];
+/* The backend keeps at most this many steps a series, dropping the oldest. */
+export const MAX_LIMIT_STEPS = 200;
+/* Anything off the backend's shape drops the limits whole, and the chart draws the limits as they are now instead. */
+export function readLimits(l: unknown): Limits | null {
+  const steps = <V>(ser: unknown, ok: (v: unknown) => v is V): Steps<V> | null =>
+    Array.isArray(ser) && ser.length >= 1 && ser.length <= MAX_LIMIT_STEPS &&
+    ser.every((x, i) => Array.isArray(x) && x.length === 2 && finite(x[0]) && (i === 0 || x[0] >= (ser[i - 1] as number[])[0]) && ok(x[1]))
+      ? ser.map((x) => [x[0], x[1]] as [number, V])
+      : null;
+  const value = (v: unknown): v is number | null => v === null || finite(v);
+  const period = (v: unknown): v is DayNight | null => v === null || v === "day" || v === "night";
+  if (!isObj(l) || !(l.known_from === null || finite(l.known_from))) return null;
+  const side = (raw: unknown): Record<Slot, Steps<number | null>> | null => {
+    if (!isObj(raw)) return null;
+    const out: Partial<Record<Slot, Steps<number | null>>> = {};
+    for (const s of SLOTS) {
+      const got = steps(raw[s], value);
+      if (!got) return null;
+      out[s] = got;
+    }
+    return out as Record<Slot, Steps<number | null>>;
+  };
+  const day = side(l.day), night = side(l.night), p = steps(l.period, period);
+  return day && night && p ? { day, night, period: p, knownFrom: l.known_from as number | null } : null;
+}
+
+const text = (v: unknown): string => (typeof v === "string" ? v : "");
+const readTrigger = (t: unknown): ActTrigger => (isObj(t) ? { kind: text(t.kind), name: text(t.name) } : { kind: "", name: "" });
+const readCause = (c: unknown): ActCause =>
+  isObj(c) ? { type: text(c.type), name: text(c.name), entity: text(c.entity), trigger: isObj(c.trigger) ? readTrigger(c.trigger) : null } : { type: "", name: "", entity: "", trigger: null };
+
+function readEntry(e: unknown): ActEntry | null {
+  if (!isObj(e) || !finite(e.when)) return null;
+  if (e.kind === "device" || e.kind === "automation") return { kind: e.kind, when: e.when, entity: text(e.entity), name: text(e.name), state: text(e.state), cause: readCause(e.cause) };
+  if (e.kind === "run") {
+    const count = finite(e.count) && e.count >= 1 ? Math.floor(e.count) : 1;
+    return { kind: "run", when: e.when, entity: text(e.entity), name: text(e.name), trigger: readTrigger(e.trigger), count, first: finite(e.first) ? e.first : e.when, last: finite(e.last) ? e.last : e.when };
+  }
+  if (e.kind === "sensor") return { kind: "sensor", when: e.when, sensor: text(e.sensor), name: text(e.name), reading: text(e.reading), state: text(e.state), cause: readCause(e.cause) };
+  /* Its words are built from these, so a row with any of them unknown is left out rather than worded as a guess. */
+  if (e.kind === "climate") {
+    const metric = JUDGED.find((k) => k === e.metric), level = CLIMATE_LEVELS.find((l) => l === e.level);
+    return metric && level && finite(e.value) ? { kind: "climate", when: e.when, metric, level, value: e.value } : null;
+  }
+  return null;
+}
+
+/* Entry by entry: one this panel can't read is left out rather than drawn as a guess, and the page still shows. */
+export function readActivity(a: unknown): ActivityPage | null {
+  if (!isObj(a) || !finite(a.start) || !finite(a.end) || !Array.isArray(a.entries)) return null;
+  const entries = a.entries.map(readEntry).filter((e): e is ActEntry => e !== null);
+  return { start: a.start, end: a.end, earliest: finite(a.earliest) ? a.earliest : null, more: a.more === true, nextEnd: finite(a.next_end) ? a.next_end : null, entries };
 }
 
 export function readHostMessage(data: unknown): HostMessage | null {
@@ -212,14 +311,17 @@ export function readHostMessage(data: unknown): HostMessage | null {
       /* A save answers with what the backend stored, which replaces the frame's copy. */
       const stored = "revision" in data ? readStored(data) : null;
       const history = "history" in data ? readHistory(data.history) : null;
+      const activity = "activity" in data ? readActivity(data.activity) : null;
       return {
         type: "result",
         req: data.req as number,
         ok: data.ok,
         ...(typeof data.error === "string" ? { error: data.error } : {}),
+        ...(typeof data.code === "string" ? { code: data.code } : {}),
         ...(catalog ? { catalog } : {}),
         ...(stored ? { stored } : {}),
         ...(history ? { history } : {}),
+        ...(activity ? { activity } : {}),
       };
     }
     default:

@@ -6,7 +6,7 @@ import { LitElement, type PropertyValues, html, nothing, svg, type TemplateResul
 import { live } from "lit/directives/live.js";
 import { repeat } from "lit/directives/repeat.js";
 import { icon } from "./icons";
-import { familyOrder, familyRuns, linkText, linkedZones, moveWords, parentChoices, parentOf, setParent, zoneList } from "./family";
+import { familyOrder, familyRuns, linkText, linkedTo, linkedZones, moveWords, oneLinkOnly, parentChoices, parentOf, setParent, takenParents } from "./family";
 import { editIn, effectiveZone, notHereWords, takesOf, type Takes } from "./inherit";
 import { inOrder, moveFamily, moveZone, orderZones } from "./sort";
 import {
@@ -14,6 +14,7 @@ import {
   type CatalogDevice,
   type CatalogEntity,
   type History,
+  type Limits,
   type HostMessage,
   type LinkKind,
   type PathKind,
@@ -147,10 +148,12 @@ import {
   linkTarget,
   linksInUse,
   liveBands,
+  limitEntities,
   chartAxes,
   moveOnChart,
   nudge,
   openTargets,
+  orderLimits,
   pickLink,
   setSource,
   setTarget,
@@ -169,16 +172,20 @@ import {
   BAND_WORDS,
   type BandState,
   type HaState,
+  ISSUE,
   METRIC,
   type Metric,
   type SensorReading,
   type ZoneReading,
+  type ZoneVerdict,
   ago,
   bandState,
   bandsOf,
   fmt,
   healthOf,
   historyMetrics,
+  isProblem,
+  isRed,
   leafOf,
   noLightSensor,
   numberOf,
@@ -187,9 +194,10 @@ import {
   readState,
   sensorsOf,
   zoneReading,
+  zoneVerdict,
 } from "./readings";
 import { onColor } from "./colour";
-import { levelledHeights } from "./heads";
+import { levelledHeights, rowShifts } from "./heads";
 import { PALETTES, styles } from "./styles";
 import {
   KEPT,
@@ -261,6 +269,7 @@ import {
   autoState,
   autosReported,
   chipViews,
+  autoName,
   linkName,
   notHereText,
   parentFailsafeNotice,
@@ -289,9 +298,11 @@ import {
   otherZoneText,
   toggleLink,
 } from "./automations";
+import { type ActChip, type ActContext, type ActDay, type ActWant, dayKey, dayWant, earlierWant } from "./activity";
+import { activityDialog } from "./activity-view";
 import { alertsCard, automationsDialog, failsafeNoticeView, linkPage, parentFailsafeNoticeView } from "./automations-view";
 import { placeOpenDrop } from "./droplist";
-import { LIGHT_LINE, RANGES, type Point, chartGutters, combinedLine, endingNow, entitiesFor, extremes, keptNote, lineColor, niceTicks, periodRuns, sensorLine, tickWords, timeTicks, whenWords, yRange } from "./chart";
+import { LIGHT_LINE, RANGES, type Point, chartGutters, combinedLine, endingNow, entitiesFor, extremes, keptNote, limitSteps, limitsNow, lineColor, niceTicks, sensorLine, stepArea, stepLine, stepRuns, tickWords, timeTicks, whenWords, yRange } from "./chart";
 
 declare const __VERSION__: string;
 
@@ -351,9 +362,16 @@ interface TargetsView {
   zoneId: string;
 }
 
+/* What the Activity dialog has read, a day at a time, newest first. Each day is asked for only when it's wanted: a real
+   Home Assistant takes seconds to read one from its logbook. */
 interface ActivityView {
   kind: "activity";
   zoneId: string;
+  days: ActDay[];
+  status: "" | "loading" | "error";
+  error: string;
+  want: ActWant | null;
+  open: Record<string, boolean>;
 }
 
 /* The page menu's own id among the menus. A zone's id is letters, digits and underscores, so it can't be one. */
@@ -395,6 +413,9 @@ interface HistEntry {
   at: number;
   error: string;
   loading: boolean;
+  /* For a chart that asked for a zone's limits: the setup's revision and that zone's limits and times as they were when
+     asked. A change to any of them is asked for again at once, rather than drawn stale for minutes. */
+  sig?: string;
 }
 const HISTORY_REFRESH_MS = 5 * 60 * 1000;
 const NO_LIGHT_LIMITS = "No light sensor in this zone, so it has no light limits.";
@@ -428,6 +449,7 @@ export class EcApp extends LitElement {
     now: { state: true },
     picked: { state: true },
     linkFilter: { state: true },
+    actChip: { state: true },
     moreOpen: { state: true },
     guide: { state: true },
     modal: { state: true },
@@ -493,6 +515,7 @@ export class EcApp extends LitElement {
     if (w !== this.zoneGridW) {
       this.zoneGridW = w;
       this.levelHeads();
+      this.centreRows();
     }
   });
   private leafBack: { screen: Screen; zoneId: string | null } = { screen: "setup", zoneId: null };
@@ -500,6 +523,12 @@ export class EcApp extends LitElement {
   declare private now: number;
   declare private picked: string | null;
   declare private linkFilter: string;
+  declare private actChip: ActChip;
+  /* An Activity read with no answer by then shows a retry rather than waiting for ever. */
+  activityTimeoutMs = 20_000;
+  /* Numbers each Activity read so an answer for one that has since moved on is dropped. It outlives the dialog: the
+     backend joins two reads of the same day into one, so a read from before a close and reopen still answers. */
+  private actSeq = 0;
   private clock: ReturnType<typeof setInterval> | undefined;
   private layFromGuide = false;
   declare private moreOpen: Set<string>;
@@ -559,6 +588,7 @@ export class EcApp extends LitElement {
     this.now = Date.now();
     this.picked = null;
     this.linkFilter = "all";
+    this.actChip = "all";
     this.moreOpen = new Set();
     this.guide = null;
     this.modal = null;
@@ -649,7 +679,10 @@ export class EcApp extends LitElement {
         if (st) next[e] = st;
         else delete next[e];
       }
+      const helpers = m.type === "init" ? null : limitEntities(this.stored?.zones ?? []);
+      const helperMoved = !helpers || Object.keys(m.states).some((e) => helpers.has(e) && numberOf(this.states[e]) !== numberOf(next[e]));
       [this.states, this.now] = [next, Date.now()];
+      if (helperMoved) this.keepLimitsInOrder();
     }
     if (m.type === "states") this.controlsReported(Object.keys(m.states));
     if (m.type === "states") {
@@ -787,6 +820,27 @@ export class EcApp extends LitElement {
     return r;
   }
 
+  /* A helper moved past a stored Low or High sets it to that limit and stores it, also once at load for values already
+     past. Only a helper's change asks, so a Targets apply that lowers a Min and the Low under it together isn't undone
+     before its helper write reports. One save at a time: helpers often move together, and a second save from the same
+     revision would be refused. While a Targets apply's helper writes are out, a helper that reports first would be
+     judged against helpers still on their old values and undo what was just applied, so it waits for them all. */
+  private ordering = false;
+  private orderAgain = false;
+  private applying = false;
+  private keepLimitsInOrder(): void {
+    if (this.ordering || this.applying) {
+      this.orderAgain = true;
+      return;
+    }
+    if (!this.stored || !orderLimits(this.config, this.states)) return;
+    [this.ordering, this.orderAgain] = [true, false];
+    void this.save((c) => void orderLimits(c, this.states)).finally(() => {
+      this.ordering = false;
+      if (this.orderAgain) this.keepLimitsInOrder();
+    });
+  }
+
   private toast(text: string): void {
     this.toastText = text;
     this.toastLeaving = false;
@@ -863,7 +917,10 @@ export class EcApp extends LitElement {
       this.zoneGridW = 0;
       if (zoneGrid) this.zoneGridRO.observe(zoneGrid);
     }
-    if (zoneGrid) this.levelHeads();
+    if (zoneGrid) {
+      this.levelHeads();
+      this.centreRows();
+    }
     const held = this.draftCount > 0;
     this.classList.toggle("drafting", (this.screen === "setup" && !!(this.leafw || this.sched || this.wiz || this.mapw || this.lay || this.guide || this.linkw)) || this.sortOn);
     this.classList.toggle("typing", this.typing);
@@ -1855,6 +1912,19 @@ export class EcApp extends LitElement {
   /* Environment Control's own record first, so the values after it land on whatever they now come from; then each helper
      holding something different, counting only once HA reports it. With everything in, the step is confirmed. */
   private async applySched(d: SchedDraft): Promise<Result> {
+    this.applying = true;
+    try {
+      return await this.applySchedHeld(d);
+    } finally {
+      this.applying = false;
+      if (this.orderAgain) {
+        this.orderAgain = false;
+        this.keepLimitsInOrder();
+      }
+    }
+  }
+
+  private async applySchedHeld(d: SchedDraft): Promise<Result> {
     const raw = this.raw(d.zoneId), tg = this.ownTgt(d.zoneId), changes = this.schedChangeList(d), z = this.zoneById(d.zoneId), mine = !this.takes(d.zoneId).lights;
     const names: Record<string, string> = { day: "Lights on", night: "Lights off", ...EM_NAME };
     const sends = [
@@ -1965,7 +2035,7 @@ export class EcApp extends LitElement {
       ["Devices", devicesWord],
       ["Targets", "Day and night values kept here"],
       removeRow(z),
-      ["Linked zones", kids.length ? `${andList(kids.map((o) => o.name))} ${kids.length === 1 ? "is" : "are"} unlinked` : ""],
+      ["Linked zone", kids.length ? `${kids[0].name} is unlinked` : ""],
     ];
     this.confirmText = "";
     this.modal = {
@@ -2297,14 +2367,35 @@ export class EcApp extends LitElement {
     return noLightSensor(sensorsOf(this.raw(id)));
   }
 
-  private histWant(id: string, k: Metric, hours: number, buckets: number) {
+  private histWant(id: string, k: Metric, hours: number, buckets: number, limitsOf: string | null = null) {
     const entities = [...new Set(this.envOf(id).flatMap((s) => entitiesFor(s, k)))];
-    return entities.length ? { key: `${hours}|${buckets}|${entities.join(",")}`, entities, hours, buckets } : null;
+    if (!entities.length) return null;
+    const lim = limitsOf ? { zone: limitsOf, metric: k } : null;
+    return { key: `${hours}|${buckets}|${lim ? `${lim.zone}|${k}|` : ""}${entities.join(",")}`, entities, hours, buckets, lim, sig: lim ? this.limitsSig(lim.zone, k) : undefined };
+  }
+
+  private limitsSig(zoneId: string, k: Metric): string {
+    const raw = this.raw(zoneId), live = withLiveLimits(raw, this.states);
+    return JSON.stringify([this.stored?.revision ?? null, bandsOf(live, "day", k), bandsOf(live, "night", k), timesOf(raw, this.states)]);
+  }
+
+  /* Which zone's limits a zone's chart is judged by, and which zone's day and night it follows: its own, or its parent's
+     where it shares that hardware (#91). The backend answers for the zone asked about, so the chart asks for those. */
+  private limitZones(id: string): { targets: string; schedule: string } {
+    const t = this.takes(id), p = t.parent ? String(t.parent.id) : id;
+    return { targets: t.sensor ? p : id, schedule: t.lights ? p : id };
   }
 
   private chartWant(id: string) {
-    const r = RANGES.find((x) => x.hours === this.range) ?? RANGES[1];
-    return this.histWant(id, opensOn(this.noLight(id), this.metric), r.hours, r.buckets);
+    const r = RANGES.find((x) => x.hours === this.range) ?? RANGES[1], k = opensOn(this.noLight(id), this.metric);
+    return this.histWant(id, k, r.hours, r.buckets, k === "light" ? null : this.limitZones(id).targets);
+  }
+
+  /* A zone following another zone's day and night than the one its limits come from asks for that zone's period apart,
+     at the fewest buckets the backend takes, since only its limits are read. */
+  private periodWant(id: string) {
+    const r = RANGES.find((x) => x.hours === this.range) ?? RANGES[1], k = opensOn(this.noLight(id), this.metric), lz = this.limitZones(id);
+    return k === "light" || lz.schedule === lz.targets ? null : this.histWant(id, k, r.hours, 12, lz.schedule);
   }
 
   private lightWant(id: string) {
@@ -2315,15 +2406,15 @@ export class EcApp extends LitElement {
   private fetchWanted(): void {
     if (!this.stored) return;
     const ids = this.screen === "zone" && this.zoneId ? [this.zoneId] : this.screen === "overview" ? this.zones.map((z) => z.id) : [];
-    const wants = ids.flatMap((id) => [this.lightWant(id), this.screen === "zone" ? this.chartWant(id) : null]);
+    const wants = ids.flatMap((id) => [this.lightWant(id), ...(this.screen === "zone" ? [this.chartWant(id), this.periodWant(id)] : [])]);
     for (const w of wants) {
       if (!w) continue;
       const e = this.hist[w.key];
-      if (e && (e.loading || this.now - e.at < HISTORY_REFRESH_MS)) continue;
-      this.hist = { ...this.hist, [w.key]: { h: e?.h ?? null, at: this.now, error: "", loading: true } };
-      void this.ask("history", { entities: w.entities, hours: w.hours, buckets: w.buckets }).then((r) => {
+      if (e && (e.loading || (this.now - e.at < HISTORY_REFRESH_MS && e.sig === w.sig))) continue;
+      this.hist = { ...this.hist, [w.key]: { h: e?.h ?? null, at: this.now, error: "", loading: true, sig: w.sig } };
+      void this.ask("history", { entities: w.entities, hours: w.hours, buckets: w.buckets, ...(w.lim ?? {}) }).then((r) => {
         const h = r.ok && r.history ? r.history : null;
-        this.hist = { ...this.hist, [w.key]: { h: h ?? e?.h ?? null, at: Date.now(), error: h ? "" : (r.error ?? "Home Assistant sent something this panel can't read."), loading: false } };
+        this.hist = { ...this.hist, [w.key]: { h: h ?? e?.h ?? null, at: Date.now(), error: h ? "" : (r.error ?? "Home Assistant sent something this panel can't read."), loading: false, sig: w.sig } };
       });
     }
   }
@@ -2411,7 +2502,9 @@ export class EcApp extends LitElement {
     const raw = this.eff(z.id), judged = this.judged(z), times = this.judged(z, "schedule") ? timesOf(raw, this.states) : null;
     const live = withLiveLimits(raw, this.states);
     const bands = judged && k !== "light" ? { day: bandsOf(live, "day", k), night: bandsOf(live, "night", k) } : null;
-    const limits = bands ? [bands.day, bands.night].flatMap((b) => (b ? [b[0], b[4]].filter((x): x is number => x !== null) : [])) : [];
+    const t0 = rows[0].line[0].t, t1 = rows[0].line[n].t;
+    const lim = this.chartLimits(z, k, rows[0].line, bands, times), steps = limitSteps(lim, t0, t1);
+    const limits = bands ? [bands.day, bands.night, ...steps.map((st) => st.vals)].flatMap((b) => (b ? [b[0], b[4]].filter((x): x is number => x !== null) : [])) : [];
     const [lo, hi] = yRange(rows.map((r) => r.line), k, limits);
     /* Both axes are labelled at round numbers and round clock times, wherever those fall inside the plot. */
     const yt = niceTicks(lo, hi);
@@ -2420,24 +2513,24 @@ export class EcApp extends LitElement {
     const { L, R: Rm, PW } = chartGutters(W, yt.at.map((v) => this.labelWidth(axis(v))));
     this.chartGeom = { W, L, PW, n };
     const X = (i: number) => L + (n ? i / n : 0) * PW, Y = (v: number) => T + (1 - (v - lo) / (hi - lo)) * PH;
-    /* A zone following its switches has no times to shade by; that waits for their recorded history. */
-    const runs = times ? periodRuns(rows[0].line, times.dayAt, times.nightAt) : [];
+    /* Night shading and the bands step on the same moments: each lights on and off, and each change to a limit. */
+    const XT = (t: number) => L + ((t - t0) / (t1 - t0 || 1)) * PW;
     const parts: TemplateResult[] = [];
-    for (const r of runs) {
-      const x = X(r.from), w = X(Math.min(n, r.to + 1)) - x;
-      if (!r.day) parts.push(svg`<rect x=${x} y=${T} width=${w} height=${PH} fill="var(--shade)"></rect>`);
-      const b = bands?.[r.day ? "day" : "night"];
-      if (b) {
-        const [mn, l2, tg, h2, mx] = b.map((v) => v ?? 0);
-        parts.push(svg`<rect x=${x} y=${Y(mx)} width=${w} height=${Math.max(0, Y(mn) - Y(mx))} fill="var(--band)"></rect><rect x=${x} y=${Y(h2)} width=${w} height=${Math.max(0, Y(l2) - Y(h2))} fill="var(--ideal)"></rect>`);
-        if (b[2] !== null) parts.push(svg`<line x1=${x} x2=${x + w} y1=${Y(tg)} y2=${Y(tg)} stroke="var(--muted)" stroke-dasharray="3 3"></line>`);
-      }
+    const nights = stepRuns(steps, XT, (st) => (st.p === "night" ? [0] : null));
+    for (const r of nights) parts.push(svg`<rect x=${r[0].a} y=${T} width=${r[r.length - 1].b - r[0].a} height=${PH} fill="var(--shade)"></rect>`);
+    if (bands) {
+      const pair = (top: number, bottom: number) => (st: { vals: (number | null)[] }) => {
+        const a = st.vals[top], b = st.vals[bottom];
+        return a === null || b === null ? null : [Y(a), Y(b)];
+      };
+      parts.push(svg`<path data-band="range" d=${stepArea(stepRuns(steps, XT, pair(4, 0)))} fill="var(--band)"></path><path data-band="ideal" d=${stepArea(stepRuns(steps, XT, pair(3, 1)))} fill="var(--ideal)"></path>`);
+      const tg = stepLine(stepRuns(steps, XT, (st) => (st.vals[2] === null ? null : [Y(st.vals[2])])));
+      if (tg) parts.push(svg`<path data-band="target" d=${tg} fill="none" stroke="var(--muted)" stroke-dasharray="3 3"></path>`);
     }
     for (const v of yt.at) {
       const y = Y(v);
       parts.push(svg`<line x1=${L} x2=${W - Rm} y1=${y} y2=${y} stroke="var(--line)"></line><text x=${L - 6} y=${y + 4} text-anchor="end">${axis(v)}</text>`);
     }
-    const t0 = rows[0].line[0].t, t1 = rows[0].line[n].t;
     for (const t of n ? timeTicks(t0, t1, R.hours, W < 520) : []) {
       const x = L + ((t - t0) / (t1 - t0)) * PW;
       parts.push(svg`<line x1=${x} x2=${x} y1=${T + PH} y2=${T + PH + 4} stroke="var(--line)"></line><text x=${x} y=${H - 6} text-anchor=${x < L + 18 ? "start" : x > W - Rm - 18 ? "end" : "middle"}>${tickWords(t, R.hours)}</text>`);
@@ -2462,6 +2555,8 @@ export class EcApp extends LitElement {
     const showExtremes = k !== "light";
     const cell = (m: { v: number; t: number } | null) => (m ? html`${fmt(k, m.v)}<span class="sub">${whenWords(m.t, R.hours)}</span>` : "--");
     const note = keptNote(h, R.hours);
+    /* Said only when the record of stored limits starts inside the range drawn: before it they're assumed. */
+    const known = bands && lim.knownFrom !== null && lim.knownFrom > t0 && lim.knownFrom < t1 ? whenWords(Math.round(lim.knownFrom), R.hours) : "";
     return html`<section class="card">
       ${head}
       <div class="chart">
@@ -2502,10 +2597,23 @@ export class EcApp extends LitElement {
       ${note ? html`<p class="chart-note">${note}</p>` : nothing}
       <div class="key">
         ${bands ? html`<span><i style="background:var(--ideal)"></i>Ideal zone</span><span><i style="background:var(--band);outline:1px solid var(--line)"></i>Min to max</span>` : nothing}
-        ${runs.some((r) => !r.day) ? html`<span><i style="background:var(--shade);outline:1px solid var(--line)"></i>Lights off</span>` : nothing}
+        ${nights.length ? html`<span><i style="background:var(--shade);outline:1px solid var(--line)"></i>Lights off</span>` : nothing}
+        ${known ? html`<span class="keyline" id="chart-kf">Limits before ${known} are shown as they were at ${known}.</span>` : nothing}
       </div>
       ${setDefault}
     </section>`;
+  }
+
+  /* The limits as they were over the chart's range, from the history answers: the targets zone's limits, and the period
+     of the zone whose day and night it follows. Until an answer arrives, or where it was dropped, the limits as they are
+     now stand in. A zone whose day and night aren't judged yet draws no period, so no bands, as before. */
+  private chartLimits(z: Zone, k: Metric, points: Point[], bands: { day: (number | null)[] | null; night: (number | null)[] | null } | null, times: { dayAt: number; nightAt: number } | null): Limits {
+    const now = limitsNow(points, bands, times);
+    if (k === "light") return now;
+    const answer = (w: { key: string } | null) => (w ? this.hist[w.key]?.h?.limits : undefined);
+    const a = answer(this.chartWant(z.id)), pw = this.periodWant(z.id), b = pw ? answer(pw) : a;
+    const period = this.judged(z, "schedule") ? (b ?? now).period : now.period;
+    return { day: (a ?? now).day, night: (a ?? now).night, period, knownFrom: a?.knownFrom ?? null };
   }
 
   /* Stored with the zone, so it's the same on every screen the panel is opened on, and reviewed like any other change. */
@@ -2604,8 +2712,19 @@ export class EcApp extends LitElement {
     return bandState(this.bandNow(z, k), this.zoneNow(z.id, k).value, this.judged(z));
   }
 
+  private verdictOf(z: Zone): ZoneVerdict {
+    return zoneVerdict(this.readingsOf(z.id), this.methodOf(z.id), withLiveLimits(this.eff(z.id), this.states), this.periodNow(z), this.judged(z));
+  }
+
+  /* Inside the heading and after the name, so a screen reader meets the name first, but drawn on its left (the
+     stakeholder's call). Not carried by colour alone: the words are its hover text and its name. */
+  private stateDot(z: Zone) {
+    const { state, words } = this.verdictOf(z);
+    return html`<span class="zdot ${state}" role="img" aria-label=${words} title=${words}></span>`;
+  }
+
   private pill(state: BandState) {
-    return html`<span class="pill ${state === "unset" ? "plain" : state}">${BAND_WORDS[state]}</span>`;
+    return html`<span class="pill ${state === "unset" ? "plain" : state === "dead" ? "nodata" : state}">${BAND_WORDS[state]}</span>`;
   }
 
   private ic(name: "thermo" | "drop" | "gauge" | "sun" | "link", color: string) {
@@ -2615,10 +2734,13 @@ export class EcApp extends LitElement {
   private track(z: Zone, k: Metric) {
     const band = this.bandNow(z, k), v = this.zoneNow(z.id, k).value;
     if (!this.judged(z) || !band) return html`<div class="track unset" aria-hidden="true"><span class="bandc"></span></div>`;
-    const [mn, lo, tg, hi, mx] = band.map((x) => x ?? 0), pad = (mx - mn) * 0.35, a = mn - pad, b = mx + pad || 1;
-    const x = (n: number) => Math.min(100, Math.max(0, ((n - a) / (b - a)) * 100));
+    /* Min and Max can be helpers set in HA in either order. The scale runs low to high whichever they are, so a Min above
+       Max, where nothing is ideal and every reading is critical, draws all red instead of mirrored, and an equal pair
+       still has width. */
+    const [mn, lo, tg, hi, mx] = band.map((x) => x ?? 0), pad = (Math.abs(mx - mn) || 1) * 0.35, a = Math.min(mn, mx) - pad, b = Math.max(mn, mx) + pad;
+    const x = (n: number) => Math.min(100, Math.max(0, ((n - a) / (b - a)) * 100)), w = (from: number, to: number) => Math.max(0, x(to) - x(from));
     return html`<div class="track" aria-hidden="true">
-      <span class="bandc"></span><span class="bandr" style="left:${x(mn)}%;width:${x(mx) - x(mn)}%"></span><span class="bandi" style="left:${x(lo)}%;width:${x(hi) - x(lo)}%"></span>
+      <span class="bandc"></span><span class="bandr" style="left:${x(mn)}%;width:${w(mn, mx)}%"></span><span class="bandi" style="left:${x(lo)}%;width:${w(lo, hi)}%"></span>
       ${band[2] === null ? nothing : html`<span class="tick" style="left:${x(tg)}%"></span>`}${v === null ? nothing : html`<span class="dot ${this.stateOf(z, k)}" style="left:${x(v)}%"></span>`}
     </div>`;
   }
@@ -2675,14 +2797,28 @@ export class EcApp extends LitElement {
         <div class="row">${this.addButton("Add a zone")}</div>
       </section>`;
     const METRICS: Metric[] = ["temperature", "humidity", "vpd"];
+    /* The banners list the causes the dots are judged on, so a red dot always has its line under Critical (#191). A
+       problem only a single sensor has names the sensor, worded as the zone's own would be, critical high or low. A
+       reading with no data is listed under Critical with the critical ones, a single sensor's too, since it turns the
+       dot red (#232), and a zone left with no sensors is listed as well. With one sensor the zone's figure is that
+       sensor's, so naming it would only repeat the zone. */
     const issues = this.zones
-      .filter((z) => this.judged(z) && this.readingsOf(z.id).length)
-      .flatMap((z) => METRICS.map((k) => ({ z, k, state: this.stateOf(z, k) })))
-      .filter((x) => !["ok", "unset"].includes(x.state));
+      .filter((z) => this.judged(z))
+      .flatMap((z) => {
+        const many = this.readingsOf(z.id).filter((s) => s.counted).length > 1;
+        const lines = this.verdictOf(z)
+          .causes.filter((c) => isProblem(c.state))
+          .map((c) => ({
+            z,
+            crit: isRed(c.state),
+            text: `${z.name} ${c.sensor && many ? `${c.sensor.name} ` : ""}${METRIC[c.k].short} ${ISSUE[c.state]}`,
+          }));
+        return lines.filter((l, i) => lines.findIndex((m) => m.text === l.text) === i);
+      });
     const group = (list: typeof issues, title: string, cls: string) =>
       list.length
         ? html`<div class="notice ${cls}">
-            <strong>${title}</strong>${list.map((x) => html`<button class="fixlink" @click=${() => this.go("zone", x.z.id)}>${x.z.name} ${METRIC[x.k].short} ${BAND_WORDS[x.state].toLowerCase()} &rsaquo;</button>`)}
+            <strong>${title}</strong>${list.map((x) => html`<button class="fixlink" @click=${() => this.go("zone", x.z.id)}>${x.text} &rsaquo;</button>`)}
           </div>`
         : nothing;
     const judgedAny = this.zones.some((z) => this.judged(z) && this.readingsOf(z.id).length);
@@ -2724,21 +2860,21 @@ export class EcApp extends LitElement {
         : html`<button class="card zone-card" @click=${() => this.go("zone", z.id)}>${tab(z)}${body}</button>`;
     const zoneCard = (z: Zone) => {
       const n = this.readingsOf(z.id).filter((s) => s.counted && s.health === "ok").length, light = this.zoneNow(z.id, "light").value;
-      const parts = [[linkText(shown, z), "zlinked"], [n >= 2 ? `${METHODS[this.methodOf(z.id)]} of ${n} sensors` : "", "zcombined"]].filter(([t]) => t);
+      /* The stakeholder (#189): the link's words are only the link tab's hover text, so a linked card's head carries none. */
+      const parts = [[n >= 2 ? `${METHODS[this.methodOf(z.id)]} of ${n} sensors` : "", "zcombined"]].filter(([t]) => t);
       const note = parts.length
         ? html`<span class="small muted cardnote">${parts.map(([t, c], i) => html`${i ? html`<span aria-hidden="true"> · </span>` : nothing}<span class=${c}>${t}</span>`)}</span>`
         : nothing;
-      const badge = runs[runOf(z)].zones.length > 1 && !parentOf(shown, z) ? html`<span class="pill plain parentbadge">Parent</span>` : nothing;
       return card(z, html`
-        <div class="card-head"><h2>${z.name}</h2>${badge}${note}${stepsLeft(z).length ? html`<span class="pill warn">Not set up</span>` : nothing}${sorting ? cardArrows(z) : nothing}</div>
-        ${z.description ? html`<p class="small muted">${z.description}</p>` : nothing} ${this.periodBlock(z)}
+        <div class="card-head"><h2>${z.name}${this.stateDot(z)}</h2>${note}${stepsLeft(z).length ? html`<span class="pill warn">Not set up</span>` : nothing}${sorting ? cardArrows(z) : nothing}</div>
+        ${this.periodBlock(z)}
         <div class="rows">
           ${METRICS.map(
             (k) => html`<div class="mrow">
               ${this.ic(...EcApp.LOOKS[k])}
               <div><div class="t1">${METRIC[k].label}</div><div class="t2">${fmt(k, this.zoneNow(z.id, k).value)}<span>${METRIC[k].unit}</span></div></div>
               ${this.track(z, k)}
-              <div class="pillcell">${this.pill(this.readingsOf(z.id).length ? this.stateOf(z, k) : "unset")}</div>
+              <div class="pillcell">${this.pill(this.stateOf(z, k))}</div>
             </div>`,
           )}
           ${this.noLight(z.id)
@@ -2765,7 +2901,7 @@ export class EcApp extends LitElement {
     return html`${head}${sorting
         ? nothing
         : issues.length
-          ? html`${group(issues.filter((x) => x.state.startsWith("crit")), "Critical", "critical")}${group(issues.filter((x) => !x.state.startsWith("crit")), "Outside ideal zone", "")}`
+          ? html`${group(issues.filter((x) => x.crit), "Critical", "critical")}${group(issues.filter((x) => !x.crit), "Outside ideal zone", "warn")}`
           : judgedAny
             ? html`<div class="notice calm"><strong>All zones ideal</strong></div>`
             : nothing}
@@ -2781,6 +2917,21 @@ export class EcApp extends LitElement {
     heads.forEach((h, i) => {
       const t = wanted[i];
       if (t !== null) h.style.minHeight = `${t}px`;
+    });
+  }
+
+  /* After levelHeads, whose heights can move the rows below. Cards are moved with a relative offset, so no card's place in
+     the grid changes and the next read starts from where the grid put them. */
+  private centreRows(): void {
+    const grid = this.zoneGrid as HTMLElement | null;
+    if (!grid) return;
+    const items = [...grid.children] as HTMLElement[];
+    for (const it of items) it.style.removeProperty("--rowshift");
+    if (getComputedStyle(grid).gridTemplateColumns.split(" ").length < 2) return;
+    const shifts = rowShifts(grid.getBoundingClientRect(), items.map((it) => it.getBoundingClientRect()));
+    items.forEach((it, i) => {
+      const shift = shifts[i];
+      if (shift !== null) it.style.setProperty("--rowshift", `${shift}px`);
     });
   }
 
@@ -3138,8 +3289,8 @@ export class EcApp extends LitElement {
     const left = stepsLeft(z), L = storedLayout(this.raw(z.id));
     return html`<div class="pagehead">
         <div>
-          <h1>${z.name}</h1>
-          ${z.description ? html`<p class="muted">${z.description}</p>` : nothing}${this.linkLine(z)}
+          ${this.titleWithLink(z)}
+          ${z.description ? html`<p class="muted">${z.description}</p>` : nothing}
           <p class="muted small">${L.w} x ${L.d} m, ${plural(L.units, "unit")}</p>
         </div>
         ${this.zoneMore(z)}
@@ -3169,7 +3320,7 @@ export class EcApp extends LitElement {
       </button>
       <div class="menu drop" id="zmenu-${MORE}" role="menu" data-align="end" ?hidden=${!open}>
         ${item("View targets", () => this.viewTargets(z.id))}
-        ${item("View activity", () => (this.modal = { kind: "activity", zoneId: z.id }))}
+        ${item("View activity", () => this.openActivity(z.id))}
         ${item("View automations", () => this.openAutos(z.id, "alert"))}
       </div>
     </div>`;
@@ -3424,7 +3575,7 @@ export class EcApp extends LitElement {
   private linkedBox(w: Wizard) {
     const kids = w.id ? linkedZones(this.zones, w.id) : [];
     if (kids.length)
-      return html`<p class="small" id="wiz-linked">${zoneList(kids)} ${kids.length === 1 ? "is" : "are"} linked to this zone, so it can't be linked to another.</p>`;
+      return html`<p class="small" id="wiz-linked">Zone: ${kids[0].name} is linked to this zone, so it can't be linked to another.</p>`;
     return html`<div id="wiz-linked">
       <label class="inavg"
         ><input type="checkbox" id="wiz-linkme" .checked=${live(w.linked)} @change=${(e: Event) => {
@@ -3432,11 +3583,40 @@ export class EcApp extends LitElement {
           this.wiz = { ...w, linked: on, parent: on ? w.parent : "" };
         }} />This is a linked zone</label
       >
-      ${w.linked
-        ? this.chips("Linked to", "wiz-parent", parentChoices(this.zones, w.id).map((o) => ({ value: o.id, label: `Zone: ${o.name}` })), w.parent, (v) => (this.wiz = { ...w, parent: v }))
-        : nothing}
+      ${w.linked ? this.parentChips(w) : nothing}
       <p class="small muted">A linked zone is part of the same space as its parent. What it shares with the parent is set in the parent.</p>
     </div>`;
+  }
+
+  /* One to one for now (the stakeholder, #189): a zone that already has a linked zone stays in the list, so the list reads
+     the same each time, but can't be picked. Pressing it opens the dialog that says why, as a refused automation does in
+     Link automations, so it stays reachable and pressable (aria-disabled, not disabled), and the line under the chips
+     stays as its cue. */
+  private parentChips(w: Wizard) {
+    const zones = this.zones, taken = takenParents(zones, w.id), names = taken.map((o) => o.name);
+    const why = !taken.length ? "" : taken.length === 1 ? `Zone: ${oneLinkOnly(names[0])}` : `Zone: ${andList(names)} each already have a linked zone. For now a zone can have only one.`;
+    const refuse = (e: Event, o: Zone) => {
+      e.preventDefault();
+      this.modal = { kind: "guard", title: `Zone: ${o.name}`, text: `Zone: ${oneLinkOnly(o.name)}`, keep: "", go: "OK", only: true, safe: true, action: () => {} };
+    };
+    return html`<fieldset class="chips">
+      <legend>Linked to</legend>
+      <div class="chiprow">
+        ${parentChoices(zones, w.id).map((o) => {
+          const off = taken.includes(o);
+          return html`<label class="chip ${off ? "taken" : ""}"
+            ><input type="radio" name="wiz-parent" .value=${o.id} .checked=${live(w.parent === o.id)} aria-disabled=${off ? "true" : nothing} ?data-wtaken=${off}
+              aria-describedby=${off ? "wiz-parent-why" : nothing} @click=${(e: Event) => off && refuse(e, o)}
+              @change=${(e: Event) => {
+                /* An arrow key can tick it without a click, so the change is undone and says why too. */
+                if (off) ((e.target as HTMLInputElement).checked = false), refuse(e, o);
+                else this.wiz = { ...w, parent: o.id };
+              }} />Zone: ${o.name}</label
+          >`;
+        })}
+      </div>
+      ${why ? html`<p class="small muted" id="wiz-parent-why">${why}</p>` : nothing}
+    </fieldset>`;
   }
 
   /* A step that can't be done yet says why rather than offering a button that does nothing. */
@@ -3918,7 +4098,7 @@ export class EcApp extends LitElement {
         >`;
       body = html`<div class="fields">${this.number("lay-u", "Units", d.units, { min: 1, max: 200, step: 1 }, (v) => this.setLay((x) => typed(x, "units", v)))}</div>
         <div class="row">
-          ${stepper("rows", "Rows")}${stepper("cols", "Columns")}
+          ${stepper("cols", "Columns")}${stepper("rows", "Rows")}
           <button class="btn" ?disabled=${!(d.units >= 1)} @click=${() => this.setLay((x) => ([x.rows, x.cols] = suggestGrid(Math.round(x.units), x.w, x.d)))}>Suggest a grid</button>
         </div>
         ${Number.isFinite(d.w) && d.rows && d.cols ? html`<p class="small muted">Each circle is one unit. Units sit about ${(d.w / d.cols).toFixed(2)} x ${(d.d / d.rows).toFixed(2)} m apart.</p>` : nothing}
@@ -4014,7 +4194,7 @@ export class EcApp extends LitElement {
             <div class="sensor-list">${d.virt.map((v) => opt(v, needs))}</div>`
         : nothing}
       <div class="row">
-        <button class="btn" @click=${() => this.editDevicesFromPlacement()}>Add or edit devices</button>
+        <button class="btn standout" @click=${() => this.editDevicesFromPlacement()}>Add or edit devices</button>
         <span class="small muted">Sensors, devices and virtual devices are added, named and removed in Device identification.</span>
       </div>
       <div class="now"><strong>${prompt}</strong></div>
@@ -4716,6 +4896,64 @@ export class EcApp extends LitElement {
     this.modal = { kind: "targets", zoneId };
   }
 
+  /* Opening it again starts from today. */
+  private openActivity(zoneId: string): void {
+    this.modal = { kind: "activity", zoneId, days: [], status: "", error: "", want: null, open: {} };
+    void this.loadActivity(dayWant(dayKey(Date.now() / 1000)));
+  }
+
+  private actContext(z: Zone): ActContext {
+    const devices = this.stored?.devices ?? [], links = [z, parentOf(this.zones, z)].flatMap((x) => x?.automations ?? []);
+    const str = (v: unknown) => (typeof v === "string" ? v : "");
+    return {
+      device: (entity) => {
+        const d = devices.find((x): x is Record<string, unknown> => typeof x === "object" && x !== null && (x as { entity?: unknown }).entity === entity);
+        return d ? { name: str(d.name), type: str(d.type) } : undefined;
+      },
+      link: (entity, haName) => {
+        const a = links.find((x) => (entity ? x.entity === entity : !!haName && autoName(x.entity, this.states[x.entity]) === haName));
+        return a ? { name: linkName(a, this.states[a.entity]), group: a.group } : undefined;
+      },
+    };
+  }
+
+  private actFocus(selectors: string | string[], preventScroll = false): void {
+    const at = [...[selectors].flat().map((s) => `#act-body ${s}`), "#dlg-title"].map((s) => this.shadowRoot?.querySelector(s) as HTMLElement | null);
+    at.find(Boolean)?.focus({ preventScroll });
+  }
+
+  /* Asks the host for one day, or the rest of one. Only the list redraws, so the heading and chips stay put, and focus
+     that was in the list moves to what took its place: the loading line, then the new day's heading or the first row
+     the rest of a day added, or the retry, or the notice itself when there's nothing to retry. */
+  private async loadActivity(want: ActWant): Promise<void> {
+    const m = this.modal;
+    if (m?.kind !== "activity") return;
+    const seq = ++this.actSeq, inList = () => !!this.shadowRoot?.activeElement?.closest("#act-body");
+    const had = inList();
+    this.modal = { ...m, status: "loading", error: "", want };
+    if (had) void this.updateComplete.then(() => this.actFocus(".act-loading", true));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    /* Giving up forgets the request too, or a host call that never settles leaves one more behind on each Try again. */
+    const req = this.nextReq, answer = this.ask("activity", { zone: m.zoneId, start: want.start, end: want.end });
+    const late = new Promise<Result>((resolve) => (timer = setTimeout(() => { this.waiting.delete(req); resolve({ type: "result", req: -1, ok: false, error: "", code: "timeout" }); }, this.activityTimeoutMs)));
+    const r = await Promise.race([answer, late]);
+    clearTimeout(timer);
+    const now = this.modal;
+    if (now?.kind !== "activity" || this.actSeq !== seq || now.zoneId !== m.zoneId) return;
+    const focused = inList(), p = r.ok ? r.activity : undefined;
+    if (!p) {
+      this.modal = { ...now, status: "error", error: r.code ?? "" };
+      if (focused) void this.updateComplete.then(() => this.actFocus(["[data-aretry]", "#act-error"]));
+      return;
+    }
+    const page = { earliest: p.earliest, more: p.more, nextEnd: p.nextEnd };
+    const days = want.rest
+      ? now.days.map((d) => (d.day === want.day ? { ...d, ...page, fresh: d.entries.length, entries: [...d.entries, ...p.entries] } : d))
+      : [...now.days, { day: want.day, start: want.start, end: want.end, ...page, fresh: 0, entries: p.entries }];
+    this.modal = { ...now, days, status: "", error: "", want: null };
+    if (focused) void this.updateComplete.then(() => this.actFocus(want.rest ? [`[data-day="${want.day}"] [data-fresh]`, `[data-day="${want.day}"] h3`] : `[data-day="${want.day}"] h3`));
+  }
+
   private targetsTable(z: Zone) {
     const raw = this.eff(z.id), b = liveBands(raw, this.states), onHelpers = Object.values(storedLinks(raw)).some(Boolean), dark = this.noLight(z.id);
     const t = this.takes(z.id), from = t.sensor ? String(t.parent?.name ?? "") : "";
@@ -4737,6 +4975,27 @@ export class EcApp extends LitElement {
           ? "Values on your helpers are read from them, so your alerts read the same numbers. Low and High, and anything without a helper, are stored here."
           : "All stored here. They can be linked to your helpers on Targets, day and night."}
       </p>`}`;
+  }
+
+  /* The stakeholder's call (#189): on a zone's page the link is only an icon beside the name, its old line kept as the
+     hover text and the name a screen reader says. Pressing it opens the other end of the link. */
+  private titleWithLink(z: Zone) {
+    const said = linkText(this.zones, z), to = linkedTo(this.zones, z);
+    const name = html`<h1><span class="zname">${z.name}${this.stateDot(z)}</span></h1>`;
+    if (!said || !to) return name;
+    return html`<div class="ztitle">${name}<button class="zlink" aria-label=${said} title=${said} @click=${() => this.openLinked(to.id)}>${icon("link")}</button></div>`;
+  }
+
+  /* The button that was pressed stays on the new page pointing back, so focus goes to the heading, as the mock's does:
+     a screen reader then hears which zone opened, not the same button again. */
+  private openLinked(id: string): void {
+    this.leaveTo("zone", id);
+    void this.updateComplete.then(() => {
+      if (this.screen !== "zone" || this.zoneId !== id || this.modal) return;
+      const h = this.shadowRoot?.querySelector("main h1") as HTMLElement | null;
+      if (h && !h.hasAttribute("tabindex")) h.setAttribute("tabindex", "-1");
+      h?.focus({ preventScroll: true });
+    });
   }
 
   private linkLine(z: Zone) {
@@ -4904,13 +5163,25 @@ export class EcApp extends LitElement {
       const z = this.zoneById(m.zoneId);
       if (!z) return nothing;
       return html`<div class="modal" @click=${(e: Event) => e.target === e.currentTarget && this.closeModal()}>
-        <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlg-title" aria-describedby="dlg-text">
-          <h2 id="dlg-title" tabindex="-1">Activity: ${z.name}</h2>
-          <p class="muted" id="dlg-text">Activity arrives in a release that follows.</p>
-          <div class="dlgfoot">
-            <button class="btn" @click=${() => this.closeModal()}>Close</button>
-          </div>
-        </div>
+        ${activityDialog({
+          zoneName: z.name,
+          ctx: this.actContext(z),
+          nowMs: this.now,
+          chip: this.actChip,
+          days: m.days,
+          status: m.status,
+          error: m.error,
+          want: m.want,
+          open: m.open,
+          onChip: (c) => (this.actChip = c),
+          onToggle: (key) => (this.modal = { ...m, open: { ...m.open, [key]: !m.open[key] } }),
+          onEarlier: () => {
+            const next = earlierWant(m.days[m.days.length - 1]);
+            if (next) void this.loadActivity(next);
+          },
+          onRetry: () => m.want && void this.loadActivity(m.want),
+          onClose: () => this.closeModal(),
+        })}
       </div>`;
     }
     const n = m.changes.length;

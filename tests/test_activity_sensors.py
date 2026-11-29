@@ -295,6 +295,7 @@ async def test_readings_stopping_half_a_second_apart_across_a_slice_edge_are_one
     t0 = await clock.at(0, *_left())
     t_gone = await clock.at(5, *_left("unavailable")[:2])
     await clock.at(0.5, *_left("unavailable")[2:])
+    await async_wait_recording_done(hass)
     # A slice starts between the two halves.
     result = await room(zone="garden", start=t0 - 60, end=t_gone + 0.25 + 4 * 3)
     assert [(e["when"], e["reading"], e["state"]) for e in result["entries"]] == [(t_gone, "all", "stopped")]

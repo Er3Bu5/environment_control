@@ -58,6 +58,8 @@ export interface SensorReading {
   counted: boolean;
   health: Health;
   values: Partial<Record<Metric, number | null>>;
+  /* What it maps, so a reading it was never set up to give isn't taken for a missing one. */
+  reads: Metric[];
   at: string | null;
 }
 
@@ -98,6 +100,7 @@ export function readSensor(s: StoredSensor, states: Record<string, HaState>, now
     counted: s.avg,
     health,
     values: { temperature: t, humidity: h, vpd, light: usable("light") },
+    reads: (["temperature", "humidity", "vpd", "light"] as Metric[]).filter((k) => !!s.entities[k] || (k === "vpd" && !!s.entities.temperature && !!s.entities.humidity)),
     at: ats.length ? ats[ats.length - 1] : null,
   };
 }
@@ -205,3 +208,68 @@ export function bandState(band: (number | null)[] | null, v: number | null, judg
   const [mn, lo, , hi, mx] = band.map((x) => x ?? 0);
   return v < mn ? "critlow" : v > mx ? "crithigh" : v < lo ? "low" : v > hi ? "high" : "ok";
 }
+
+/* The zone's dot is read off the same judgement as its rows' pills, so the two can't disagree, but it also judges each
+   sensor counted in the zone's reading on its own: the stakeholder wants one sensor out of bounds to show even when the
+   zone's combined figure is fine, and a reading that should be there and isn't to keep the zone off green (#191). A
+   missing reading is red like a critical one (#232): the boards report on a timer, so one that has stopped is a board
+   down and the zone is flying blind. The words still tell the two apart. A zone whose targets aren't set, or whose day
+   or night can't be told, isn't judged at all, so it is the only grey. */
+export type ZoneState = "crit" | "dead" | "warn" | "ok" | "unset";
+export const ZONE_WORDS: Record<ZoneState, string> = { crit: "Critical", dead: "No data", warn: "Outside ideal zone", ok: "Ideal", unset: "No targets yet" };
+export const JUDGED = ["temperature", "humidity", "vpd"] as const;
+export type Judged = (typeof JUDGED)[number];
+/* Overview's banner wording for one sensor's problem. */
+export const ISSUE: Partial<Record<BandState, string>> = { low: "low", high: "high", critlow: "critical low", crithigh: "critical high", dead: "no data" };
+const STATE_TEST: Record<"crit" | "dead" | "warn", (x: BandState) => boolean> = {
+  crit: (x) => x === "critlow" || x === "crithigh",
+  dead: (x) => x === "dead",
+  warn: (x) => x === "low" || x === "high",
+};
+const WORST_FIRST = ["crit", "dead", "warn"] as const;
+/* A problem Overview's banners list, and whether it goes under Critical. */
+export const isProblem = (x: BandState) => WORST_FIRST.some((c) => STATE_TEST[c](x));
+export const isRed = (x: BandState) => STATE_TEST.crit(x) || STATE_TEST.dead(x);
+/* A sensor's problem that the zone's combined figure already has, or has worse the same way, is the zone's one problem. */
+const COVERS: Partial<Record<BandState, BandState[]>> = { critlow: ["critlow", "low"], crithigh: ["crithigh", "high"], low: ["low"], high: ["high"], dead: ["dead"] };
+const readingWord = (k: Judged) => (k === "vpd" ? METRIC.vpd.label : METRIC[k].label.toLowerCase());
+const andWords = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
+
+export interface Cause {
+  k: Judged;
+  state: BandState;
+  /* Null for the zone's combined figure. */
+  sensor: SensorReading | null;
+}
+export interface ZoneVerdict {
+  state: ZoneState;
+  words: string;
+  /* The combined figure's state for every judged reading, then each counted sensor's own problem the combined one
+     doesn't already have, in the order Overview's banners list them. */
+  causes: Cause[];
+}
+
+/* limits is the zone's stored limits with live helper values in; period is null when day or night can't be told, and
+   then nothing is judged, as with the pills. */
+export function zoneVerdict(sensors: SensorReading[], method: Method, limits: Record<string, unknown> | undefined, period: "day" | "night" | null, judged: boolean): ZoneVerdict {
+  const band = (k: Judged) => (period ? bandsOf(limits, period, k) : null);
+  const rows = JUDGED.map((k) => ({ k, value: zoneReading(sensors, k, method).value })).map(({ k, value }) => bandState(band(k), value, judged));
+  /* A sensor left out of the zone's reading by choice isn't judged, nor is a reading it doesn't map. */
+  const own = sensors.filter((s) => s.counted).map((s) => ({ s, st: JUDGED.map((k) => (s.reads.includes(k) ? bandState(band(k), s.values[k] ?? null, judged) : null)) }));
+  const causes = JUDGED.flatMap((k, i): Cause[] => [
+    { k, state: rows[i], sensor: null },
+    ...own.flatMap(({ s, st }) => (st[i] && !(COVERS[rows[i]] ?? []).includes(st[i] as BandState) ? [{ k, state: st[i] as BandState, sensor: s }] : [])),
+  ]);
+  const all = [...rows, ...own.flatMap(({ st }) => st.filter((x): x is BandState => x !== null))];
+  const found = WORST_FIRST.find((c) => all.some(STATE_TEST[c]));
+  const state: ZoneState = found ?? (all.every((x) => x === "ok") ? "ok" : "unset");
+  const word = ZONE_WORDS[state];
+  /* The rows already show a cause on the zone's combined figures; one that only a single sensor has would leave the dot unexplained. */
+  if (!found || rows.some(STATE_TEST[found])) return { state, words: word, causes };
+  const parts = own
+    .map(({ s, st }) => ({ s, ks: JUDGED.filter((_, i) => st[i] !== null && STATE_TEST[found](st[i] as BandState)) }))
+    .filter(({ ks }) => ks.length)
+    .map(({ s, ks }) => (found === "dead" && ks.length === judgedReads(s) ? s.name : `${s.name} ${andWords(ks.map(readingWord))}`));
+  return { state, words: `${word}: ${parts.length > 2 ? `${parts.slice(0, 2).join(", ")} and ${parts.length - 2} more` : parts.join(", ")}`, causes };
+}
+const judgedReads = (s: SensorReading) => JUDGED.filter((k) => s.reads.includes(k)).length;

@@ -2,7 +2,7 @@
    automations from Setup, and the one alert repeat helper on Setup. Against the sample room: Garden links 16 alerts, 3 failsafes
    and 4 control automations, and an automation belongs to one zone. */
 import { type Frame, type Page, expect, test } from "@playwright/test";
-import { PAGE, app, dialogFoot, goTo, hostButton, hostDialogOpen, hostDialogText, leaveAsks, moreButton, panelFrame, zoneMenu } from "./helpers";
+import { PAGE, app, dialogFoot, goTo, hostButton, hostDialogOpen, hostDialogText, leaveAsks, moreButton, panelFrame, zoneHeading, zoneMenu } from "./helpers";
 
 type Link = { id: string; entity: string; group: string };
 type Stored = { revision: number; zones: { id: string; name: string; automations?: Link[] }[]; devices: unknown[]; room?: { alertRepeat?: string } };
@@ -107,7 +107,7 @@ test.describe("a zone's Automations dialog", () => {
     await dialogFoot(autos(frame), ["Close"]);
     await autos(frame).getByRole("button", { name: "Close", exact: true }).click();
     await expect(autos(frame)).toHaveCount(0);
-    await expect(heading(frame, "Garden")).toBeVisible();
+    await expect(zoneHeading(frame, "Garden")).toBeVisible();
     await expect(moreButton(frame)).toBeFocused();
     expect(page.url()).toBe(url);
   });
@@ -123,10 +123,10 @@ test.describe("a zone's Automations dialog", () => {
     await zoneMenu(frame, "View automations");
     await back(page);
     await expect(autos(frame)).toHaveCount(0);
-    await expect(heading(frame, "Garden")).toBeVisible();
+    await expect(zoneHeading(frame, "Garden")).toBeVisible();
     /* Back from the zone's page goes to the page before it, not to an Automations page. */
     await back(page);
-    await expect(heading(frame, "Garden")).toHaveCount(0);
+    await expect(zoneHeading(frame, "Garden")).toHaveCount(0);
     await expect(app(frame).getByRole("heading", { name: /^Automations/ })).toHaveCount(0);
   });
 
@@ -468,7 +468,7 @@ test.describe("the alert repeat", () => {
     await expect(guard(frame)).toHaveCount(1);
     await guard(frame).getByRole("button", { name: "Discard and continue" }).click();
     await expect(autos(frame)).toHaveCount(0);
-    await expect(heading(frame, "Garden")).toBeVisible();
+    await expect(zoneHeading(frame, "Garden")).toBeVisible();
     expect(await calls(page)).toEqual([]);
     await zoneMenu(frame, "View automations");
     await typeRepeat(frame, "20");
@@ -727,7 +727,7 @@ test.describe("the back gesture through the Automations views", () => {
     await back(page);
     await guard(frame).getByRole("button", { name: "Discard and continue" }).click();
     await expect(autos(frame)).toHaveCount(0);
-    await expect(heading(frame, "Veg")).toBeVisible();
+    await expect(zoneHeading(frame, "Veg")).toBeVisible();
     await back(page);
     await expect(heading(frame, "Overview")).toBeVisible();
     await goTo(frame, "Setup");

@@ -27,13 +27,16 @@ export interface DropPlace {
 
 const GAP = 4, EDGE = 8;
 
-/* full is the list's whole height, row one row's, width its width once its own limits apply. A long list scrolls inside
-   itself at about 40% of what can be seen, never fewer than four rows where they fit. It opens upwards only where
-   there's less room below than it wants and more above. end lines its right edge up with its control's, as a menu
-   under a button at the end of a row does. */
-export function placeDrop(r: DropRect, v: DropView, list: { full: number; row: number; width: number }, end = false): DropPlace {
-  const below = v.top + v.h - r.bottom - EDGE, above = r.top - v.top - EDGE;
-  const cap = Math.max(v.h * 0.4, list.row * 4 + 10);
+/* full is the list's whole height, row one row's, width its width once its own limits apply. A long list of matches
+   scrolls inside itself at about 40% of what can be seen, never fewer than four rows where they fit, so it doesn't
+   cover the page it's searched from. A menu takes all the room it has (#225): capped like a list of matches, the page
+   menu scrolled on a tall screen with space to spare. It opens upwards only where there's less room below than it
+   wants and more above. end lines its right edge up with its control's, as a menu under a button at the end of a row
+   does. */
+export function placeDrop(r: DropRect, v: DropView, list: { full: number; row: number; width: number }, end = false, menu = false): DropPlace {
+  /* The gap to the control counts against the room too, or a list that fills it ends GAP short of the edge's margin. */
+  const below = v.top + v.h - r.bottom - GAP - EDGE, above = r.top - v.top - GAP - EDGE;
+  const cap = menu ? Infinity : Math.max(v.h * 0.4, list.row * 4 + 10);
   const want = Math.min(list.full, cap);
   const up = below < want && above > below;
   const maxHeight = Math.max(Math.min(want, up ? above : below), Math.min(list.full, list.row + 10));
@@ -68,11 +71,12 @@ export function placeOpenDrop(root: ParentNode, scrolled = false): boolean {
   const r = control?.getBoundingClientRect(), v = dropView();
   if (!r || !r.width || (scrolled && dropControlGone(r, v))) return false;
   /* A menu keeps the width its own style gives it; a list of matches is at least as wide as its box. */
-  if (!list.classList.contains("menu")) list.style.minWidth = `${Math.min(r.width, v.w - 2 * EDGE)}px`;
+  const menu = list.classList.contains("menu");
+  if (!menu) list.style.minWidth = `${Math.min(r.width, v.w - 2 * EDGE)}px`;
   list.style.maxWidth = `${v.w - 2 * EDGE}px`;
   const row = list.querySelector<HTMLElement>("li, button");
   const full = list.scrollHeight + list.offsetHeight - list.clientHeight;
-  const at = placeDrop(r, v, { full, row: row?.offsetHeight ?? 40, width: list.offsetWidth }, list.dataset.align === "end");
+  const at = placeDrop(r, v, { full, row: row?.offsetHeight ?? 40, width: list.offsetWidth }, list.dataset.align === "end", menu);
   list.style.maxHeight = `${at.maxHeight}px`;
   list.style.top = `${at.top}px`;
   list.style.left = `${at.left}px`;

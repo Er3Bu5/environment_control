@@ -98,6 +98,81 @@ test("only the known fields of an Activity answer reach the frame", async ({ pag
   expect(entries.some((e) => e.kind === "secret")).toBe(false);
 });
 
+test("a sensor row reaches the frame with only its own fields, beside the other kinds unchanged", async ({ page }) => {
+  await page.goto(PAGE);
+  const frame = await panelFrame(page);
+  const end = now(), start = end - 24 * HOUR;
+  const stopped = { kind: "sensor", when: end - 300, sensor: "s1", name: "Left", reading: "temperature", state: "stopped",
+    entity: "sensor.left_temperature", extra: "x", cause: { type: "startup", entity: "sensor.left_temperature", name: "x" } };
+  const back = { kind: "sensor", when: end - 200, sensor: "s1", name: "Left", reading: "all", state: "back", since: end - 300, entity_id: "sensor.left_humidity" };
+  const automation = { kind: "automation", when: end - 100, entity: "automation.day_humidity", name: "Day humidity", state: "off", cause: { type: "user", name: "Alex", context_id: "c2" } };
+  const run = { kind: "run", when: end - 90, entity: "automation.day_humidity", name: "Day humidity", trigger: { kind: "time" }, count: 2, first: end - 95, last: end - 90 };
+  const device = { kind: "device", when: end - 60, entity: "switch.garden_heater", name: "Heater", state: "on", cause: { type: "reconnect" } };
+  const odd = { kind: "climate", when: end - 30, sensor: "s1", name: "Left" };
+  await fakeActivity(page, { zone: "garden", start, end, earliest: start, more: false, next_end: null, entries: [stopped, back, automation, run, device, odd] });
+  const answer = await ask(frame, { zone: "garden", start, end });
+  expect(answer.ok).toBe(true);
+  expect(answer.activity!.entries).toEqual([
+    { kind: "sensor", when: end - 300, sensor: "s1", name: "Left", reading: "temperature", state: "stopped", cause: { type: "startup" } },
+    { kind: "sensor", when: end - 200, sensor: "s1", name: "Left", reading: "all", state: "back", since: end - 300 },
+    { kind: "automation", when: end - 100, entity: "automation.day_humidity", name: "Day humidity", state: "off", cause: { type: "user", name: "Alex" } },
+    { kind: "run", when: end - 90, entity: "automation.day_humidity", name: "Day humidity", trigger: { kind: "time" }, count: 2, first: end - 95, last: end - 90 },
+    { kind: "device", when: end - 60, entity: "switch.garden_heater", name: "Heater", state: "on", cause: { type: "reconnect" } },
+  ]);
+});
+
+test("a sensor row's named field with an object or list in it is dropped, not passed to the frame", async ({ page }) => {
+  await page.goto(PAGE);
+  const frame = await panelFrame(page);
+  const end = now(), start = end - 24 * HOUR;
+  const wrong = { kind: "sensor", when: end - 250, sensor: "s1", name: { x: 1 }, reading: ["temperature"], state: "back", since: { t: 1 },
+    cause: { type: { nested: "startup" } } };
+  await fakeActivity(page, { zone: "garden", start, end, earliest: start, more: false, next_end: null, entries: [wrong] });
+  const answer = await ask(frame, { zone: "garden", start, end });
+  expect(answer.ok).toBe(true);
+  expect(answer.activity!.entries).toEqual([{ kind: "sensor", when: end - 250, sensor: "s1", state: "back", cause: {} }]);
+});
+
+test("a climate row reaches the frame with only its own fields, each of the kind the panel words", async ({ page }) => {
+  await page.goto(PAGE);
+  const frame = await panelFrame(page);
+  const end = now(), start = end - 24 * HOUR;
+  const high = { kind: "climate", when: end - 600, metric: "humidity", level: "high", value: 71.25, limit: "high", limit_value: 70, period: "day",
+    entity: "sensor.left_rh", sensors: ["s1"], extra: { x: 1 } };
+  const odd = { kind: "climate", when: end - 500, metric: "temperature", level: "ok", value: 22.5, limit: "target", limit_value: "70", period: "dusk" };
+  await fakeActivity(page, { zone: "garden", start, end, earliest: start, more: false, next_end: null, entries: [high, odd] });
+  const answer = await ask(frame, { zone: "garden", start, end });
+  expect(answer.ok).toBe(true);
+  expect(answer.activity!.entries).toEqual([
+    { kind: "climate", when: end - 600, metric: "humidity", level: "high", value: 71.25, limit: "high", limit_value: 70, period: "day" },
+    { kind: "climate", when: end - 500, metric: "temperature", level: "ok", value: 22.5 },
+  ]);
+});
+
+test("a malformed climate row never reaches the frame", async ({ page }) => {
+  await page.goto(PAGE);
+  const frame = await panelFrame(page);
+  const end = now(), start = end - 24 * HOUR;
+  const good = { kind: "climate", when: end - 600, metric: "vpd", level: "critlow", value: 0.35 };
+  const bad: Record<string, unknown>[] = [
+    { ...good, metric: "light" },
+    { ...good, metric: "<b>vpd</b>" },
+    { ...good, level: "dead" },
+    { ...good, level: ["high"] },
+    { ...good, value: "0.35" },
+    { ...good, value: null },
+    { ...good, value: { v: 1 } },
+    { ...good, when: String(end - 600) },
+    { ...good, when: start - 1 },
+    { ...good, when: end },
+    { kind: "climate", metric: "vpd", level: "critlow", value: 0.35 },
+  ];
+  await fakeActivity(page, { zone: "garden", start, end, earliest: start, more: false, next_end: null, entries: [...bad, good] });
+  const answer = await ask(frame, { zone: "garden", start, end });
+  expect(answer.ok).toBe(true);
+  expect(answer.activity!.entries).toEqual([good]);
+});
+
 test("a busy or slow logbook reaches the frame as its own code, apart from other refusals", async ({ page }) => {
   await page.goto(PAGE);
   const frame = await panelFrame(page);

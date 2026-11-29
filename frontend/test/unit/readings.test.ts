@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type HaState, type StoredSensor, ago, calcVpd, combine, healthOf, historyMetrics, isDay, leafOf, noLightSensor, numberOf, opensOn, readSensor, zoneReading } from "../../src/frame/readings";
+import { type HaState, type Metric, type SensorReading, type StoredSensor, ago, calcVpd, combine, healthOf, historyMetrics, isDay, isProblem, isRed, leafOf, noLightSensor, numberOf, opensOn, readSensor, zoneReading, zoneVerdict } from "../../src/frame/readings";
 
 const NOW = Date.parse("2026-11-10T12:00:00Z");
 const fresh = new Date(NOW - 10_000).toISOString();
@@ -62,10 +62,10 @@ describe("one sensor", () => {
 
 describe("a zone", () => {
   it("combines its counted live sensors by its method, naming the dead and the left out", () => {
-    const a = { id: "a", name: "A", counted: true, health: "ok" as const, values: { temperature: 24 }, at: fresh };
-    const b = { id: "b", name: "B", counted: true, health: "ok" as const, values: { temperature: 26 }, at: fresh };
-    const c = { id: "c", name: "C", counted: true, health: "dead" as const, values: { temperature: null }, at: fresh };
-    const d = { id: "d", name: "D", counted: false, health: "ok" as const, values: { temperature: 30 }, at: fresh };
+    const a = { id: "a", name: "A", counted: true, health: "ok" as const, values: { temperature: 24 }, reads: ["temperature"] as Metric[], at: fresh };
+    const b = { id: "b", name: "B", counted: true, health: "ok" as const, values: { temperature: 26 }, reads: ["temperature"] as Metric[], at: fresh };
+    const c = { id: "c", name: "C", counted: true, health: "dead" as const, values: { temperature: null }, reads: ["temperature"] as Metric[], at: fresh };
+    const d = { id: "d", name: "D", counted: false, health: "ok" as const, values: { temperature: 30 }, reads: ["temperature"] as Metric[], at: fresh };
     const z = zoneReading([a, b, c, d], "temperature", "mean");
     expect(z.value).toBe(25);
     expect([z.used.map((s) => s.id), z.missing.map((s) => s.id), z.notCounted.map((s) => s.id)]).toEqual([["a", "b"], ["c"], ["d"]]);
@@ -112,5 +112,91 @@ describe("a zone with no light sensor has no light reading, which isn't darkness
     expect(historyMetrics(true)).toEqual(["temperature", "humidity", "vpd"]);
     expect(historyMetrics(false)).toEqual(["temperature", "humidity", "vpd", "light"]);
     expect([opensOn(true, "light"), opensOn(true, "vpd"), opensOn(false, "light")]).toEqual(["temperature", "vpd", "light"]);
+  });
+});
+
+describe("a zone's state dot judges every counted sensor as well as the combined figures (#191)", () => {
+  const BANDS = { temperature: [18, 20, 24, 28, 30], humidity: [40, 50, 60, 70, 80], vpd: [0.4, 0.8, 1, 1.2, 1.6] };
+  const LIMITS = { bands: { day: BANDS, night: { ...BANDS, temperature: [12, 14, 16, 18, 20] } } };
+  const ALL: Metric[] = ["temperature", "humidity", "vpd"];
+  const sensor = (name: string, t: number | null, h: number | null, vpd: number | null, over: Partial<SensorReading> = {}): SensorReading => ({
+    id: name, name, counted: true, health: "ok", values: { temperature: t, humidity: h, vpd }, reads: ALL, at: fresh, ...over,
+  });
+  const verdict = (sensors: SensorReading[], period: "day" | "night" | null = "day", judged = true) => zoneVerdict(sensors, "mean", LIMITS, period, judged);
+
+  it("is green when every sensor and every combined figure is ideal", () => {
+    expect(verdict([sensor("Left", 22, 60, 1), sensor("Right", 23, 62, 1.1)])).toMatchObject({ state: "ok", words: "Ideal" });
+  });
+
+  it("is red, naming the sensor, when one sensor is critical while the combined figure is ideal", () => {
+    const v = verdict([sensor("Environment left", 22, 85, 1), sensor("Environment right", 22, 55, 1)]);
+    expect(v.state).toBe("crit");
+    expect(v.words).toBe("Critical: Environment left humidity");
+    expect(v.causes.filter((c) => c.state !== "ok").map((c) => [c.sensor?.name ?? null, c.k, c.state])).toEqual([["Environment left", "humidity", "crithigh"]]);
+  });
+
+  it("names nothing more when the combined figure shows the problem, and lists it once", () => {
+    const v = verdict([sensor("Left", 22, 85, 1), sensor("Right", 22, 83, 1)]);
+    expect(v).toMatchObject({ state: "crit", words: "Critical" });
+    expect(v.causes.filter((c) => c.state !== "ok").map((c) => [c.sensor?.name ?? null, c.k, c.state])).toEqual([[null, "humidity", "crithigh"]]);
+  });
+
+  it("is amber, naming the sensor, when one sensor is outside ideal and nothing is critical", () => {
+    const v = verdict([sensor("Left", 22, 60, 1.3), sensor("Right", 22, 60, 0.9)]);
+    expect(v).toMatchObject({ state: "warn", words: "Outside ideal zone: Left VPD" });
+  });
+
+  it("joins several sensors and counts past two", () => {
+    const hot = (n: string) => sensor(n, 29, 60, 1);
+    expect(verdict([hot("A"), sensor("B", 22, 60, 1.3), sensor("C", 19, 60, 1), sensor("D", 22, 60, 1), sensor("E", 22, 60, 1)]).words).toBe("Outside ideal zone: A temperature, B VPD and 1 more");
+    expect(verdict([sensor("A", 29, 72, 1), sensor("B", 21, 55, 1), sensor("C", 22, 60, 1)]).words).toBe("Outside ideal zone: A temperature and humidity");
+  });
+
+  it("is red, saying no data, when a reading the zone should have is missing and everything else is ideal (#232)", () => {
+    const v = verdict([sensor("Left", 22, 60, 1), sensor("Right", null, null, null, { health: "dead" })]);
+    expect(v).toMatchObject({ state: "dead", words: "No data: Right" });
+    expect(verdict([sensor("Left", 22, 60, 1), sensor("Right", 22, null, null)]).words).toBe("No data: Right humidity and VPD");
+    expect(v.causes.filter((c) => isRed(c.state)).map((c) => [c.sensor?.name ?? null, c.k])).toEqual([["Right", "temperature"], ["Right", "humidity"], ["Right", "vpd"]]);
+  });
+
+  it("is red, saying no data, when a sensor is missing beside a reading outside ideal, where it used to be amber", () => {
+    const v = verdict([sensor("Left", 22, 75, 1), sensor("Right", null, null, null, { health: "dead" })]);
+    expect(v).toMatchObject({ state: "dead", words: "No data: Right" });
+    expect(v.causes.filter((c) => isProblem(c.state) && !isRed(c.state)).map((c) => [c.sensor?.name ?? null, c.k, c.state])).toEqual([[null, "humidity", "high"]]);
+  });
+
+  it("is red, saying no data, when every reading is missing, with the zone's own figures as the causes", () => {
+    const v = verdict([sensor("Left", null, null, null, { health: "dead" }), sensor("Right", null, null, null, { health: "dead" })]);
+    expect(v).toMatchObject({ state: "dead", words: "No data" });
+    expect(v.causes.filter((c) => isProblem(c.state)).map((c) => [c.sensor?.name ?? null, c.k, c.state])).toEqual(ALL.map((k) => [null, k, "dead"]));
+    expect(verdict([], "day", true)).toMatchObject({ state: "dead", words: "No data" });
+  });
+
+  it("is red when a reading is missing and another is critical", () => {
+    expect(verdict([sensor("Left", 31, 60, 1), sensor("Right", null, null, null, { health: "dead" })])).toMatchObject({ state: "crit", words: "Critical" });
+  });
+
+  it("doesn't judge a sensor left out by choice, or a reading a sensor doesn't map", () => {
+    expect(verdict([sensor("Left", 22, 60, 1), sensor("Spare", 35, 95, 2, { counted: false })]).state).toBe("ok");
+    expect(verdict([sensor("Left", 22, 60, 1), sensor("Probe", 22, null, null, { reads: ["temperature"] })]).state).toBe("ok");
+  });
+
+  it("judges against the night's limits at night", () => {
+    const zone = [sensor("Left", 22, 60, 1)];
+    expect(verdict(zone, "day").state).toBe("ok");
+    expect(verdict(zone, "night")).toMatchObject({ state: "crit", words: "Critical" });
+  });
+
+  it("is a ring saying no targets yet whenever it isn't judged, with a reading or without one (#232)", () => {
+    expect(verdict([sensor("Left", 22, 60, 1)], "day", false)).toMatchObject({ state: "unset", words: "No targets yet" });
+    expect(verdict([], "day", false)).toMatchObject({ state: "unset", words: "No targets yet" });
+    expect(verdict([sensor("Left", null, null, null, { health: "dead" })], "day", false)).toMatchObject({ state: "unset", words: "No targets yet" });
+    expect(verdict([], null, true)).toMatchObject({ state: "unset", words: "No targets yet" });
+  });
+
+  it("lists critical and missing readings under Critical and only Low or High outside it", () => {
+    expect((["critlow", "crithigh", "dead"] as const).every((x) => isProblem(x) && isRed(x))).toBe(true);
+    expect((["low", "high"] as const).every((x) => isProblem(x) && !isRed(x))).toBe(true);
+    expect((["ok", "unset"] as const).some((x) => isProblem(x) || isRed(x))).toBe(false);
   });
 });

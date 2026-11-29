@@ -1,6 +1,6 @@
 /* The real built host and frame, mounted on a page that plays Home Assistant with the mock's fake HA. */
 import { type Frame, type Page, expect, test } from "@playwright/test";
-import { PAGE, app, goTo, leaveAsks, panelFrame, serviceCalls } from "./helpers";
+import { PAGE, app, goTo, leaveAsks, panelFrame, serviceCalls, zoneHeading } from "./helpers";
 
 test.describe("the calibration write", () => {
   const LEFT = "number.environment_left_leaf_temperature_offset";
@@ -208,7 +208,7 @@ test.describe("sensor calibration", () => {
     await app(frame).locator(".tile", { hasText: "VPD" }).getByRole("button", { name: "Change" }).click();
     await expect(app(frame).getByRole("heading", { level: 1, name: "Sensor Calibration: Garden", exact: true })).toBeVisible();
     await app(frame).getByRole("button", { name: "Back", exact: true }).click();
-    await expect(app(frame).getByRole("heading", { level: 1, name: "Garden", exact: true })).toBeVisible();
+    await expect(zoneHeading(frame, "Garden")).toBeVisible();
   });
 
   test("a new zone's board asks where its offset is held; linking it saves the link, and a new value then goes to that board", async ({ page }) => {

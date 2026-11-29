@@ -46,6 +46,45 @@ const onStep = (value, min, step) => !(typeof step === "number" && Number.isFini
 const CONTROL_ROLES = ["Dehumidifier", "Humidifier", "Air conditioner", "Heater", "Fan", "Light"];
 /* The ranges the panel draws: the light card's 4 hours and the History card's four. The backend holds the same list. */
 const HISTORY_HOURS = [4, 6, 24, 72, 168];
+/* The readings a zone's limits can be asked for over a range, the backend's reading slots. */
+const READINGS = ["temperature", "humidity", "vpd", "light", "moisture", "ec"];
+/* A history answer's limits are rebuilt from the backend's shape: each limit day and night, and day or night itself, as
+   steps of a time in the range and a value, no more of them than the backend keeps. A limit far past any reading is
+   junk, and anything off this shape drops the limits whole, so the chart falls back to the limits as they are now. */
+const LIMIT_SLOTS = ["min", "low", "target", "high", "max"];
+const LIMIT_STEPS = 200;
+const LIMIT_ABS = 1e6;
+/** @param {any} l @param {unknown} start @param {unknown} end */
+function limitsAnswer(l, start, end) {
+  if (!l || typeof l !== "object" || typeof start !== "number" || typeof end !== "number" || !Number.isFinite(start) || !Number.isFinite(end) || end <= start) return null;
+  /* A second either side, for times the backend rounds. */
+  /** @param {unknown} t */
+  const inRange = (t) => typeof t === "number" && Number.isFinite(t) && t >= start - 1 && t <= end + 1;
+  /** @param {unknown} s @param {(v: unknown) => boolean} ok @returns {[number, unknown][] | null} */
+  const steps = (s, ok) =>
+    Array.isArray(s) && s.length >= 1 && s.length <= LIMIT_STEPS && s.every((x, i) => Array.isArray(x) && x.length === 2 && inRange(x[0]) && (i === 0 || x[0] >= s[i - 1][0]) && ok(x[1]))
+      ? s.map((x) => [x[0], x[1]])
+      : null;
+  /** @param {unknown} v */
+  const value = (v) => v === null || (typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= LIMIT_ABS);
+  /** @type {Record<string, unknown>} */
+  const out = {};
+  for (const p of ["day", "night"]) {
+    const side = l[p];
+    if (!side || typeof side !== "object" || Array.isArray(side)) return null;
+    /** @type {Record<string, unknown>} */
+    const slots = {};
+    for (const s of LIMIT_SLOTS) {
+      const got = steps(side[s], value);
+      if (!got) return null;
+      slots[s] = got;
+    }
+    out[p] = slots;
+  }
+  const period = steps(l.period, (v) => v === null || v === "day" || v === "night");
+  if (!period || !(l.known_from === null || inRange(l.known_from))) return null;
+  return { ...out, period, known_from: l.known_from };
+}
 /* The backend's own limits on a page of Activity: a local day, which is 25 hours across a clock change, of at most 500
    rows. A page may end as far ahead as a day can, because the frame asks for today whole. */
 const ACTIVITY_HOURS = 25;
@@ -61,9 +100,28 @@ const copyTrigger = (t) => copy(t, ["kind", "name"]);
 /** @param {any} e */
 function activityEntry(e) {
   if (e && e.kind === "run") return { ...copy(e, ["kind", "when", "entity", "name", "count", "first", "last"]), trigger: copyTrigger(e.trigger) };
+  if (e && e.kind === "sensor") return { ...copy(e, ["kind", "when", "sensor", "name", "reading", "state", "since"]), ...(e.cause ? { cause: copy(e.cause, ["type"]) } : {}) };
   if (!e || (e.kind !== "device" && e.kind !== "automation")) return null;
   const c = e.cause || {};
   return { ...copy(e, ["kind", "when", "entity", "name", "state"]), cause: { ...copy(c, ["type", "name", "entity"]), ...(c.trigger ? { trigger: copyTrigger(c.trigger) } : {}) } };
+}
+/* A climate row is worded from its metric, level and value, so each is checked against what the panel words and a row
+   that fails is dropped whole, as is one timed outside the page asked for. The limit and period ride along only when
+   they are of the right kind. */
+const CLIMATE_METRICS = ["temperature", "humidity", "vpd"];
+const CLIMATE_LEVELS = ["ok", "low", "high", "critlow", "crithigh"];
+const CLIMATE_LIMITS = ["min", "low", "high", "max"];
+/** @param {unknown} v @returns {v is number} */
+const finiteNumber = (v) => typeof v === "number" && Number.isFinite(v);
+/** @param {any} e @param {number} start @param {number} end */
+function climateEntry(e, start, end) {
+  if (!finiteNumber(e.when) || e.when < start || e.when >= end || !finiteNumber(e.value)) return null;
+  if (!CLIMATE_METRICS.includes(e.metric) || !CLIMATE_LEVELS.includes(e.level)) return null;
+  return {
+    kind: "climate", when: e.when, metric: e.metric, level: e.level, value: e.value,
+    ...(CLIMATE_LIMITS.includes(e.limit) && finiteNumber(e.limit_value) ? { limit: e.limit, limit_value: e.limit_value } : {}),
+    ...(e.period === "day" || e.period === "night" ? { period: e.period } : {}),
+  };
 }
 /* The backend's own limit, checked here too so a frame can't make this element send something huge. */
 const MAX_CONFIG_BYTES = 512 * 1024;
@@ -551,7 +609,8 @@ class EnvironmentControlPanel extends HTMLElement {
     this.reply(m.req, true);
   }
   /* A chart's readings: only a mapped sensor's own readings, over a range the panel draws. The backend checks both again
-     and buckets them, so a week of 10 second readings never reaches the frame. */
+     and buckets them, so a week of 10 second readings never reaches the frame. A chart may also name a zone and a
+     reading, both or neither, for that zone's limits over the same range; those come back only once rebuilt here. */
   /** @param {any} m */
   async history(m) {
     if (!Number.isInteger(m.req)) return;
@@ -561,9 +620,14 @@ class EnvironmentControlPanel extends HTMLElement {
     if (!Array.isArray(m.entities) || !m.entities.length || m.entities.length > 24 || !m.entities.every((/** @type {unknown} */ e) => typeof e === "string" && readings.has(e)))
       return refuse("History is only for the readings of a sensor in a zone.");
     if (!HISTORY_HOURS.includes(m.hours) || !Number.isInteger(m.buckets) || m.buckets < 12 || m.buckets > 1000) return refuse("That isn't a range this panel draws.");
+    const zoned = m.zone !== undefined || m.metric !== undefined;
+    if (zoned && (typeof m.zone !== "string" || !(this.config.zones || []).some((/** @type {any} */ z) => z && z.id === m.zone) || !READINGS.includes(m.metric)))
+      return refuse("That isn't a zone and reading this panel draws.");
     try {
-      const history = await this._hass.connection.sendMessagePromise({ type: "environment_control/history", entities: m.entities, hours: m.hours, buckets: m.buckets });
-      this.post({ type: "result", req: m.req, ok: true, history });
+      const answer = await this._hass.connection.sendMessagePromise({ type: "environment_control/history", entities: m.entities, hours: m.hours, buckets: m.buckets, ...(zoned ? { zone: m.zone, metric: m.metric } : {}) });
+      const { limits, ...history } = answer && typeof answer === "object" ? answer : /** @type {any} */ ({});
+      const checked = zoned ? limitsAnswer(limits, history.start, history.end) : null;
+      this.post({ type: "result", req: m.req, ok: true, history: checked ? { ...history, limits: checked } : history });
     } catch (err) {
       refuse(String((err && /** @type {any} */ (err).message) || err));
     }
@@ -581,7 +645,7 @@ class EnvironmentControlPanel extends HTMLElement {
       return refuse("That isn't a page of Activity this panel draws.");
     try {
       const a = await this._hass.connection.sendMessagePromise({ type: "environment_control/activity", zone: m.zone, start, end });
-      const entries = (a && Array.isArray(a.entries) ? a.entries : []).slice(0, ACTIVITY_ROWS).map(activityEntry).filter(Boolean);
+      const entries = (a && Array.isArray(a.entries) ? a.entries : []).slice(0, ACTIVITY_ROWS).map((/** @type {any} */ e) => (e && e.kind === "climate" ? climateEntry(e, start, end) : activityEntry(e))).filter(Boolean);
       this.post({ type: "result", req: m.req, ok: true, activity: { ...copy(a, ["zone", "start", "end", "earliest", "more", "next_end"]), entries } });
     } catch (err) {
       const code = err && /** @type {any} */ (err).code;

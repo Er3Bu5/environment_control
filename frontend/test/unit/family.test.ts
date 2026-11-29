@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { familyOf, familyOrder, linkText, linkedOrder, linkedZones, moveWords, parentChoices, sameFamily, sensorRefusal, setParent } from "../../src/frame/family";
+import { familyOf, familyOrder, linkText, linkedOrder, linkedTo, linkedZones, moveWords, parentChoices, sameFamily, sensorRefusal, setParent, takenParents } from "../../src/frame/family";
 import { sensorShare } from "../../src/frame/mapping";
 import { copyConfig, readZones } from "../../src/frame/model";
 
@@ -7,17 +7,20 @@ const Z = (id: string, parent?: string) => ({ id, name: id[0].toUpperCase() + id
 const ids = (list: { id: string }[]) => list.map((z) => z.id);
 
 describe("families", () => {
-  const list = [Z("garden"), Z("veg"), Z("nursery", "veg"), Z("seedlings", "veg"), Z("tent")];
+  const list = [Z("garden"), Z("veg"), Z("nursery", "veg"), Z("tent"), Z("seedlings", "tent")];
 
   it("a family is a parent and the zones linked to it, one level deep", () => {
-    expect(ids(familyOf(list, "nursery"))).toEqual(["veg", "nursery", "seedlings"]);
-    expect(ids(familyOf(list, "veg"))).toEqual(["veg", "nursery", "seedlings"]);
+    expect(ids(familyOf(list, "nursery"))).toEqual(["veg", "nursery"]);
+    expect(ids(familyOf(list, "veg"))).toEqual(["veg", "nursery"]);
+    expect(ids(familyOf(list, "seedlings"))).toEqual(["tent", "seedlings"]);
     expect(ids(familyOf(list, "garden"))).toEqual(["garden"]);
     expect(ids(familyOf(list, "gone"))).toEqual([]);
-    expect(sameFamily(list[2], list[3])).toBe(true);
     expect(sameFamily(list[1], list[2])).toBe(true);
+    expect(sameFamily(list[3], list[4])).toBe(true);
+    expect(sameFamily(list[2], list[4])).toBe(false);
     expect(sameFamily(list[0], list[2])).toBe(false);
-    expect(ids(linkedZones(list, "veg"))).toEqual(["nursery", "seedlings"]);
+    expect(ids(linkedZones(list, "veg"))).toEqual(["nursery"]);
+    expect(ids(linkedZones(list, "tent"))).toEqual(["seedlings"]);
     expect(linkedZones(list, "garden")).toEqual([]);
   });
 
@@ -26,15 +29,27 @@ describe("families", () => {
     expect(ids(parentChoices(list, null))).toEqual(["garden", "veg", "tent"]);
   });
 
+  it("one to one (#189): a parent that has a linked zone can't be picked, unless that zone is this one", () => {
+    const one = [Z("garden"), Z("veg"), Z("nursery", "veg"), Z("tent")];
+    expect(ids(takenParents(one, "garden"))).toEqual(["veg"]);
+    expect(ids(takenParents(one, null))).toEqual(["veg"]);
+    expect(takenParents(one, "nursery")).toEqual([]);
+    expect(ids(takenParents(list, "garden"))).toEqual(["veg", "tent"]);
+    /* Two linked to Veg is refused (#231), so neither of them keeps Veg pickable as its own. */
+    const two = [Z("garden"), Z("veg"), Z("nursery", "veg"), Z("seedlings", "veg")];
+    expect(ids(takenParents(two, "nursery"))).toEqual(["veg"]);
+    expect(ids(takenParents(two, "seedlings"))).toEqual(["veg"]);
+  });
+
   it("reads the parent from what's stored, and null when there's none", () => {
-    expect(readZones(list).map((z) => z.parent)).toEqual([null, null, "veg", "veg", null]);
+    expect(readZones(list).map((z) => z.parent)).toEqual([null, null, "veg", null, "tent"]);
   });
 });
 
 describe("familyOrder", () => {
   it("pulls each stray to just after its parent's family, and leaves a contiguous order alone", () => {
     expect(ids(familyOrder([Z("nursery", "veg"), Z("garden"), Z("veg")]))).toEqual(["garden", "veg", "nursery"]);
-    expect(ids(familyOrder([Z("veg"), Z("garden"), Z("nursery", "veg"), Z("tent"), Z("seedlings", "veg")]))).toEqual(["veg", "nursery", "seedlings", "garden", "tent"]);
+    expect(ids(familyOrder([Z("veg"), Z("garden"), Z("nursery", "veg"), Z("tent"), Z("flower"), Z("seedlings", "tent")]))).toEqual(["veg", "nursery", "garden", "tent", "seedlings", "flower"]);
     const fine = [Z("garden"), Z("nursery", "veg"), Z("veg"), Z("tent")];
     expect(ids(familyOrder(fine))).toEqual(["garden", "nursery", "veg", "tent"]);
   });
@@ -47,18 +62,18 @@ describe("familyOrder", () => {
 describe("linking", () => {
   it("moves the zone to the end of its parent's family, and unlinking leaves it where it is with no key", () => {
     const c = copyConfig([Z("garden"), Z("veg"), Z("nursery", "veg"), Z("tent")], []);
-    setParent(c, "garden", "veg");
-    expect(ids(c.zones as { id: string }[])).toEqual(["veg", "nursery", "garden", "tent"]);
-    expect(c.zones[2].parent).toBe("veg");
+    setParent(c, "garden", "tent");
+    expect(ids(c.zones as { id: string }[])).toEqual(["veg", "nursery", "tent", "garden"]);
+    expect(c.zones[3].parent).toBe("tent");
     setParent(c, "garden", "");
-    expect(ids(c.zones as { id: string }[])).toEqual(["veg", "nursery", "garden", "tent"]);
-    expect("parent" in c.zones[2]).toBe(false);
+    expect(ids(c.zones as { id: string }[])).toEqual(["veg", "nursery", "tent", "garden"]);
+    expect("parent" in c.zones[3]).toBe(false);
     expect(ids(linkedOrder([Z("veg"), Z("tent")], Z("new"), "veg"))).toEqual(["veg", "new", "tent"]);
   });
 
   it("the review says when the zone will move, in the mock's words", () => {
-    const list = [Z("garden"), Z("veg"), Z("nursery", "veg")];
-    expect(moveWords(list, list[0], "veg", "Garden")).toBe("Garden moves next to Veg and the zones linked to it on Overview, in the menu and on Setup.");
+    const list = [Z("garden"), Z("veg"), Z("nursery", "veg"), Z("tent")];
+    expect(moveWords(list, list[0], "tent", "Garden")).toBe("Garden moves next to Tent on Overview, in the menu and on Setup.");
     const two = [Z("veg"), Z("garden"), Z("nursery")];
     expect(moveWords(two, two[2], "veg", "Nursery")).toBe("Nursery moves next to Veg on Overview, in the menu and on Setup.");
     /* Already where linking puts it, or already linked to that parent: nothing moves, so nothing is said. */
@@ -72,14 +87,14 @@ describe("sharing a sensor", () => {
     copyConfig(zones.map((z) => ({ ...z, sensors: holders.includes(z.id as string) ? [{ id: "board1" }] : [] })), []);
 
   it("inside a family it's asked about as before", () => {
-    const zones = [Z("garden"), Z("veg"), Z("nursery", "veg"), Z("seedlings", "veg")];
+    const zones = [Z("garden"), Z("veg"), Z("nursery", "veg"), Z("tent"), Z("seedlings", "tent")];
     expect(sensorShare(withSensor(zones, ["veg"]), "nursery", "board1")).toEqual({ others: ["Veg"], refusal: "" });
     expect(sensorShare(withSensor(zones, ["nursery"]), "veg", "board1")).toEqual({ others: ["Nursery"], refusal: "" });
-    expect(sensorShare(withSensor(zones, ["veg", "nursery"]), "seedlings", "board1")).toEqual({ others: ["Veg", "Nursery"], refusal: "" });
+    expect(sensorShare(withSensor(zones, ["tent"]), "seedlings", "board1")).toEqual({ others: ["Tent"], refusal: "" });
   });
 
   it("outside a family it's refused, in the stakeholder's words", () => {
-    const zones = [Z("garden"), Z("veg"), Z("nursery", "veg")];
+    const zones = [Z("garden"), Z("veg"), Z("nursery")];
     expect(sensorShare(withSensor(zones, ["veg"]), "garden", "board1").refusal).toBe(
       "This sensor is already associated to Zone: Veg. If you want a duplicate here, this zone must be linked to Veg. This can be done in the Zone details section of Setup.",
     );
@@ -88,15 +103,19 @@ describe("sharing a sensor", () => {
     );
   });
 
+  it("doesn't suggest linking to a zone that already has a linked zone (#189)", () => {
+    const zones = [Z("garden"), Z("veg"), Z("nursery", "veg")];
+    const said = "Veg already has a linked zone. For now a zone can have only one.";
+    expect(sensorShare(withSensor(zones, ["veg"]), "garden", "board1").refusal).toBe(`This sensor is already associated to Zone: Veg. ${said}`);
+    expect(sensorShare(withSensor(zones, ["veg", "nursery"]), "garden", "board1").refusal).toBe(`This sensor is already associated to Zones: Veg, Nursery. ${said}`);
+  });
+
   it("says why when linking to the holder couldn't work either", () => {
     const zones = [Z("garden"), Z("veg"), Z("nursery", "veg"), Z("tent", "garden")];
     expect(sensorRefusal(zones, "veg", ["garden"])).toBe("This sensor is already associated to Zone: Garden. Zone: Nursery is linked to this zone, so it can't be linked to another.");
     expect(sensorRefusal(zones, "nursery", ["garden"])).toBe("This sensor is already associated to Zone: Garden. This zone is already linked to Zone: Veg, and a zone is linked to one other zone only.");
     expect(sensorRefusal([Z("veg"), Z("garden"), Z("tent", "garden")], "veg", ["tent"])).toBe(
       "This sensor is already associated to Zone: Tent. Tent is itself linked to Zone: Garden, so it can't be this zone's parent.",
-    );
-    expect(sensorRefusal([...zones, Z("seedlings", "veg")], "veg", ["garden"])).toBe(
-      "This sensor is already associated to Zone: Garden. Zone: Nursery and Seedlings are linked to this zone, so it can't be linked to another.",
     );
   });
 });
@@ -109,12 +128,11 @@ describe("linkText", () => {
     expect(linkText(zones, zones[1])).toBe("Zone: Nursery is linked to this zone");
   });
 
-  it("says Zone: once for two or three linked zones, then the bare names", () => {
-    const two = [...zones, { id: "seedlings", name: "Seedlings", parent: "veg" }];
-    expect(linkText(two, two[1])).toBe("Zone: Nursery and Seedlings are linked to this zone");
-    const three = [...two, { id: "clones", name: "Clones", parent: "veg" }];
-    expect(linkText(three, three[1])).toBe("Zone: Nursery, Seedlings and Clones are linked to this zone");
-    expect(linkText(three, three[2])).toBe("Linked to Zone: Veg");
+  it("names the other end of the link, which the page's icon opens", () => {
+    expect(linkedTo(zones, zones[2])?.id).toBe("veg");
+    expect(linkedTo(zones, zones[1])?.id).toBe("nursery");
+    expect(linkedTo(zones, zones[0])).toBeNull();
+    expect(linkedTo(zones, zones[3])).toBeNull();
   });
 
   it("says nothing for a zone on its own, or one linked to a zone that's gone", () => {
