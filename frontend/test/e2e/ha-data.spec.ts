@@ -95,7 +95,9 @@ test.describe("talking to HA", () => {
     await zoneMenu(frame, "View activity");
     const dialog = app(frame).getByRole("dialog");
     await expect(dialog.getByRole("heading", { name: "Activity: Garden", exact: true })).toBeVisible();
-    await expect(dialog).toContainText("Activity arrives in a release that follows.");
+    /* The placeholder is gone: it holds the day's activity under its chips (activity-dialog.spec.ts reads it through). */
+    await expect(dialog).not.toContainText("Activity arrives in a release that follows.");
+    await expect(dialog.getByRole("group", { name: "Activity type" })).toBeVisible();
     await expect(dialog.locator(".dlgfoot").getByRole("button")).toHaveText(["Close"]);
     await dialog.getByRole("button", { name: "Close" }).click();
     await expect(dialog).toHaveCount(0);
