@@ -2714,7 +2714,7 @@ export class EcApp extends LitElement {
       </section>`;
     const METRICS: Metric[] = ["temperature", "humidity", "vpd"];
     /* The banners list the causes the dots are judged on, so a red dot always has its line under Critical (#191). A
-       problem on the zone's combined figure reads as it always has; one only a single sensor has names the sensor. A
+       problem only a single sensor has names the sensor, worded as the zone's own would be, critical high or low. A
        reading with no data is listed only for the combined figure, and with one sensor the zone's figure is that
        sensor's, so naming it would only repeat the zone. */
     const issues = this.zones
@@ -2726,9 +2726,7 @@ export class EcApp extends LitElement {
           .map((c) => ({
             z,
             crit: isCrit(c.state),
-            text: c.sensor
-              ? `${z.name} ${many ? `${c.sensor.name} ` : ""}${METRIC[c.k].short} ${ISSUE[c.state]}`
-              : `${z.name} ${METRIC[c.k].short} ${BAND_WORDS[c.state].toLowerCase()}`,
+            text: `${z.name} ${c.sensor && many ? `${c.sensor.name} ` : ""}${METRIC[c.k].short} ${ISSUE[c.state]}`,
           }));
         return lines.filter((l, i) => lines.findIndex((m) => m.text === l.text) === i);
       });

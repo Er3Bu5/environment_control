@@ -186,7 +186,7 @@ test.describe("state dot", () => {
 
   const entries = (frame: Frame, title: string) => app(frame).locator(".notice", { has: frame.locator("strong", { hasText: new RegExp(`^${title}$`) }) }).locator(".fixlink");
 
-  test("Overview's banners list one sensor's problem with its name, and a combined one once, as before", async ({ page }) => {
+  test("Overview's banners list one sensor's problem with its name, and a combined one once", async ({ page }) => {
     const frame = await fourZones(page, { g_right: [22, 75, 1] });
     await goTo(frame, "Overview");
     /* Garden's average humidity (80) is High and Environment left alone is critical, while Environment right's High is the
@@ -200,7 +200,7 @@ test.describe("state dot", () => {
   test("a problem every sensor shares with the combined figure is listed once, as the zone's", async ({ page }) => {
     const frame = await fourZones(page, { g_left: [22, 85, 1], g_right: [22, 83, 1] });
     await goTo(frame, "Overview");
-    await expect(entries(frame, "Critical")).toHaveText(["Garden RH critical ›"]);
+    await expect(entries(frame, "Critical")).toHaveText(["Garden RH critical high ›"]);
     await expect(card(frame, "Garden").locator(".zdot")).toHaveAttribute("title", "Critical");
   });
 
