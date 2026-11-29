@@ -43,6 +43,11 @@ body { display: block; min-height: 100vh; background: var(--bg); color: var(--fg
   .pagehead { display: grid; grid-template-columns: minmax(44px, 1fr) minmax(0, auto) minmax(max-content, 1fr); align-items: end; gap: 8px; }
   .pagehead > div { grid-column: 2; grid-row: 1; min-width: 0; }
   .pagehead > .zmenu { grid-column: 3; grid-row: 1; justify-self: end; }
+  .ztitle { position: relative; display: inline-block; max-width: 100%; padding-inline: 40px; box-sizing: border-box; }
+  .zlink { position: absolute; right: 0; top: 1px; width: 32px; height: 32px; padding: 0; border-radius: 16px; display: flex; align-items: center; justify-content: center; background: var(--card); border: 2px solid var(--line); color: var(--fg); }
+  .zlink svg { width: 16px; height: 16px; fill: currentColor; }
+  .zlink:hover { border-color: var(--primary); }
+  .zlink:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
   /* Overview's Sort sits where a zone's More button does, as tall as it. */
   .pagehead > .headbtn { grid-column: 3; grid-row: 1; justify-self: end; height: 34px; }
 
@@ -88,8 +93,6 @@ body { display: block; min-height: 100vh; background: var(--bg); color: var(--fg
   /* Offset by half the seam: the cards overlap by its whole width, so a card's inner edge is the seam's far side. */
   .linktab.after { bottom: calc(var(--seam) / -2); transform: translate(-50%, 50%); }
   .linktab.before { top: calc(var(--seam) / -2); transform: translate(-50%, -50%); }
-  /* Beside the name, not pushed to the far side with the rest of the heading. */
-  .parentbadge { color: var(--fg); margin-right: auto; }
   /* The linked line and the combine note share the name's line, so they push nothing down and the tracks of every card in a row start level. Too long for it, the note wraps under the name rather than squeezing it. */
   .card-head h2 { min-width: 0; overflow-wrap: anywhere; align-self: baseline; }
   /* Given a row's height by levelHeads, the head keeps its name at the top rather than floating in the middle. */
@@ -104,8 +107,8 @@ body { display: block; min-height: 100vh; background: var(--bg); color: var(--fg
   .zdot.dead, .zdot.unset { background: none; border: 2px solid var(--dead); }
   /* On a zone's own page the dot hangs in padding as wide on the name's right as on its left, so the name stays centred
      where it was, and anything else that keeps it centred the same way can sit beside it without moving it. */
-  .ztitle { display: inline-block; position: relative; padding-inline: .85em; }
-  .ztitle > .zdot { position: absolute; left: 0; top: 50%; transform: translateY(-50%); }
+  .zname { display: inline-block; position: relative; padding-inline: .85em; }
+  .zname > .zdot { position: absolute; left: 0; top: 50%; transform: translateY(-50%); }
   .cardnote { margin-left: auto; text-align: right; min-width: 0; align-self: baseline; }
   /* While sorting, the family's own arrows sit on a strip joined to the top of its cards. */
   .fambar { display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 12px; background: var(--tile); border: 1px solid var(--line); border-bottom: 0; border-radius: 12px 12px 0 0; }
@@ -266,6 +269,7 @@ body { display: block; min-height: 100vh; background: var(--bg); color: var(--fg
   .chip { position: relative; }
   .chip input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
   .chip input:disabled { cursor: not-allowed; }
+  .chip.taken { opacity: var(--ro-dim); }
   .chip:has(input:checked) { border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary); font-weight: 500; }
   .chip:has(input:focus-visible) { outline: 2px solid var(--primary); outline-offset: 2px; }
   /* A chip that is one of several ticked says so with a tick, so it doesn't read as the one choice of a set. The tick
@@ -276,8 +280,9 @@ body { display: block; min-height: 100vh; background: var(--bg); color: var(--fg
   button.chip { color: var(--fg); }
   button.chip[aria-pressed="true"] { border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary); font-weight: 500; }
   button.chip[aria-pressed="true"]::before { content: "✓" / ""; margin-right: 5px; font-size: 12px; }
-  /* Unavailable, yet still a button: tapping it says why it can't be picked. */
-  .pickrow[aria-disabled="true"] { cursor: help; }
+  /* Unavailable, yet still a button: tapping it says why it can't be picked. Every refused choice shows the same
+     pointer, the parent Zone details won't take as much as the automation another zone has (#189). */
+  .chip input[data-wtaken], .pickrow[aria-disabled="true"] { cursor: not-allowed; }
   .pickrow[aria-disabled="true"] .pick-text, .pickrow[aria-disabled="true"] .pill { opacity: .6; }
   .pickrow[aria-disabled="true"] .tick { border-style: dashed; }
   .linkopts { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 10px; }
@@ -802,7 +807,6 @@ function notHere(el) {
   ui.guard = { title: el.dataset.rotitle, text: NOT_HERE[el.dataset.roctl](p), ok: "OK" };
   renderModal();
 }
-const zoneList = (list) => (list.length ? `Zone: ${andList(list.map((o) => o.name))}` : "");
 /* The one rule: a linked zone that shares hardware with its parent is the same space for what that hardware measures or
    does, so the parent's settings for it apply. Any environment sensor brings the targets, any light the day and night.
    A zone sees another's settings only through this link. */
@@ -844,19 +848,31 @@ function familyRuns(list) {
 }
 /* Bare names in a sentence read as one does, "Garden, Nursery and Veg"; a labelled list keeps its commas (#115). */
 const andList = (xs) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
+/* One wording wherever a zone with a linked zone is refused as a parent, so Zone details and a shared sensor agree. */
+const oneLinkOnly = (name) => `${name} already has a linked zone. For now a zone can have only one.`;
 function sensorRefusal(z, holders) {
   if (!holders.length || new Set([z, ...holders].map(familyRoot)).size === 1) return "";
   const target = holders.length === 1 ? holders[0] : zoneById(familyRoot(holders[0])) || holders[0], where = `${holders.length > 1 ? "Zones" : "Zone"}: ${holders.map((o) => o.name).join(", ")}`;
   const said = `This sensor is already associated to ${where}.`, kids = linkedZones(z), p = parentOf(z), tp = parentOf(target);
-  if (kids.length) return `${said} ${zoneList(kids)} ${kids.length === 1 ? "is" : "are"} linked to this zone, so it can't be linked to another.`;
+  if (kids.length) return `${said} Zone: ${kids[0].name} is linked to this zone, so it can't be linked to another.`;
   if (p) return `${said} This zone is already linked to Zone: ${p.name}, and a zone is linked to one other zone only.`;
   if (tp) return `${said} ${target.name} is itself linked to Zone: ${tp.name}, so it can't be this zone's parent.`;
+  if (linkedZones(target).length) return `${said} ${oneLinkOnly(target.name)}`;
   return `${said} If you want a duplicate here, this zone must be linked to ${target.name}. This can be done in the Zone details section of Setup.`;
 }
 function linkText(z) {
   const p = parentOf(z), kids = linkedZones(z);
   if (p) return `Linked to Zone: ${p.name}`;
-  return kids.length ? `${zoneList(kids)} ${kids.length === 1 ? "is" : "are"} linked to this zone` : "";
+  return kids.length ? `Zone: ${kids[0].name} is linked to this zone` : "";
+}
+/* The stakeholder's call (#189): on a zone's page the link is only an icon beside the name, its old line kept as the
+   hover text and the name a screen reader says. Pressing it goes to the other end of the link. The gap is reserved on
+   both sides of the name, so the name stays centred and a long one wraps before it reaches the icon. */
+function titleWithLink(z) {
+  const t = linkText(z), to = parentOf(z) || linkedZones(z)[0];
+  const name = `<h1><span class="zname">${esc(z.name)}${stateDot(z)}</span></h1>`;
+  if (!t) return name;
+  return `<div class="ztitle">${name}<button class="zlink" data-go="zone" data-zone="${to.id}" data-gohead aria-label="${esc(t)}" title="${esc(t)}">${icon("link")}</button></div>`;
 }
 function linkLine(z, cls = "small muted") {
   const t = linkText(z);
@@ -1034,14 +1050,14 @@ function renderOverview() {
     const said = `Zone: ${z.name} is linked to Zone: ${p.name}`;
     return `<span class="linktab ${r.zones.indexOf(z) < r.zones.indexOf(p) ? "after" : "before"}" role="img" aria-label="${esc(said)}" title="${esc(said)}">${icon("link")}</span>`;
   };
-  const parentBadge = (z) => (runs[runOf(z)].zones.length > 1 && !parentOf(z) ? '<span class="pill plain parentbadge">Parent</span>' : "");
   const cardNote = (z) => {
-    const parts = [[linkText(z), "zlinked"], [combinedNote(z), "zcombined"]].filter(([t]) => t);
+    /* The stakeholder (#189): the link's words are only the link tab's hover text, so a linked card's head carries none. */
+    const parts = [[combinedNote(z), "zcombined"]].filter(([t]) => t);
     return parts.length ? `<span class="small muted cardnote">${parts.map(([t, c]) => `<span class="${c}">${esc(t)}</span>`).join('<span aria-hidden="true"> · </span>')}</span>` : "";
   };
   const card = (z) => {
     const ds = devices.filter((d) => d.ctl && d.zones.includes(z.id)), on = ds.filter((d) => d.on).length;
-    return `${a ? `<div class="card zone-card sorting" data-sortcard="${z.id}">` : `<button class="card zone-card" data-go="zone" data-zone="${z.id}">`}${tab(z)}<div class="card-head"><h2>${esc(z.name)}${stateDot(z)}</h2>${parentBadge(z)}${cardNote(z)}${setupLeft(z).length ? '<span class="pill warn">Not set up</span>' : ""}${a ? cardArrows(z) : ""}</div>${z.description ? `<p class="small muted">${esc(z.description)}</p>` : ""}
+    return `${a ? `<div class="card zone-card sorting" data-sortcard="${z.id}">` : `<button class="card zone-card" data-go="zone" data-zone="${z.id}">`}${tab(z)}<div class="card-head"><h2>${esc(z.name)}${stateDot(z)}</h2>${cardNote(z)}${setupLeft(z).length ? '<span class="pill warn">Not set up</span>' : ""}${a ? cardArrows(z) : ""}</div>${z.description ? `<p class="small muted">${esc(z.description)}</p>` : ""}
       ${periodBlock(z, false)}
       <div class="rows">${["temperature", "humidity", "vpd"].map((k) => `<div class="mrow">${ic(M[k].icon, `var(${M[k].c})`)}<div><div class="t1">${M[k].label}</div><div class="t2">${fmt(k, z.now[k])}<span>${M[k].unit}</span></div></div>${track(z, k)}<div class="pillcell">${statePill(bandState(z, k))}</div></div>`).join("")}
         ${noLight(z) ? "" : `<div class="mrow">${ic(M.light.icon, `var(${M.light.c})`)}<div><div class="t1">${M.light.label}</div><div class="t2">${fmt("light", z.now.light)}<span>${M.light.unit}</span></div></div>${lightSpark(z)}</div>`}</div>
@@ -1714,7 +1730,7 @@ function renderZone() {
   const unfinished = left.length ? `<button class="notice fix" data-guide="${z.id}"><span>Not set up yet. Still to confirm: ${esc(left.map(([, title]) => title).join(", "))}.</span><span class="fixgo">Continue setup &rsaquo;</span></button>` : "";
   /* Since #33: History, then the map and Controls. The targets and Activity moved behind the menu in the heading. The map's
      card is Zone map here and Device placement only in Setup, where it's the step that puts things on it. */
-  return `<div class="wrap"><div class="pagehead"><div><h1><span class="ztitle">${esc(z.name)}${stateDot(z)}</span></h1>${z.description ? `<p class="muted zdesc">${esc(z.description)}</p>` : ""}${linkLine(z)}<p class="muted small">${z.layout.w} x ${z.layout.d} m, ${plural(z.layout.units, "unit")}</p></div>${zoneMore(z)}</div>
+  return `<div class="wrap"><div class="pagehead"><div>${titleWithLink(z)}${z.description ? `<p class="muted zdesc">${esc(z.description)}</p>` : ""}<p class="muted small">${z.layout.w} x ${z.layout.d} m, ${plural(z.layout.units, "unit")}</p></div>${zoneMore(z)}</div>
     ${unfinished}<div class="autonotes" id="z-autonotes">${autosNotice(z)}${parentFailsafeNotice(z)}</div>${periodBlock(z)}
     <div class="tiles">${["temperature", "humidity", "vpd"].map((k) => tile(z, k)).join("")}${lightCards(z)}</div>
     <section class="card"><div class="card-head"><h2>History</h2><div class="row segs">${segChips("data-metric", ui.metric, metricsOf(z).map((k) => [k, M[k].short]), "Metric")}${segChips("data-range", ui.range, RANGES, "Range")}</div></div>
@@ -3577,7 +3593,7 @@ function removeRows(z) {
     ["Targets", z.linked ? "Its Low and High. Your helpers stay as they are" : "Day and night values"], ["Day and night", zonePeriod(z)],
     ["Leaf temperature offset kept here", offsets.map((s) => s.name).join(", ")], ["Virtual devices", virtualOf(z).map((v) => v.name).join(", ")],
     ["Automations", autosOf(z).length ? `${autosOf(z).length} unlinked. They keep running in Home Assistant` : ""],
-    ["Linked zones", linkedZones(z).length ? `${andList(linkedZones(z).map((o) => o.name))} ${linkedZones(z).length === 1 ? "is" : "are"} unlinked` : ""]].filter(([, text]) => text);
+    ["Linked zone", linkedZones(z).length ? `${linkedZones(z)[0].name} is unlinked` : ""]].filter(([, text]) => text);
 }
 function askRemoveZone(id) {
   const z = zoneById(id);
@@ -3599,11 +3615,22 @@ async function removeZone(id) {
 /* One level only: a zone that's linked can't be a parent, and a zone with zones linked to it can't be given one. */
 const parentChoices = (w) => zones.filter((o) => o.id !== w.id && !o.parent);
 const parentWords = (id) => (id && zoneById(id) ? `Zone: ${zoneById(id).name}` : "Not linked");
+/* One to one for now (the stakeholder, #189): a zone that already has a linked zone stays in the list, so the list reads
+   the same each time, but can't be picked: pressing it opens the dialog that says why, as a refused automation does in
+   Link automations, so it stays reachable and pressable (aria-disabled, not disabled), and the line stays as its cue. The zone's own saved parent always stays pickable, so opening
+   Zone details never takes away a link that's already stored. */
+function parentChips(w) {
+  const saved = w.id && zoneById(w.id) ? zoneById(w.id).parent : "", all = parentChoices(w);
+  const taken = all.filter((o) => o.id !== saved && linkedZones(o).some((k) => k.id !== w.id)), names = taken.map((o) => o.name);
+  const why = !taken.length ? "" : taken.length === 1 ? `Zone: ${oneLinkOnly(names[0])}` : `Zone: ${andList(names)} each already have a linked zone. For now a zone can have only one.`;
+  const chip = (o) => { const off = taken.includes(o); return `<label class="chip${off ? " taken" : ""}"><input type="radio" name="wiz-parent" data-wparent="${esc(o.id)}" value="${esc(o.id)}"${String(w.parent) === o.id ? " checked" : ""}${off ? ' aria-disabled="true" data-wtaken aria-describedby="wiz-parent-why"' : ""}>Zone: ${esc(o.name)}</label>`; };
+  return `<fieldset class="chips"><legend>Linked to</legend><div class="chiprow">${all.map(chip).join("")}</div>${why ? `<p class="small muted" id="wiz-parent-why">${esc(why)}</p>` : ""}</fieldset>`;
+}
 function linkedToBox(w) {
   const kids = w.id ? linkedZones(zoneById(w.id)) : [];
-  if (kids.length) return `<p class="small" id="wiz-linked">${esc(zoneList(kids))} ${kids.length === 1 ? "is" : "are"} linked to this zone, so it can't be linked to another.</p>`;
+  if (kids.length) return `<p class="small" id="wiz-linked">Zone: ${esc(kids[0].name)} is linked to this zone, so it can't be linked to another.</p>`;
   return `<div id="wiz-linked" tabindex="-1"><label class="inavg"><input type="checkbox" id="wiz-linkme" data-wlink${w.linkTick ? " checked" : ""}>This is a linked zone</label>
-    ${w.linkTick ? chips("Linked to", "wiz-parent", parentChoices(w).map((o) => [o.id, `Zone: ${o.name}`]), w.parent, "data-wparent") : ""}
+    ${w.linkTick ? parentChips(w) : ""}
     <p class="small muted">A linked zone is part of the same space as its parent. What it shares with the parent is set in the parent.</p></div>`;
 }
 /* Ticked, a linked zone needs its parent before it can go on. */
@@ -3839,8 +3866,7 @@ function moveWords(w, z) {
   if (!p) return "";
   const me = z || { id: "", parent: w.parent }, before = z ? zones : [...zones, me], after = linkedOrder(before, me, p.id);
   if (before.every((o, i) => o === after[i])) return "";
-  const others = linkedZones(p).filter((o) => o !== z).length;
-  return `${w.name.trim() || "This zone"} moves next to ${p.name}${others ? ` and the zones linked to it` : ""} on Overview, in the menu and on Setup.`;
+  return `${w.name.trim() || "This zone"} moves next to ${p.name} on Overview, in the menu and on Setup.`;
 }
 /* Applying stays on the step it was applied from, with nothing left to apply, so the last button reads Finish again and
    Finish or Back leaves (#156). A new zone has no pages to stay on, so it opens its setup guide. */
@@ -4070,7 +4096,7 @@ function render() {
   if (zoneGrid) { levelHeads(); headsWatch.observe(zoneGrid); }
   placeDrop();
 }
-/* When a card's linked line or combine note doesn't fit beside its name it wraps under it, and that card's tracks would
+/* When a card's combine note doesn't fit beside its name it wraps under it, and that card's tracks would
    start lower than its neighbour's: the two halves of a joined card stop lining up. So every head in a row takes the
    tallest one's height. */
 function levelHeads() {
@@ -4130,6 +4156,7 @@ document.addEventListener("click", (e) => {
     return;
   }
   if ((el = q("[data-roctl]")) && !topOpen()) { e.preventDefault(); notHere(el); return; }
+  if ((el = q("[data-wtaken]")) && ui.wiz && !topOpen()) { const o = zoneById(el.value); e.preventDefault(); if (o) { ui.guard = { title: `Zone: ${o.name}`, text: `Zone: ${oneLinkOnly(o.name)}`, ok: "OK" }; renderModal(); } return; }
   /* Same reason as the targets boxes: a focused box fires a late change while a render removes it. */
   if (ui.leafw && q("button")) lCommitActive();
   if (ui.sched && q("button")) sCommitActive();
@@ -4226,8 +4253,8 @@ document.addEventListener("click", (e) => {
   if ((el = q("[data-moveblock]"))) { moveRun(el.dataset.moveblock, Number(el.dataset.by)); return; }
   if (q("[data-sortback]")) { sortDraft().back(); return; }
   if ((el = q("[data-go]"))) {
-    const { go, zone, gometric, gotarget } = el.dataset;
-    guarded(() => { ui.guide = null; if (go === "zone" && (ui.screen !== "zone" || ui.zone !== zone)) { const h = (zoneById(zone) || {}).history || HISTORY_DEFAULT; ui.metric = h.metric; ui.range = h.hours; } ui.screen = go; if (zone) ui.zone = zone; if (gometric) ui.metric = gometric; ui.wiz = null; ui.vpdw = null; ui.mapw = null; ui.leafw = null; ui.sched = null; ui.td = null; ui.autos = null; ui.linkw = null; ui.sort = null; ui.picked = null; ui.level = "all"; render(); window.scrollTo(0, 0); if (gotarget) jumpTo(gotarget); });
+    const { go, zone, gometric, gotarget } = el.dataset, head = el.hasAttribute("data-gohead");
+    guarded(() => { ui.guide = null; if (go === "zone" && (ui.screen !== "zone" || ui.zone !== zone)) { const h = (zoneById(zone) || {}).history || HISTORY_DEFAULT; ui.metric = h.metric; ui.range = h.hours; } ui.screen = go; if (zone) ui.zone = zone; if (gometric) ui.metric = gometric; ui.wiz = null; ui.vpdw = null; ui.mapw = null; ui.leafw = null; ui.sched = null; ui.td = null; ui.autos = null; ui.linkw = null; ui.sort = null; ui.picked = null; ui.level = "all"; render(); window.scrollTo(0, 0); if (gotarget) jumpTo(gotarget); if (head) stayFocus(null).focus({ preventScroll: true }); });
     return;
   }
   if ((el = q("[data-guide]"))) { const id = el.dataset.guide; guarded(() => { Object.assign(ui, { guide: { id }, screen: "setup", wiz: null, mapw: null, vpdw: null, leafw: null, sched: null, td: null }); render(); window.scrollTo(0, 0); }); return; }
