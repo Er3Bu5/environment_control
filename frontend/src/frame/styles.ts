@@ -104,8 +104,6 @@ export const styles = css`
   /* Offset by half the seam: the cards overlap by its whole width, so a card's inner edge is the seam's far side. */
   .linktab.after { bottom: calc(var(--seam) / -2); transform: translate(-50%, 50%); }
   .linktab.before { top: calc(var(--seam) / -2); transform: translate(-50%, -50%); }
-  /* Beside the name, not pushed to the far side with the rest of the heading. */
-  .parentbadge { color: var(--fg); margin-right: auto; }
   /* While sorting, the family's own arrows sit on a strip joined to the top of its cards. */
   .fambar { display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 12px; background: var(--tile); border: 1px solid var(--line); border-bottom: 0; border-radius: 12px 12px 0 0; }
   .fambar .ic { flex: none; }
