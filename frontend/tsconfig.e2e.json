@@ -1,0 +1,8 @@
+{
+  // A config of its own so Node's types reach only the browser tests and their config, never the panel's source.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["node"]
+  },
+  "include": ["test/e2e/**/*.ts", "playwright.config.ts"]
+}

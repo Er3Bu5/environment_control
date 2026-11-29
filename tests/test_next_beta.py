@@ -41,7 +41,7 @@ def test_the_next_beta_follows_the_newest_release(tags, expected) -> None:
         (["frontend/package-lock.json"], True),
         (["hacs.json"], True),
         (["README.md", "design/environment-control-source.html", "tests/test_setup.py"], False),
-        ([".github/workflows/validate.yml", "frontend/test/e2e/panel.spec.ts", "scripts/check_privacy.py"], False),
+        ([".github/workflows/validate.yml", "frontend/test/e2e/shell.spec.ts", "scripts/check_privacy.py"], False),
         ([], False),
     ],
 )
