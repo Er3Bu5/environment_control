@@ -1,0 +1,27 @@
+{
+  "_comment": "Made-up numbers. The panel's readings.ts and the backend's climate.py are both held to these answers, so Activity's climate rows and the panel's pills and dot judge alike.",
+  "combine": [
+    { "method": "mean", "xs": [21.3, 22.7, 23.1], "expected": 22.366666666666664 },
+    { "method": "mean", "xs": [0.1, 0.2, 0.3], "expected": 0.20000000000000004 },
+    { "method": "median", "xs": [24.5, 21.0, 22.75, 30.0], "expected": 23.625 },
+    { "method": "median", "xs": [24.5, 21.0, 22.75], "expected": 22.75 },
+    { "method": "highest", "xs": [24.5, 21.0, 22.75], "expected": 24.5 },
+    { "method": "lowest", "xs": [24.5, 21.0, 22.75], "expected": 21.0 },
+    { "method": "mean", "xs": [], "expected": null }
+  ],
+  "bandState": [
+    { "band": [18, 20, null, 26, 30], "v": 17.9, "expected": "critlow" },
+    { "band": [18, 20, null, 26, 30], "v": 18, "expected": "low" },
+    { "band": [18, 20, null, 26, 30], "v": 20, "expected": "ok" },
+    { "band": [18, 20, null, 26, 30], "v": 26, "expected": "ok" },
+    { "band": [18, 20, null, 26, 30], "v": 26.01, "expected": "high" },
+    { "band": [18, 20, null, 26, 30], "v": 30, "expected": "high" },
+    { "band": [18, 20, null, 26, 30], "v": 30.5, "expected": "crithigh" },
+    { "band": [null, 20, 23, 26, null], "v": 0.5, "expected": "crithigh" },
+    { "band": [18, 20, null, 26, 30], "v": null, "expected": "dead" }
+  ],
+  "calcVpd": [
+    { "t": 25.0, "rh": 60.0, "leaf": 0, "expected": 1.2671110870027391 },
+    { "t": 24.2, "rh": 71.5, "leaf": -1.5, "expected": 0.5996146665474154 }
+  ]
+}
