@@ -3936,7 +3936,7 @@ export class EcApp extends LitElement {
         >`;
       body = html`<div class="fields">${this.number("lay-u", "Units", d.units, { min: 1, max: 200, step: 1 }, (v) => this.setLay((x) => typed(x, "units", v)))}</div>
         <div class="row">
-          ${stepper("rows", "Rows")}${stepper("cols", "Columns")}
+          ${stepper("cols", "Columns")}${stepper("rows", "Rows")}
           <button class="btn" ?disabled=${!(d.units >= 1)} @click=${() => this.setLay((x) => ([x.rows, x.cols] = suggestGrid(Math.round(x.units), x.w, x.d)))}>Suggest a grid</button>
         </div>
         ${Number.isFinite(d.w) && d.rows && d.cols ? html`<p class="small muted">Each circle is one unit. Units sit about ${(d.w / d.cols).toFixed(2)} x ${(d.d / d.rows).toFixed(2)} m apart.</p>` : nothing}
@@ -4032,7 +4032,7 @@ export class EcApp extends LitElement {
             <div class="sensor-list">${d.virt.map((v) => opt(v, needs))}</div>`
         : nothing}
       <div class="row">
-        <button class="btn" @click=${() => this.editDevicesFromPlacement()}>Add or edit devices</button>
+        <button class="btn standout" @click=${() => this.editDevicesFromPlacement()}>Add or edit devices</button>
         <span class="small muted">Sensors, devices and virtual devices are added, named and removed in Device identification.</span>
       </div>
       <div class="now"><strong>${prompt}</strong></div>

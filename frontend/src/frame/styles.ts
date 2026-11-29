@@ -176,7 +176,8 @@ export const styles = css`
   .look[aria-pressed="true"] { border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary); font-weight: 500; }
   .look[aria-pressed="true"] svg { fill: var(--primary); }
 
-  .btn.danger { background: var(--crit); border-color: var(--crit); color: #FFFFFF; font-weight: 500; }
+  /* standout is the same red for a button that must not be missed, kept apart from danger so that class still means a destructive action. */
+  .btn.danger, .btn.standout { background: var(--crit); border-color: var(--crit); color: #FFFFFF; font-weight: 500; }
   .fixlink { border: 0; background: none; padding: 2px 0; font: inherit; color: var(--primary); cursor: pointer; text-align: left; }
   .fixlink:hover { text-decoration: underline; }
   .fixlink[hidden] { display: none; }
