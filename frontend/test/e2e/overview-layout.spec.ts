@@ -12,7 +12,7 @@ test.describe("overview layout", () => {
 
   /* What HA has stored, plus empty zones copied from Veg until there are `count`, read back after a restart. Unlinked, as
      these are the grid's rules for cards on their own: a family is joined (linked-overview.spec.ts). */
-  async function zones(page: Page, count: number, rename: Record<string, string> = {}): Promise<Frame> {
+  async function zones(page: Page, count: number, rename: Record<string, string> = {}, describe: Record<string, string> = {}): Promise<Frame> {
     await page.goto(PAGE);
     const frame = await panelFrame(page);
     await expect(cards(frame)).toHaveCount(3);
@@ -22,6 +22,7 @@ test.describe("overview layout", () => {
       for (const z of next.zones) delete z.parent;
       for (let i = next.zones.length + 1; i <= ${count}; i++) next.zones.push({ ...veg, id: "zone_" + i, name: "Zone " + i, sensors: [], automations: [] });
       for (const z of next.zones) z.name = ${JSON.stringify(rename)}[z.id] ?? z.name;
+      for (const z of next.zones) if (${JSON.stringify(describe)}[z.id]) z.description = ${JSON.stringify(describe)}[z.id];
       fakeHA.disk = JSON.stringify(next);
       fakeHA.restart();
     })()`);
@@ -72,6 +73,21 @@ test.describe("overview layout", () => {
     expect((await long.locator("h2").boundingBox())!.height).toBeGreaterThan(40);
     await expect(long.locator("h2")).toHaveText(LONG);
     await expect.poll(async () => Math.abs((await long.locator(".mrow").first().boundingBox())!.y - (await garden.locator(".mrow").first().boundingBox())!.y)).toBeLessThanOrEqual(1);
+  });
+
+  /* The description is left to the zone's own page, for space: a card that showed it would also start its readings lower
+     than its neighbour's (#201). */
+  test("a zone's card leaves out its description, which its page heading still shows, and the row's readings start level", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    const DESC = "Flowering tent by the window";
+    const frame = await zones(page, 3, {}, { veg: DESC });
+    const veg = cards(frame).filter({ hasText: "Veg" }), garden = cards(frame).filter({ hasText: "Garden" });
+    await expect.poll(() => firstRow(frame)).toBe(2);
+    await expect(veg).toHaveCount(1);
+    await expect(veg).not.toContainText(DESC);
+    await expect.poll(async () => Math.abs((await veg.locator(".mrow").first().boundingBox())!.y - (await garden.locator(".mrow").first().boundingBox())!.y)).toBeLessThanOrEqual(1);
+    await goTo(frame, "Veg");
+    await expect(app(frame).locator(".pagehead")).toContainText(DESC);
   });
 
   /* Sensor states as HA would hold them, updated just now. The page declares fakeHA with const: reached as an expression. */

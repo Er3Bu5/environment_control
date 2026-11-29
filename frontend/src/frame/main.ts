@@ -2749,7 +2749,7 @@ export class EcApp extends LitElement {
       const badge = runs[runOf(z)].zones.length > 1 && !parentOf(shown, z) ? html`<span class="pill plain parentbadge">Parent</span>` : nothing;
       return card(z, html`
         <div class="card-head"><h2>${z.name}</h2>${badge}${note}${stepsLeft(z).length ? html`<span class="pill warn">Not set up</span>` : nothing}${sorting ? cardArrows(z) : nothing}</div>
-        ${z.description ? html`<p class="small muted">${z.description}</p>` : nothing} ${this.periodBlock(z)}
+        ${this.periodBlock(z)}
         <div class="rows">
           ${METRICS.map(
             (k) => html`<div class="mrow">
