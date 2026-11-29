@@ -3470,11 +3470,10 @@ await reset();
 } if (runs("linked")) {
 /* The Automation switches part has this too, and a part run on its own doesn't reach it. */
 const backTo = () => ev(`(()=>{const d=document.querySelector("#modal [data-autosdlg]");return {same:d===window.autosWas&&!d.inert,over:!!document.querySelector("#modal > .modal.over"),top:document.querySelector("#autos-scroll").scrollTop,was:window.autosTop,chip:ui.autos.page,focus:document.activeElement.closest("[data-autorow]")?.dataset.autorow||document.activeElement.id}})()`);
-/* Zone details' refused parent (#189) has to show the same pointer as a refused row in Link automations. That row is
-   the sharing part's, and a part on its own page can't see what another read, so this part reads the row itself. */
-await linkFromSetup("nursery"); await linkSearch("tent"); await tap("[data-lothers]");
-const refusedAutoCursor = await ev(`(()=>{const b=document.querySelector('[data-lpick="${TENT_ON}"][aria-disabled="true"]');return b?getComputedStyle(b).cursor:null})()`);
-await ev(`ui.linkw=null;ui.screen="setup";render();window.scrollTo(0,0)`); await sleep(30);
+/* Zone details' refused parent (#189) has to show the same pointer as a refused row in Link automations. The sharing
+   part reads that row in its dialog, but a part on its own page can't see what another read, and which automations are
+   another zone's depends on what ran before. So this part builds a refused row with the dialog's own code. */
+const refusedAutoCursor = await ev(`(()=>{const o=zones.find((y)=>(y.automations||[]).length),z=o&&zones.find((y)=>y.id!==o.id);if(!z)return null;const w=document.createElement("div");w.innerHTML=linkRow({pick:{}},z,{entity:o.automations[0].entity,attributes:{}});document.body.append(w);const b=w.querySelector('.pickrow[aria-disabled="true"]'),c=b?getComputedStyle(b).cursor:null;w.remove();return c})()`);
 {
 const both = async (name) => {
   await ev(`(()=>{const t=document.querySelector("#toast");if(t)t.hidden=true})()`);
