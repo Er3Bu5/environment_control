@@ -10,6 +10,7 @@
     "checkJs": true,
     "useDefineForClassFields": true,
     "skipLibCheck": true,
+    "resolveJsonModule": true,
     "types": []
   },
   "include": ["src/**/*.ts", "src/**/*.js", "test/unit/**/*.ts"]

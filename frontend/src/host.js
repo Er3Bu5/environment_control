@@ -66,6 +66,24 @@ function activityEntry(e) {
   const c = e.cause || {};
   return { ...copy(e, ["kind", "when", "entity", "name", "state"]), cause: { ...copy(c, ["type", "name", "entity"]), ...(c.trigger ? { trigger: copyTrigger(c.trigger) } : {}) } };
 }
+/* A climate row is worded from its metric, level and value, so each is checked against what the panel words and a row
+   that fails is dropped whole, as is one timed outside the page asked for. The limit and period ride along only when
+   they are of the right kind. */
+const CLIMATE_METRICS = ["temperature", "humidity", "vpd"];
+const CLIMATE_LEVELS = ["ok", "low", "high", "critlow", "crithigh"];
+const CLIMATE_LIMITS = ["min", "low", "high", "max"];
+/** @param {unknown} v @returns {v is number} */
+const finiteNumber = (v) => typeof v === "number" && Number.isFinite(v);
+/** @param {any} e @param {number} start @param {number} end */
+function climateEntry(e, start, end) {
+  if (!finiteNumber(e.when) || e.when < start || e.when >= end || !finiteNumber(e.value)) return null;
+  if (!CLIMATE_METRICS.includes(e.metric) || !CLIMATE_LEVELS.includes(e.level)) return null;
+  return {
+    kind: "climate", when: e.when, metric: e.metric, level: e.level, value: e.value,
+    ...(CLIMATE_LIMITS.includes(e.limit) && finiteNumber(e.limit_value) ? { limit: e.limit, limit_value: e.limit_value } : {}),
+    ...(e.period === "day" || e.period === "night" ? { period: e.period } : {}),
+  };
+}
 /* The backend's own limit, checked here too so a frame can't make this element send something huge. */
 const MAX_CONFIG_BYTES = 512 * 1024;
 /* The backend's answer to a save built on an older setup than it holds, word for word, so the frame treats both alike. */
@@ -582,7 +600,7 @@ class EnvironmentControlPanel extends HTMLElement {
       return refuse("That isn't a page of Activity this panel draws.");
     try {
       const a = await this._hass.connection.sendMessagePromise({ type: "environment_control/activity", zone: m.zone, start, end });
-      const entries = (a && Array.isArray(a.entries) ? a.entries : []).slice(0, ACTIVITY_ROWS).map(activityEntry).filter(Boolean);
+      const entries = (a && Array.isArray(a.entries) ? a.entries : []).slice(0, ACTIVITY_ROWS).map((/** @type {any} */ e) => (e && e.kind === "climate" ? climateEntry(e, start, end) : activityEntry(e))).filter(Boolean);
       this.post({ type: "result", req: m.req, ok: true, activity: { ...copy(a, ["zone", "start", "end", "earliest", "more", "next_end"]), entries } });
     } catch (err) {
       const code = err && /** @type {any} */ (err).code;

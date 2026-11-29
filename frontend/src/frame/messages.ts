@@ -1,5 +1,6 @@
 /* What the host sends the frame, checked before use. The host is trusted, but a message that isn't the right shape is
    dropped rather than half-used, so a host bug shows as nothing happening instead of a broken page. */
+import { JUDGED, type Judged } from "./readings";
 
 export interface Theme {
   appearance: "ha" | "light" | "dark";
@@ -74,6 +75,9 @@ export interface History {
 }
 /* A page of a zone's Activity as the host passes it on: newest first, times in seconds. `more` means this page stopped
    at the backend's row limit and the rest of the same span is read with `nextEnd` as its end. */
+/* Where a climate row says the zone's reading went: back in its ideal zone, outside it, or critical. */
+export const CLIMATE_LEVELS = ["ok", "low", "high", "critlow", "crithigh"] as const;
+export type ClimateLevel = (typeof CLIMATE_LEVELS)[number];
 export interface ActTrigger {
   kind: string;
   name: string;
@@ -87,7 +91,8 @@ export interface ActCause {
 export type ActEntry =
   | { kind: "device" | "automation"; when: number; entity: string; name: string; state: string; cause: ActCause }
   | { kind: "run"; when: number; entity: string; name: string; trigger: ActTrigger; count: number; first: number; last: number }
-  | { kind: "sensor"; when: number; sensor: string; name: string; reading: string; state: string; cause: ActCause };
+  | { kind: "sensor"; when: number; sensor: string; name: string; reading: string; state: string; cause: ActCause }
+  | { kind: "climate"; when: number; metric: Judged; level: ClimateLevel; value: number };
 export interface ActivityPage {
   start: number;
   end: number;
@@ -222,6 +227,11 @@ function readEntry(e: unknown): ActEntry | null {
     return { kind: "run", when: e.when, entity: text(e.entity), name: text(e.name), trigger: readTrigger(e.trigger), count, first: finite(e.first) ? e.first : e.when, last: finite(e.last) ? e.last : e.when };
   }
   if (e.kind === "sensor") return { kind: "sensor", when: e.when, sensor: text(e.sensor), name: text(e.name), reading: text(e.reading), state: text(e.state), cause: readCause(e.cause) };
+  /* Its words are built from these, so a row with any of them unknown is left out rather than worded as a guess. */
+  if (e.kind === "climate") {
+    const metric = JUDGED.find((k) => k === e.metric), level = CLIMATE_LEVELS.find((l) => l === e.level);
+    return metric && level && finite(e.value) ? { kind: "climate", when: e.when, metric, level, value: e.value } : null;
+  }
   return null;
 }
 
