@@ -26,8 +26,8 @@ test.describe("zone layout and placement", () => {
     await finish(frame).click();
     /* More units than the grid holds re-suggests the grid straight away, as the mock does. */
     await app(frame).getByLabel("Units", { exact: true }).fill("8");
-    await expect(app(frame).locator(".stepper").first()).toContainText("2");
-    await expect(app(frame).locator(".stepper").last()).toContainText("4");
+    await expect(app(frame).locator(".stepper").first()).toContainText("4");
+    await expect(app(frame).locator(".stepper").last()).toContainText("2");
     await expect(app(frame).getByText(/This grid holds/)).toHaveCount(0);
     await expect(finish(frame)).toBeEnabled();
     await finish(frame).click();
@@ -40,6 +40,25 @@ test.describe("zone layout and placement", () => {
     await finish(frame).click();
     await expect(app(frame).getByRole("heading", { level: 1, name: "Setup", exact: true })).toBeVisible();
     await expect.poll(async () => (await stored(page)).zones.find((z) => z.id === "veg")?.layout).toEqual({ w: 2.4, d: 1.2, units: 8, rows: 2, cols: 4 });
+  });
+
+  test("Units and labels puts Columns before Rows, then Suggest a grid, on the page and in tab order (#186)", async ({ page }) => {
+    const frame = await openFromMenu(page, "Veg", "Zone layout");
+    await finish(frame).click();
+    const names = ["Fewer columns", "More columns", "Fewer rows", "More rows", "Suggest a grid"];
+    const labels = await app(frame).locator(".stepper").evaluateAll((els) => els.map((el) => el.previousElementSibling?.textContent?.trim()));
+    expect(labels).toEqual(["Columns", "Rows"]);
+    await app(frame).getByRole("button", { name: names[0], exact: true }).focus();
+    const order: (string | null | undefined)[] = [];
+    for (let i = 0; i < names.length; i++) {
+      if (i) await page.keyboard.press("Tab");
+      order.push(await frame.evaluate(() => {
+        let el: Element | null = document.activeElement;
+        while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
+        return el?.getAttribute("aria-label") ?? el?.textContent?.trim();
+      }));
+    }
+    expect(order).toEqual(names);
   });
 
   test("Device placement's Add or edit devices is red to stand out, without the class that means a destructive action (#185)", async ({ page }) => {
