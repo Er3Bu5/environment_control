@@ -3789,11 +3789,12 @@ const parentChoices = (w) => zones.filter((o) => o.id !== w.id && !o.parent);
 const parentWords = (id) => (id && zoneById(id) ? `Zone: ${zoneById(id).name}` : "Not linked");
 /* One to one for now (the stakeholder, #189): a zone that already has a linked zone stays in the list, so the list reads
    the same each time, but can't be picked: pressing it opens the dialog that says why, as a refused automation does in
-   Link automations, so it stays reachable and pressable (aria-disabled, not disabled), and the line stays as its cue. The zone's own saved parent always stays pickable, so opening
-   Zone details never takes away a link that's already stored. */
+   Link automations, so it stays reachable and pressable (aria-disabled, not disabled), and the line stays as its cue. The
+   zone's own parent stays pickable, its linked zone being this one, so opening Zone details never takes away a link
+   that's already stored. */
 function parentChips(w) {
-  const saved = w.id && zoneById(w.id) ? zoneById(w.id).parent : "", all = parentChoices(w);
-  const taken = all.filter((o) => o.id !== saved && linkedZones(o).some((k) => k.id !== w.id)), names = taken.map((o) => o.name);
+  const all = parentChoices(w);
+  const taken = all.filter((o) => linkedZones(o).some((k) => k.id !== w.id)), names = taken.map((o) => o.name);
   const why = !taken.length ? "" : taken.length === 1 ? `Zone: ${oneLinkOnly(names[0])}` : `Zone: ${andList(names)} each already have a linked zone. For now a zone can have only one.`;
   const chip = (o) => { const off = taken.includes(o); return `<label class="chip${off ? " taken" : ""}"><input type="radio" name="wiz-parent" data-wparent="${esc(o.id)}" value="${esc(o.id)}"${String(w.parent) === o.id ? " checked" : ""}${off ? ' aria-disabled="true" data-wtaken aria-describedby="wiz-parent-why"' : ""}>Zone: ${esc(o.name)}</label>`; };
   return `<fieldset class="chips"><legend>Linked to</legend><div class="chiprow">${all.map(chip).join("")}</div>${why ? `<p class="small muted" id="wiz-parent-why">${esc(why)}</p>` : ""}</fieldset>`;

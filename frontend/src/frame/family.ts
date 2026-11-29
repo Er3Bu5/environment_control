@@ -70,11 +70,9 @@ export function familyRuns<T extends Kin>(list: readonly T[]): { root: string; z
 export const oneLinkOnly = (name: string) => `${name} already has a linked zone. For now a zone can have only one.`;
 
 /* One to one for now (the stakeholder, #189): a possible parent that already has a linked zone can't be picked. The
-   zone's own saved parent always can, so opening Zone details never takes away a link that's already stored, even one
-   of two linked to the same parent before the rule. */
+   zone's own saved parent always can, so opening Zone details never takes away a link that's already stored. */
 export function takenParents<T extends Kin>(list: readonly T[], self: string | null): T[] {
-  const me = self ? list.find((o) => o.id === self) : undefined, saved = me ? parentId(me) : "";
-  return parentChoices(list, self).filter((o) => o.id !== saved && linkedZones(list, idOf(o)).some((k) => k.id !== self));
+  return parentChoices(list, self).filter((o) => linkedZones(list, idOf(o)).some((k) => k.id !== self));
 }
 
 /* A sensor in two zones shows one zone's readings in another, which only the parent link may do, so every zone a sensor
@@ -115,13 +113,15 @@ export function moveWords<T extends Kin>(list: readonly T[], z: T, parent: strin
   return `${name || "This zone"} moves next to ${nameOf(p)} on Overview, in the menu and on Setup.`;
 }
 
-/* The other end of a zone's link, which its page's link icon opens. A parent stored with several linked zones from
-   before links were one to one opens the first, in the zone order, as its words name it. */
-export const linkedTo = <T extends Kin>(list: readonly T[], z: T): T | null => parentOf(list, z) ?? linkedZones(list, idOf(z))[0] ?? null;
+/* Links are one to one (#189), so a parent has at most one linked zone. */
+const linkedZone = <T extends Kin>(list: readonly T[], z: Kin): T | null => list.find((o) => parentId(o) === idOf(z)) ?? null;
+
+/* The other end of a zone's link, which its page's link icon opens. */
+export const linkedTo = <T extends Kin>(list: readonly T[], z: T): T | null => parentOf(list, z) ?? linkedZone(list, z);
 
 /* What a zone's page link icon and its Setup row say about its link, in the design mock's words. */
 export function linkText<T extends Kin>(list: readonly T[], z: T): string {
-  const p = parentOf(list, z), kids = linkedZones(list, idOf(z));
+  const p = parentOf(list, z), kid = linkedZone(list, z);
   if (p) return `Linked to Zone: ${nameOf(p)}`;
-  return kids.length ? `Zone: ${nameOf(kids[0])} is linked to this zone` : "";
+  return kid ? `Zone: ${nameOf(kid)} is linked to this zone` : "";
 }

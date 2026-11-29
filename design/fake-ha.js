@@ -244,9 +244,8 @@ class FakeHA {
       if (parent === z) this.fail(`${z.id} can't be linked to itself`);
       if (c.zones.some((o) => o.parent === z.id)) this.fail(`${z.id} has zones linked to it, so it can't be linked to another`);
       if (parent.parent !== undefined) this.fail(`${z.id} is linked to a zone that is itself linked to another`);
-      /* One to one for now (#189). Only a link this save makes or moves is held to it, so a setup stored with two zones
-         linked to one parent before the rule still saves while its links are left alone. */
-      if (moved(z) && c.zones.some((o) => o !== z && o.parent === z.parent)) this.fail(`Zone: ${parent.name || parent.id} already has a linked zone. For now a zone can have only one.`);
+      /* One to one for now (#189). */
+      if (c.zones.some((o) => o !== z && o.parent === z.parent)) this.fail(`Zone: ${parent.name || parent.id} already has a linked zone. For now a zone can have only one.`);
     }
     /* A sensor in two zones shows one zone's readings in another, which only a parent link may do: every zone a sensor is
        in is one family, a parent and the zones linked to it. Breaking a link a sensor is shared across names the sensor. */
