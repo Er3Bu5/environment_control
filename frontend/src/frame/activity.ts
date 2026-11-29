@@ -194,6 +194,15 @@ const ERROR_WORDS: Record<string, (want: string) => string> = {
   busy: (want) => `Home Assistant was busy and couldn't read ${want}.`,
   timeout: (want) => `Home Assistant took too long to read ${want}.`,
 };
-export const errorWords = (code: string, want: string): string => (Object.hasOwn(ERROR_WORDS, code) ? ERROR_WORDS[code](want) : `${cap(want)} couldn't be read from Home Assistant.`);
+/* Refusals that asking again can never turn into a page, so they offer no Try again. Too old comes back as
+   invalid_format, the only way a page the host has already checked can still be refused. */
+const FINAL_WORDS: Record<string, (want: string) => string> = {
+  invalid_format: (want) => `This is as far back as Activity goes on this Home Assistant: it keeps no history from ${want}.`,
+  not_found: () => "This zone is no longer in the setup, so it has no Activity to read.",
+  unauthorized: () => "Only an administrator can read Activity.",
+  no_logbook: () => "Home Assistant's logbook isn't running, so there's no Activity to read.",
+};
+export const isFinalError = (code: string): boolean => Object.hasOwn(FINAL_WORDS, code);
+export const errorWords = (code: string, want: string): string => (isFinalError(code) ? FINAL_WORDS[code](want) : Object.hasOwn(ERROR_WORDS, code) ? ERROR_WORDS[code](want) : `${cap(want)} couldn't be read from Home Assistant.`);
 export const loadingWords = (want: ActWant, nowMs: number): string => `Reading ${want.rest ? "more of " : ""}${dayWords(want.day, nowMs)} from Home Assistant...`;
 export const endWords = (earliest: number): string => `History goes no further back. Home Assistant keeps it from ${longDate(earliest)} at ${atClock(earliest)}.`;

@@ -38,6 +38,7 @@ environment-control-panel { position: fixed; top: 36px; left: 0; right: 0; botto
   <p>What a real room does to a command. Failsafes here act within seconds; in your room fans come back in 1 second and lights within 2 minutes.</p>
   <div class="row"><button id="t-drop" aria-pressed="false">Drop the next command</button><button id="t-dropall" aria-pressed="false">Drop every command</button></div>
   <div class="row"><select id="t-entity" aria-label="Device"></select><button id="t-offline">Take offline</button></div>
+  <div class="row"><label for="t-activity">Activity answers</label><select id="t-activity"><option value="">Normally</option><option value="busy">Busy (try again)</option><option value="timeout">Too slow (try again)</option><option value="invalid_format">Too far back (final)</option><option value="not_found">Zone gone (final)</option><option value="unauthorized">Not an admin (final)</option><option value="no_logbook">Logbook off (final)</option></select></div>
   <div class="row"><label for="t-delay">Devices report after</label><select id="t-delay"><option value="600">0.6 s</option><option value="2500">2.5 s</option></select></div>
   <h2>Home Assistant</h2>
   <p>The panel's settings live in HA's storage, outside the panel's own code. A restart, a power cut or an update can't lose a save that finished, and a save that didn't finish leaves the old settings whole.</p>
@@ -86,6 +87,7 @@ const dropLabels = () => { $d("#t-drop").setAttribute("aria-pressed", String(fak
 $d("#t-drop").addEventListener("click", () => { fakeHA.knobs.dropNext = !fakeHA.knobs.dropNext; dropLabels(); });
 $d("#t-dropall").addEventListener("click", () => { fakeHA.knobs.dropAll = !fakeHA.knobs.dropAll; dropLabels(); });
 $d("#t-delay").addEventListener("change", (e) => { fakeHA.knobs.reportMs = Number(e.target.value); });
+$d("#t-activity").addEventListener("change", (e) => { fakeHA.knobs.activity = e.target.value || null; });
 /* HA's router as its frontend has it: one click listener on the window turns a plain left click on a same-origin link into a
    page change, unless something cancelled the click first, and changing page takes the panel element off the page. Routes
    ride on the hash so the mock works from a file or a viewer, and the route is kept here in case the URL can't change. */

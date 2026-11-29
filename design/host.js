@@ -22,6 +22,8 @@
   const AUTOMATION = /^automation\.[a-z0-9_]{1,200}$/;
   /* Activity is asked for by zone and local day, never by entity. */
   const DAY = /^\d{4}-\d{2}-\d{2}$/;
+  /* The real backend's Activity error codes, so the frame can tell what's worth another try from a refusal. */
+  const ACTIVITY_CODES = ["unauthorized", "not_found", "invalid_format", "busy", "no_logbook", "timeout"];
   const HISTORY_METRICS = ["temperature", "humidity", "vpd", "light"], HISTORY_HOURS = [6, 24, 72, 168];
   const automationLinks = (z) => (Array.isArray(z.automations) ? z.automations : []).filter((a) => a && typeof a.entity === "string" && AUTOMATION.test(a.entity));
   /* The room's own settings: the one helper every alert's repeat rate comes from. */
@@ -264,7 +266,7 @@
         const page = await Promise.race([this._hass.connection.sendMessagePromise({ type: "environment_control/activity", zone: m.zone, day: m.day }), late]);
         this.post({ type: "result", req: m.req, ok: true, page });
       } catch (e) {
-        this.reply(m.req, false, e && (e.code === "busy" || e.code === "timeout") ? e.code : "failed");
+        this.reply(m.req, false, e && ACTIVITY_CODES.includes(e.code) ? e.code : "failed");
       } finally { clearTimeout(timer); }
     }
     /* A zone's limits over a range, for the History chart. Asked by zone, metric and range, never by entity, and only the
