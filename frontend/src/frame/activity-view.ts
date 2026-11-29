@@ -23,6 +23,7 @@ import {
   earlierWant,
   endWords,
   errorWords,
+  isFinalError,
   groupText,
   loadingWords,
   unavailable,
@@ -100,7 +101,7 @@ function body(o: ActivityDialogView) {
     o.status === "loading"
       ? html`<p class="small muted act-loading" role="status" tabindex="-1">${o.want ? loadingWords(o.want, o.nowMs) : ""}</p>`
       : o.status === "error"
-        ? html`<div class="notice" role="alert" id="act-error"><span>${errorWords(o.error, want)}</span><button class="btn" data-aretry @click=${o.onRetry}>Try again</button></div>`
+        ? html`<div class="notice" role="alert" id="act-error" tabindex="-1"><span>${errorWords(o.error, want)}</span>${isFinalError(o.error) ? nothing : html`<button class="btn" data-aretry @click=${o.onRetry}>Try again</button>`}</div>`
         : !last
           ? nothing
           : next

@@ -218,7 +218,7 @@ test("the recorder being busy, slow or unable to answer says so, with Try again,
   const notice = dialog(frame).getByRole("alert");
   await expect(notice).toContainText("Home Assistant was busy and couldn't read today.");
   expect(await headings(frame)).toEqual([]);
-  await setSpec(page, { fail: { code: "no_logbook", message: "No logbook" } });
+  await setSpec(page, { fail: { code: "unknown_error", message: "Something went wrong" } });
   const retry = dialog(frame).getByRole("button", { name: "Try again" });
   await retry.click();
   await expect(notice).toContainText("Today couldn't be read from Home Assistant.");
@@ -237,6 +237,32 @@ test("the recorder being busy, slow or unable to answer says so, with Try again,
   await retry.click();
   await expect.poll(() => headings(frame)).toEqual(["Today", "Yesterday"]);
 });
+
+/* #226: a refusal that asking again can never turn into a page says so in plain words, and offers nothing to retry. */
+test("a day older than Home Assistant keeps says it's as far back as Activity goes, with no Try again, and takes focus", async ({ page }) => {
+  const frame = await open(page, SPEC);
+  await setSpec(page, { fail: { code: "invalid_format", message: "Activity doesn't reach back that far." } });
+  await dialog(frame).getByRole("button", { name: "Earlier", exact: true }).click();
+  const notice = dialog(frame).getByRole("alert");
+  await expect(notice).toHaveText("This is as far back as Activity goes on this Home Assistant: it keeps no history from yesterday.");
+  await expect(notice).toBeFocused();
+  await expect(dialog(frame).getByRole("button", { name: "Try again" })).toHaveCount(0);
+  await expect(dialog(frame).getByRole("button", { name: "Earlier", exact: true })).toHaveCount(0);
+  expect(await headings(frame)).toEqual(["Today"]);
+});
+
+for (const [code, words] of [
+  ["not_found", "This zone is no longer in the setup, so it has no Activity to read."],
+  ["unauthorized", "Only an administrator can read Activity."],
+  ["no_logbook", "Home Assistant's logbook isn't running, so there's no Activity to read."],
+]) {
+  test(`${code} says why in plain words, with no Try again`, async ({ page }) => {
+    const frame = await open(page, { ...SPEC, fail: { code, message: "Refused" } } as Spec);
+    await expect(dialog(frame).getByRole("alert")).toHaveText(words);
+    await expect(dialog(frame).getByRole("button", { name: "Try again" })).toHaveCount(0);
+    expect(await headings(frame)).toEqual([]);
+  });
+}
 
 test("a device's, a person's and an automation's name from Home Assistant is drawn as text, never as markup", async ({ page }) => {
   const evil = '<img src=x onerror="window.pwned=1"><b>Bold</b>';

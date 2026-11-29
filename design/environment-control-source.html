@@ -1741,13 +1741,21 @@ function activityBody(z) {
     return `<section class="act-day" data-day="${p.day}"><h3 tabindex="-1">${esc(dayHeading(p.day))}</h3>${rows ? `<div class="act">${rows}</div>` : `<p class="small muted">${ui.activity === "all" ? "Nothing recorded on this day." : "Nothing of this kind on this day."}</p>`}</section>`;
   }).join("");
   const want = a.want ? actDayWords(a.want) : "today";
-  const failed = { busy: `Home Assistant was busy and couldn't read ${want}.`, timeout: `Home Assistant took too long to read ${want}.` }[a.error] || `${cap(want)} couldn't be read from Home Assistant.`;
+  const final = ACT_FINAL[a.error], failed = final ? final(want) : { busy: `Home Assistant was busy and couldn't read ${want}.`, timeout: `Home Assistant took too long to read ${want}.` }[a.error] || `${cap(want)} couldn't be read from Home Assistant.`;
   const tail = a.status === "loading" ? `<p class="small muted act-loading" role="status" tabindex="-1">Reading ${esc(want)} from Home Assistant...</p>`
-    : a.status === "error" ? `<div class="notice" role="alert" id="act-error"><span>${esc(failed)}</span><button class="btn" data-aretry>Try again</button></div>`
+    : a.status === "error" ? `<div class="notice" role="alert" id="act-error" tabindex="-1"><span>${esc(failed)}</span>${final ? "" : `<button class="btn" data-aretry>Try again</button>`}</div>`
     : !last ? "" : last.more ? `<button class="btn act-earlier" data-aearlier>Earlier</button>`
     : `<p class="small muted" id="act-end">History goes no further back. Home Assistant keeps it from ${esc(longDate(last.earliest))} at ${atClock(last.earliest)}.</p>`;
   return days + tail;
 }
+/* Refusals that asking again can never turn into a page, so they offer no Try again. Too old comes back as
+   invalid_format, the only way a page the host has already checked can still be refused. */
+const ACT_FINAL = {
+  invalid_format: (want) => `This is as far back as Activity goes on this Home Assistant: it keeps no history from ${want}.`,
+  not_found: () => "This zone is no longer in the setup, so it has no Activity to read.",
+  unauthorized: () => "Only an administrator can read Activity.",
+  no_logbook: () => "Home Assistant's logbook isn't running, so there's no Activity to read.",
+};
 /* Asks the host for one day. A reply for a dialog that has since closed or moved on is dropped. The count lives outside
    ui.act, which each opening replaces: kept there, a reopened dialog counted from zero again and took the first
    opening's reply as its own, showing the day twice. */
@@ -1773,7 +1781,7 @@ function redrawActivity(day) {
   const had = body.contains(document.activeElement);
   body.innerHTML = activityBody(z);
   if (!had) return;
-  const to = ui.act.status === "error" ? body.querySelector("[data-aretry]") : day ? body.querySelector(`[data-day="${day}"] h3`) : body.querySelector(".act-loading");
+  const to = ui.act.status === "error" ? body.querySelector("[data-aretry]") || body.querySelector("#act-error") : day ? body.querySelector(`[data-day="${day}"] h3`) : body.querySelector(".act-loading");
   (to || $("#dlg-title")).focus({ preventScroll: ui.act.status === "loading" });
 }
 /* What's showing can be made what this zone's History opens on, offered at the foot of the card where it doesn't move the chart. */

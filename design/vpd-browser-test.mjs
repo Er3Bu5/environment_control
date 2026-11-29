@@ -1100,6 +1100,16 @@ await tap("[data-aearlier]"); await sleep(900); await actIdle(); ad = await actD
 check("Activity: no answer in time shows a retry under the days already read", ad.error === "Home Assistant took too long to read yesterday." && ad.retry && same(ad.days, ["Today"]) && !ad.earlier, ad.error);
 await onHA(`fakeHA.knobs.activity=null;document.querySelector("environment-control-panel").activityTimeoutMs=20000`); await tap("[data-aretry]"); await actIdle(); ad = await actDlg();
 check("Activity: Try again then reads that day", same(ad.days, ["Today", "Yesterday"]) && !ad.retry, ad.days);
+// A refusal that asking again can never turn into a page says so, with no Try again (#226)
+await onHA(`fakeHA.knobs.activity="invalid_format"`); await tap("[data-aearlier]"); await actIdle(); ad = await actDlg();
+check("Activity: a day older than Home Assistant keeps says it's as far back as Activity goes, with no Try again, and takes focus", /^This is as far back as Activity goes on this Home Assistant: it keeps no history from \w+day \d+ November\.$/.test(ad.error) && !ad.retry && same(ad.days, ["Today", "Yesterday"]) && !ad.earlier && (await active()) === "act-error", ad.error);
+await tap("[data-aclose]");
+for (const [code, words] of [["not_found", "This zone is no longer in the setup, so it has no Activity to read."], ["unauthorized", "Only an administrator can read Activity."], ["no_logbook", "Home Assistant's logbook isn't running, so there's no Activity to read."]]) {
+  await onHA(`fakeHA.knobs.activity=${JSON.stringify(code)}`); await openAct(); await actIdle(); ad = await actDlg();
+  check(`Activity: ${code} says why in plain words, with no Try again`, ad.error === words && !ad.retry && ad.days.length === 0, ad.error);
+  await tap("[data-aclose]");
+}
+await onHA(`fakeHA.knobs.activity=null`); await openAct(); await actIdle();
 await tap("[data-aclose]");
 await openAct(); await actIdle(); await ev(`ui.act.open={}`);
 check("Activity: opening it again starts from today", same((await actDlg()).days, ["Today"]));

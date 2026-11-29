@@ -4881,7 +4881,7 @@ export class EcApp extends LitElement {
 
   /* Asks the host for one day, or the rest of one. Only the list redraws, so the heading and chips stay put, and focus
      that was in the list moves to what took its place: the loading line, then the new day's heading or the first row
-     the rest of a day added, or the retry. */
+     the rest of a day added, or the retry, or the notice itself when there's nothing to retry. */
   private async loadActivity(want: ActWant): Promise<void> {
     const m = this.modal;
     if (m?.kind !== "activity") return;
@@ -4900,7 +4900,7 @@ export class EcApp extends LitElement {
     const focused = inList(), p = r.ok ? r.activity : undefined;
     if (!p) {
       this.modal = { ...now, status: "error", error: r.code ?? "" };
-      if (focused) void this.updateComplete.then(() => this.actFocus("[data-aretry]"));
+      if (focused) void this.updateComplete.then(() => this.actFocus(["[data-aretry]", "#act-error"]));
       return;
     }
     const page = { earliest: p.earliest, more: p.more, nextEnd: p.nextEnd };

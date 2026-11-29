@@ -148,7 +148,7 @@ class FakeHA {
     if (typeof msg.day !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(msg.day)) this.fail("A day is YYYY-MM-DD");
     await new Promise((r) => setTimeout(r, this.knobs.activityMs));
     if (this.knobs.activity === "timeout") return new Promise(() => {});
-    if (this.knobs.activity === "busy") { const e = new Error("Busy reading another request"); e.code = "busy"; throw e; }
+    if (this.knobs.activity) { const e = new Error(`Refused: ${this.knobs.activity}`); e.code = this.knobs.activity; throw e; }
     const [y, m, d] = msg.day.split("-").map(Number), from = new Date(y, m - 1, d).getTime(), now = Date.parse(this.activity.now);
     const to = Math.min(new Date(y, m - 1, d + 1).getTime(), now);
     /* A zone added since has no history of its own: it starts today. */
