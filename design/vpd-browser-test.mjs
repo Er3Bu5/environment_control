@@ -2937,7 +2937,7 @@ await rangeBtn(72); await sleep(250);
 tg = await edge("target", true);
 check("Limits 72h: a gap in the target from 10:00 to 15:30 yesterday, while it was removed", !!tg && tg.length === 2 && Math.abs(tg[0][tg[0].length - 1][0] - (await at(-840, 25))[0]) <= 2 && Math.abs(tg[1][0][0] - (await at(-510, 25))[0]) <= 2, tg && tg.map((r) => [r[0], r[r.length - 1]]));
 await rangeBtn(168); await sleep(250);
-check("Limits 7d: the key says Low and High before 31 Oct 08:00 are shown as they are now", (await ev(`(document.querySelector("#chart-kf")||{}).textContent`)) === "Limits before Sat 31 08:00 are shown as they are now.", await ev(`document.querySelector("#chart-key").textContent`));
+check("Limits 7d: the key says Low and High before 31 Oct 08:00 are shown as they were then, the time worded as the panel words it", (await ev(`(document.querySelector("#chart-kf")||{}).textContent`)) === "Limits before Sat 08:00 are shown as they were at Sat 08:00.", await ev(`document.querySelector("#chart-key").textContent`));
 top = await edge("range");
 check("Limits 7d: Max steps from 29 to 28.5 at 10:00 on 31 Oct", stepAt(top, (await at(-3*1440 + 600, 29))[0], (await at(0, 29))[1], (await at(0, 28.5))[1]), top && top.length);
 check("Limits 7d: one step per change or switch, no more", !!top && top.length < 60, top && top.length);

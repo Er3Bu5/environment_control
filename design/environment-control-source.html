@@ -2004,7 +2004,10 @@ function drawChart() {
   $("#chart-stats").innerHTML = `<table class="cstats"><thead><tr><th>${M[k].unit}</th><th id="cs-at">Now</th>${extremes ? "<th>Min</th><th>Max</th>" : ""}</tr></thead><tbody>${rows.map((r, c) => { const st = chartStats(r.line); return `<tr><td><i style="background:${r.color}"></i>${esc(r.name)}</td><td id="cs-v${c}">${fmt(k, r.line[n].v)}</td>${extremes ? `<td data-cs="min">${cell(st.min)}</td><td data-cs="max">${cell(st.max)}</td>` : ""}</tr>`; }).join("")}</tbody></table>`;
   const held = pts[n].t - pts[0].t;
   $("#chart-note").textContent = held < ui.range * 60 - 60 ? `Home Assistant has kept ${Math.round(held / 1440)} days, back to ${dayWords(pts[0].t)}.` : "";
-  const kf = hasBand && lim.knownFrom !== null && lim.knownFrom > t0 && lim.knownFrom < t1 ? `<span class="keyline" id="chart-kf">Limits before ${whenWords(Math.round(lim.knownFrom), ui.range)} are shown as they are now.</span>` : "";
+  /* Before the record starts the backend holds the limits as they were when it started, not as they are now. The time is
+     worded as the panel words it: the clock within a day, the weekday and clock beyond. */
+  const kfAt = lim.knownFrom === null ? "" : ui.range <= 24 ? hhmm(Math.round(lim.knownFrom)) : `${dayWords(Math.round(lim.knownFrom)).split(" ")[0]} ${hhmm(Math.round(lim.knownFrom))}`;
+  const kf = hasBand && lim.knownFrom !== null && lim.knownFrom > t0 && lim.knownFrom < t1 ? `<span class="keyline" id="chart-kf">Limits before ${kfAt} are shown as they were at ${kfAt}.</span>` : "";
   $("#chart-key").innerHTML = (hasBand ? `<span><i style="background:var(--ideal)"></i>Ideal zone</span><span><i style="background:var(--band);outline:1px solid var(--line)"></i>Min to max</span>` : "") + `<span><i style="background:var(--shade);outline:1px solid var(--line)"></i>Lights off</span>` + kf;
   chartNow = { k, n, W, L, PW, X, XT, Y, T, PH, rows, at: null };
 }
