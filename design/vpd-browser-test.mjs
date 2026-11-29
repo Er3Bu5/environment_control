@@ -1397,6 +1397,25 @@ await tap(`[data-zmenu="${lastZone}"]`);
 const lastBox = await ev(`(()=>{const r=document.querySelector("#zmenu-${lastZone}").getBoundingClientRect();return {t:r.top,b:r.bottom,h:innerHeight}})()`);
 check("Menu: the last zone's menu still fits on screen", lastBox.t >= 0 && lastBox.b <= lastBox.h, lastBox);
 await key("Escape", 27);
+/* At 320 px a zone's row wraps, its button drops to the left, and a menu lined up with the button's right edge hung off
+   the screen (#103). Every zone's Setup menu, the zone's More and the page menu, from 320 px up. */
+{
+  const off = [];
+  const sideways = (sel, at) => ev(`(()=>{const b=document.querySelector('${sel}');b.click();const m=document.getElementById(b.getAttribute("aria-controls")),r=m.getBoundingClientRect(),w=document.documentElement.clientWidth,out=m.hidden||r.left<0||r.right>w?{at:"${at}",l:r.left,r:r.right,w}:null;b.click();return out})()`);
+  for (const w of [320, 340, 360, 390, 414, 480, 600, 768, 1024, 1280]) {
+    await phone(w, 800); await setupNow();
+    for (const id of await ev(`zones.map(z=>z.id)`)) off.push(await sideways(`[data-zmenu="${id}"]`, `${w} ${id}`));
+    off.push(await sideways(`[data-zmenu="nav"]`, `${w} nav`));
+    await ev(`ui.screen="zone";ui.zone="garden";render();window.scrollTo(0,0)`); await sleep(40);
+    off.push(await sideways(MORE, `${w} more`));
+  }
+  /* A menu left open while the window narrows is held inside it too, as the panel's is. */
+  await phone(1024, 800); await setupNow(); await ev(`document.querySelector('[data-zmenu="garden"]').click()`);
+  await phone(320, 800); await sleep(80);
+  off.push(await ev(`(()=>{const m=document.getElementById("zmenu-garden"),r=m.getBoundingClientRect(),w=document.documentElement.clientWidth,out=m.hidden||r.left<8||r.right>w-8?{at:"1024 to 320 garden",l:r.left,r:r.right,w}:null;closeMenus();return out})()`));
+  check("Menu: every menu opens inside the screen from 320 px up (#103)", off.every((x) => !x), off.filter(Boolean));
+  await phone(390, 844); await setupNow();
+}
 await tap('[data-zmenu="veg"]'); await tap('#zmenu-veg [data-details]');
 check("Menu: a step in it opens that step for its zone", (await ev(`!!ui.wiz && ui.wiz.id==="veg" && ui.wiz.step===0`)) === true, await ev(`ui.wiz && [ui.wiz.id, ui.wiz.step]`));
 await setupNow();
