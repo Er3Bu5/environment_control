@@ -8,8 +8,8 @@ const MARKS = { above: "#FF9800", in: "#4CAF50", under: "#7E57C2", temp: "#FF980
 
 /* The panel's own palettes, used as they are for Light and Dark, and under HA's colours for Home Assistant. */
 export const PALETTES = {
-  light: { v0: "#B0BEC5", v1: "#A5D6A7", v2: "#FFCC80", v3: "#CE93D8", vink: "#212121", vline: "#6E6E6E", shade: "#5C6BC014", band: "#9E9E9E2E", ideal: "#4CAF5059", llow: "#000000", lhigh: "#F1C40F", night: "#DDE1EA", tnom: "#43A047", tramp: "#9E9E9E", tcrit: "#D32F2F", "ramp-text": "#616161", bg: "#FAFAFA", card: "#FFFFFF", tile: "#F5F5F5", line: "#E0E0E0", fg: "#212121", muted: "#727272", primary: "#03A9F4", "on-primary": "#111111", ok: "#388E3C", warn: "#EF6C00", crit: "#D32F2F", dead: "#8A8A8A", off: "#BDBDBD", ...MARKS, barbg: "#EEEEEE", barfg: "#212121", barout: "#6B6B6B", barline: "#D0D0D0" },
-  dark: { v0: "#B0BEC5", v1: "#A5D6A7", v2: "#FFCC80", v3: "#CE93D8", vink: "#212121", vline: "#6E6E6E", shade: "#9FA8DA14", band: "#FFFFFF14", ideal: "#66BB6A55", llow: "#616161", lhigh: "#F1C40F", night: "#2A2F3A", tnom: "#66BB6A", tramp: "#757575", tcrit: "#EF5350", "ramp-text": "#BDBDBD", bg: "#111111", card: "#1C1C1C", tile: "#262626", line: "#2F2F2F", fg: "#E1E1E1", muted: "#9B9B9B", primary: "#03A9F4", "on-primary": "#111111", ok: "#66BB6A", warn: "#FFB74D", crit: "#EF5350", dead: "#8F8F8F", off: "#616161", ...MARKS, barbg: "#3A3A3A", barfg: "#E1E1E1", barout: "#A0A0A0", barline: "#4D4D4D" },
+  light: { v0: "#B0BEC5", v1: "#A5D6A7", v2: "#FFCC80", v3: "#CE93D8", vink: "#212121", vline: "#6E6E6E", shade: "#5C6BC014", band: "#9E9E9E2E", ideal: "#4CAF5059", llow: "#000000", lhigh: "#F1C40F", night: "#DDE1EA", tnom: "#43A047", tcrit: "#D32F2F", bg: "#FAFAFA", card: "#FFFFFF", tile: "#F5F5F5", line: "#E0E0E0", fg: "#212121", muted: "#727272", primary: "#03A9F4", "on-primary": "#111111", ok: "#388E3C", warn: "#EF6C00", crit: "#D32F2F", dead: "#8A8A8A", off: "#BDBDBD", ...MARKS, barbg: "#EEEEEE", barfg: "#212121", barout: "#6B6B6B", barline: "#D0D0D0" },
+  dark: { v0: "#B0BEC5", v1: "#A5D6A7", v2: "#FFCC80", v3: "#CE93D8", vink: "#212121", vline: "#6E6E6E", shade: "#9FA8DA14", band: "#FFFFFF14", ideal: "#66BB6A55", llow: "#616161", lhigh: "#F1C40F", night: "#2A2F3A", tnom: "#66BB6A", tcrit: "#EF5350", bg: "#111111", card: "#1C1C1C", tile: "#262626", line: "#2F2F2F", fg: "#E1E1E1", muted: "#9B9B9B", primary: "#03A9F4", "on-primary": "#111111", ok: "#66BB6A", warn: "#FFB74D", crit: "#EF5350", dead: "#8F8F8F", off: "#616161", ...MARKS, barbg: "#3A3A3A", barfg: "#E1E1E1", barout: "#A0A0A0", barline: "#4D4D4D" },
 } as const;
 
 export const styles = css`
@@ -63,17 +63,23 @@ export const styles = css`
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
   .card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
   .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 12px; }
-  /* Zone cards go three across only once each gets 640px: narrower, the tracks and state chips are cramped. Below that a
-     column is kept wider than a third, so the row holds two. The Overview's width is let out only on a screen wide enough
-     for three; under it the page keeps the width every other page has. Four go across on the same 640px, so the width is
-     let out again only on an ultrawide screen with room for four (#119). Two go across only once each gets 520px:
-     narrower, a card's tracks get too short to read (#119). */
-  .cards.zones { container-type: inline-size; grid-template-columns: repeat(auto-fit, minmax(max(min(520px, 100%), min(calc((100% - 24px) / 3 + 1px), 640px)), 1fr)); }
-  /* One across, a card stops at about the widest it gets two across, so the step down from two is a modest change in its
-     size rather than a doubling. A phone is narrower than that, so there it still fills the width. */
-  @container (max-width: 1051.98px) { .cards.zones > .zone-card, .cards.zones > .fam { width: 100%; max-width: 700px; justify-self: center; } }
-  @media (min-width: 1976px) { .wrap:has(> .cards.zones) { max-width: 2100px; } }
-  @media (min-width: 2640px) { .wrap:has(> .cards.zones) { max-width: 2760px; } }
+  /* Two go across only once each gets 600px (a container of 1212px, two cards and the gap), so a card never drops far
+     below the 700px it has one across; at 520px a card's tracks were still readable (#119), but the step down from one
+     across was too large (#187). A card tops out at 700px, the width it has one across, and three or four go across only
+     once each gets that much, so once a screen gives a card 700px a larger one never gives it less (#187). Below that a
+     column is kept wider than a third, so the row holds two. */
+  .cards.zones { container-type: inline-size; grid-template-columns: repeat(auto-fit, minmax(max(min(600px, 100%), min(calc((100% - 24px) / 3 + 1px), 700px)), 1fr)); }
+  /* One across, a card stops at the widest it gets two across, so the step down from two is a modest change in its size
+     rather than a doubling. A phone is narrower than that, so there it still fills the width. */
+  @container (max-width: 1211.98px) { .cards.zones > .zone-card, .cards.zones > .fam { width: 100%; max-width: 700px; justify-self: center; } }
+  /* Overview's page, its banners and heading with its cards, is let out to two, three or four 700px cards across as the
+     frame allows; every other page keeps 1100px. Each step up waits for 24px more than the cards and the page's padding
+     need, as the frame's width counts a scrollbar the page doesn't get. */
+  .wrap:has(> .cards.zones) { max-width: 1412px; }
+  @media (min-width: 2180px) { .wrap:has(> .cards.zones) { max-width: 2124px; } }
+  @media (min-width: 2892px) { .wrap:has(> .cards.zones) { max-width: 2836px; } }
+  /* Moved over by centreRows, so a row that isn't full sits in the middle without changing where any card is placed. */
+  .cards.zones > * { position: relative; left: var(--rowshift, 0px); }
   .zone-card { text-align: left; color: inherit; font: inherit; }
   .zone-card:hover { border-color: var(--primary); }
   /* The linked line and the combine note share the name's line, so they push nothing down and the tracks of every card in
@@ -108,7 +114,7 @@ export const styles = css`
   .fambar { display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 12px; background: var(--tile); border: 1px solid var(--line); border-bottom: 0; border-radius: 12px 12px 0 0; }
   .fambar .ic { flex: none; }
   .fam.sorting .famcards > .zone-card:first-child { border-top-left-radius: 0; border-top-right-radius: 0; }
-  @container (min-width: 1052px) {
+  @container (min-width: 1212px) {
     .fam.n2 { grid-column: span 2; grid-row: auto; }
     .fam.n2 .famcards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .fam.n2 .famcards > .zone-card:not(:last-child) { border-bottom-width: 1px; padding-bottom: 14px; border-right-width: var(--seam); padding-right: var(--seampad-inline); }
@@ -181,7 +187,8 @@ export const styles = css`
   .look[aria-pressed="true"] { border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary); font-weight: 500; }
   .look[aria-pressed="true"] svg { fill: var(--primary); }
 
-  .btn.danger { background: var(--crit); border-color: var(--crit); color: #FFFFFF; font-weight: 500; }
+  /* standout is the same red for a button that must not be missed, kept apart from danger so that class still means a destructive action. */
+  .btn.danger, .btn.standout { background: var(--crit); border-color: var(--crit); color: #FFFFFF; font-weight: 500; }
   .fixlink { border: 0; background: none; padding: 2px 0; font: inherit; color: var(--primary); cursor: pointer; text-align: left; }
   .fixlink:hover { text-decoration: underline; }
   .fixlink[hidden] { display: none; }
@@ -340,7 +347,9 @@ export const styles = css`
   /* Live readings, as the mock draws them: tinted-icon tiles, each reading on a line-and-dot band track. */
   .ic { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; flex: none; background: color-mix(in srgb, var(--c) 20%, transparent); }
   .ic svg { width: 21px; height: 21px; fill: var(--c); }
-  .pill.low, .pill.high { color: var(--ramp-text); }
+  /* Low and High are the warning member of the state pills, between Ideal's outline and Critical's solid fill, so a
+     row's pill, bar and marker all read the traffic light colours (#192). */
+  .pill.low, .pill.high { color: var(--fg); background: color-mix(in srgb, var(--warn) 22%, var(--card)); border-color: var(--warn); }
   .pill.critlow, .pill.crithigh { color: #FFFFFF; background: var(--crit); border-color: var(--crit); }
   .pill.dead { color: var(--dead); border-style: dashed; }
   .notice.critical { background: color-mix(in srgb, var(--crit) 16%, var(--card)); }
@@ -354,12 +363,14 @@ export const styles = css`
   .track { position: relative; height: 14px; border-bottom: 1px solid var(--off); min-width: 0; }
   .track .bandc { position: absolute; top: 3px; bottom: 0; left: 0; right: 0; background: var(--tcrit); }
   .track.unset .bandc { background: var(--line); }
-  .track .bandr { position: absolute; top: 3px; bottom: 0; background: var(--tramp); }
+  /* Outside the ideal zone but not critical is the warning colour, so the bar reads red, yellow, green like the
+     zone's state dot (#192). */
+  .track .bandr { position: absolute; top: 3px; bottom: 0; background: var(--warn); }
   .track .bandi { position: absolute; top: 3px; bottom: 0; background: var(--tnom); }
   .track .tick { position: absolute; top: 3px; bottom: 0; width: 1px; background: var(--fg); }
   .track .dot { position: absolute; bottom: -5px; width: 9px; height: 9px; margin-left: -6px; border-radius: 50%; border: 2px solid var(--card); box-sizing: content-box; background: var(--fg); }
   .track .dot.ok { background: var(--tnom); }
-  .track .dot.low, .track .dot.high { background: var(--tramp); }
+  .track .dot.low, .track .dot.high { background: var(--warn); }
   .track .dot.critlow, .track .dot.crithigh { background: var(--crit); }
   .rows { display: flex; flex-direction: column; gap: 12px; }
   .mrow { display: grid; grid-template-columns: 36px 78px minmax(0, 1fr) 76px; gap: 8px; align-items: center; }

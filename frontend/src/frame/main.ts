@@ -189,7 +189,7 @@ import {
   zoneReading,
 } from "./readings";
 import { onColor } from "./colour";
-import { levelledHeights } from "./heads";
+import { levelledHeights, rowShifts } from "./heads";
 import { PALETTES, styles } from "./styles";
 import {
   KEPT,
@@ -504,6 +504,7 @@ export class EcApp extends LitElement {
     if (w !== this.zoneGridW) {
       this.zoneGridW = w;
       this.levelHeads();
+      this.centreRows();
     }
   });
   private leafBack: { screen: Screen; zoneId: string | null } = { screen: "setup", zoneId: null };
@@ -881,7 +882,10 @@ export class EcApp extends LitElement {
       this.zoneGridW = 0;
       if (zoneGrid) this.zoneGridRO.observe(zoneGrid);
     }
-    if (zoneGrid) this.levelHeads();
+    if (zoneGrid) {
+      this.levelHeads();
+      this.centreRows();
+    }
     const held = this.draftCount > 0;
     this.classList.toggle("drafting", (this.screen === "setup" && !!(this.leafw || this.sched || this.wiz || this.mapw || this.lay || this.guide || this.linkw)) || this.sortOn);
     this.classList.toggle("typing", this.typing);
@@ -2749,7 +2753,7 @@ export class EcApp extends LitElement {
         : nothing;
       return card(z, html`
         <div class="card-head"><h2>${z.name}</h2>${note}${stepsLeft(z).length ? html`<span class="pill warn">Not set up</span>` : nothing}${sorting ? cardArrows(z) : nothing}</div>
-        ${z.description ? html`<p class="small muted">${z.description}</p>` : nothing} ${this.periodBlock(z)}
+        ${this.periodBlock(z)}
         <div class="rows">
           ${METRICS.map(
             (k) => html`<div class="mrow">
@@ -2799,6 +2803,21 @@ export class EcApp extends LitElement {
     heads.forEach((h, i) => {
       const t = wanted[i];
       if (t !== null) h.style.minHeight = `${t}px`;
+    });
+  }
+
+  /* After levelHeads, whose heights can move the rows below. Cards are moved with a relative offset, so no card's place in
+     the grid changes and the next read starts from where the grid put them. */
+  private centreRows(): void {
+    const grid = this.zoneGrid as HTMLElement | null;
+    if (!grid) return;
+    const items = [...grid.children] as HTMLElement[];
+    for (const it of items) it.style.removeProperty("--rowshift");
+    if (getComputedStyle(grid).gridTemplateColumns.split(" ").length < 2) return;
+    const shifts = rowShifts(grid.getBoundingClientRect(), items.map((it) => it.getBoundingClientRect()));
+    items.forEach((it, i) => {
+      const shift = shifts[i];
+      if (shift !== null) it.style.setProperty("--rowshift", `${shift}px`);
     });
   }
 
@@ -3965,7 +3984,7 @@ export class EcApp extends LitElement {
         >`;
       body = html`<div class="fields">${this.number("lay-u", "Units", d.units, { min: 1, max: 200, step: 1 }, (v) => this.setLay((x) => typed(x, "units", v)))}</div>
         <div class="row">
-          ${stepper("rows", "Rows")}${stepper("cols", "Columns")}
+          ${stepper("cols", "Columns")}${stepper("rows", "Rows")}
           <button class="btn" ?disabled=${!(d.units >= 1)} @click=${() => this.setLay((x) => ([x.rows, x.cols] = suggestGrid(Math.round(x.units), x.w, x.d)))}>Suggest a grid</button>
         </div>
         ${Number.isFinite(d.w) && d.rows && d.cols ? html`<p class="small muted">Each circle is one unit. Units sit about ${(d.w / d.cols).toFixed(2)} x ${(d.d / d.rows).toFixed(2)} m apart.</p>` : nothing}
@@ -4061,7 +4080,7 @@ export class EcApp extends LitElement {
             <div class="sensor-list">${d.virt.map((v) => opt(v, needs))}</div>`
         : nothing}
       <div class="row">
-        <button class="btn" @click=${() => this.editDevicesFromPlacement()}>Add or edit devices</button>
+        <button class="btn standout" @click=${() => this.editDevicesFromPlacement()}>Add or edit devices</button>
         <span class="small muted">Sensors, devices and virtual devices are added, named and removed in Device identification.</span>
       </div>
       <div class="now"><strong>${prompt}</strong></div>
