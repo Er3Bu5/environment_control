@@ -354,6 +354,8 @@ body { display: block; min-height: 100vh; background: var(--bg); color: var(--fg
   .pill.critlow, .pill.crithigh { color: #FFFFFF; background: var(--crit); border-color: var(--crit); }
   .pill.dead { color: var(--dead); border-style: dashed; }
   .notice.critical { background: color-mix(in srgb, var(--crit) 16%, var(--card)); }
+  /* Amber like the dot and pills, so an entry that is only outside the ideal zone does not read as critical. */
+  .notice.warn .fixlink { color: var(--warn); }
   .period { display: flex; flex-direction: column; gap: 5px; }
   .period-top { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 10px; font-size: 13px; }
   .period-top strong { font-weight: 500; }
@@ -1058,7 +1060,7 @@ function renderOverview() {
   const link = ([text, , id, k]) => `<button class="fixlink" data-go="zone" data-zone="${id}" data-gometric="${k}">${esc(text)} &rsaquo;</button>`;
   const group = (list, title, cls) => (list.length ? `<div class="notice ${cls}"><strong>${title}</strong>${list.map(link).join("")}</div>` : "");
   const judgedAny = zones.some((z) => targetsSet(targetsOf(z)) && envOf(z).length);
-  const banner = states.length ? group(states.filter((s) => s[1]), "Critical", "critical") + group(states.filter((s) => !s[1]), "Outside ideal zone", "") : judgedAny ? `<div class="notice calm"><strong>All zones ideal</strong></div>` : "";
+  const banner = states.length ? group(states.filter((s) => s[1]), "Critical", "critical") + group(states.filter((s) => !s[1]), "Outside ideal zone", "warn") : judgedAny ? `<div class="notice calm"><strong>All zones ideal</strong></div>` : "";
   const a = ui.sort, shown = sortedZones();
   /* While sorting, a card is no button, so a tap on it can't open its zone and lose the order. A family moves as one
      block, by its own arrows, and a card in it moves only inside it, so a family is never split. */
