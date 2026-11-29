@@ -4032,7 +4032,7 @@ export class EcApp extends LitElement {
             <div class="sensor-list">${d.virt.map((v) => opt(v, needs))}</div>`
         : nothing}
       <div class="row">
-        <button class="btn" @click=${() => this.editDevicesFromPlacement()}>Add or edit devices</button>
+        <button class="btn standout" @click=${() => this.editDevicesFromPlacement()}>Add or edit devices</button>
         <span class="small muted">Sensors, devices and virtual devices are added, named and removed in Device identification.</span>
       </div>
       <div class="now"><strong>${prompt}</strong></div>

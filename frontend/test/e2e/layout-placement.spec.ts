@@ -42,6 +42,23 @@ test.describe("zone layout and placement", () => {
     await expect.poll(async () => (await stored(page)).zones.find((z) => z.id === "veg")?.layout).toEqual({ w: 2.4, d: 1.2, units: 8, rows: 2, cols: 4 });
   });
 
+  test("Device placement's Add or edit devices is red to stand out, without the class that means a destructive action (#185)", async ({ page }) => {
+    const frame = await openFromMenu(page, "Garden", "Device placement");
+    const button = app(frame).getByRole("button", { name: "Add or edit devices", exact: true });
+    await expect(button).toBeVisible();
+    await expect(button).not.toHaveClass(/danger/);
+    const [background, crit] = await button.evaluate((el) => {
+      const probe = document.createElement("span");
+      probe.style.background = "var(--crit)";
+      el.after(probe);
+      const colours = [getComputedStyle(el).backgroundColor, getComputedStyle(probe).backgroundColor];
+      probe.remove();
+      return colours;
+    });
+    expect(crit).not.toBe("rgba(0, 0, 0, 0)");
+    expect(background).toBe(crit);
+  });
+
   test("Device placement's buttons are pinned to the foot of the window too, with the map still above them", async ({ page }) => {
     await page.setViewportSize({ width: page.viewportSize()!.width, height: 520 });
     const frame = await openFromMenu(page, "Garden", "Device placement");
