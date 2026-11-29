@@ -273,6 +273,29 @@ class FakeHA {
       if ([h.day, h.night].some((e) => e !== undefined && !e.startsWith("input_datetime."))) this.fail(`${z.id} links lights on or off to something that isn't a time helper`);
       if ([h.morning, h.daylight, h.evening, ...flat(h.bands), ...flat(h.light)].some((e) => e !== undefined && !e.startsWith("input_number."))) this.fail(`${z.id} links a number setting to something that isn't a number helper`);
     }
+    /* Each reading's limits run Min <= Low <= Target <= High <= Max, equal neighbours allowed, judged at the values in
+       force: a linked Min, Target or Max is what HA holds, unless this save brings a new one, which the panel writes to
+       the helper straight after. Only a reading whose limits this save changes is judged, so a helper moved in HA
+       can't make an unrelated save, such as a rename, fail. */
+    const AT = { min: 0, target: 2, max: 4 }, PERIOD = { day: "Day", night: "Night" }, METRIC = { temperature: "Temperature", humidity: "Humidity", vpd: "VPD" };
+    for (const z of c.zones) {
+      const old = (before?.zones || []).find((o) => o.id === z.id);
+      for (const p of Object.keys(PERIOD)) for (const k of Object.keys(METRIC)) {
+        const b = z.bands?.[p]?.[k], was = old?.bands?.[p]?.[k], links = (z.linked && z.helpers?.bands?.[p]?.[k]) || {}, wasLinks = (old?.linked && old?.helpers?.bands?.[p]?.[k]) || {};
+        if (!Array.isArray(b) || b.length !== 5) continue;
+        const slotAt = (i) => Object.keys(AT).find((s) => AT[s] === i);
+        const held = (i) => { const slot = slotAt(i), st = slot && links[slot] && this.states[links[slot]], n = st ? Number(st.state) : NaN; return Number.isFinite(n) ? n : null; };
+        /* A newly linked helper is only read, never written by the save that links it, so what it holds is in force. */
+        const relinked = (i) => { const slot = slotAt(i); return !!slot && links[slot] !== wasLinks[slot]; };
+        const brings = (i) => b[i] !== was?.[i] && (held(i) === null || (!relinked(i) && b[i] !== held(i)));
+        if (![0, 1, 2, 3, 4].some((i) => brings(i) || relinked(i))) continue;
+        const [mn, lo, tg, hi, mx] = b.map((x, i) => (x === null || held(i) === null || brings(i) ? x : held(i)));
+        if (![mn, lo, hi, mx].every(Number.isFinite)) continue;
+        const named = `Zone: ${z.name || z.id}'s ${PERIOD[p]} ${METRIC[k]}`;
+        if (lo < mn || lo > (tg ?? mx)) this.fail(`${named} Low has to be between Min and ${tg === null ? "Max" : "Target"}. They run Min, Low, Target, High, Max.`);
+        if (hi > mx || hi < (tg ?? lo)) this.fail(`${named} High has to be between ${tg === null ? "Low" : "Target"} and Max. They run Min, Low, Target, High, Max.`);
+      }
+    }
     const onOff = (list) => list === undefined || (Array.isArray(list) && list.length <= 20 && list.every((e) => typeof e === "string" && /^(switch|light|input_boolean)\.[a-z0-9_]+$/.test(e)));
     for (const z of c.zones) {
       if (z.emersonMode !== undefined && !["none", "helper", "fixed", "detected"].includes(z.emersonMode)) this.fail(`${z.id} has a red light source this panel doesn't know`);

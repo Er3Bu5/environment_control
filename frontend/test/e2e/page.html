@@ -39,6 +39,18 @@ customElements.define("ha-sidebar", class extends HTMLElement {
 const params = new URLSearchParams(location.search);
 if (params.has("primary")) document.documentElement.style.setProperty("--primary-color", params.get("primary"));
 const fakeHA = new FakeHA(SEED);
+/* The backend holds links one to one (#189). The mock's fake HA doesn't, for its own checks, so the panel's tests add
+   the rule here, as the backend words it: only a link a save makes or moves is held to it. */
+const checkConfig = fakeHA.checkConfig.bind(fakeHA);
+fakeHA.checkConfig = (c, before) => {
+  checkConfig(c, before);
+  const was = new Map((before?.zones || []).map((z) => [z.id, z.parent]));
+  for (const z of c.zones) {
+    if (z.parent === undefined || was.get(z.id) === z.parent || !c.zones.some((o) => o !== z && o.parent === z.parent)) continue;
+    const p = c.zones.find((o) => o.id === z.parent);
+    fakeHA.fail(`Zone: ${p.name || p.id} already has a linked zone. For now a zone can have only one.`);
+  }
+};
 /* The backend's catalog, as the real one shapes it. One name is markup, to prove the frame draws it as text. */
 const CATALOG = {
   devices: [

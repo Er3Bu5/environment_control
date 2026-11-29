@@ -80,6 +80,15 @@ check("Sandbox: the frame can't reach HA's page, storage or cookies, can't fetch
 const sandboxed = await onHA(`(()=>{const p=document.querySelector("environment-control-panel");return {shadowClosed:p.shadowRoot===null,frames:document.querySelectorAll("iframe").length}})()`);
 check("Sandbox: the frame sits in the host's closed shadow root, out of the page's reach", sandboxed.shadowClosed && sandboxed.frames === 0, sandboxed);
 
+/* #187: Overview's zone cards row by row at a width, each card's distance from the grid's left and right edges, and the
+   width a column has there, for checking that a row the cards don't fill is centred and a full one isn't moved. */
+const overviewRows = async (w) => {
+  await send("Emulation.setDeviceMetricsOverride", { width: w, height: 900, deviceScaleFactor: 1, mobile: false }); await sleep(120);
+  return ev(`(()=>{const e=document.querySelector("#main .cards.zones"),g=e.getBoundingClientRect(),cols=getComputedStyle(e).gridTemplateColumns.split(" ").length,rows={};for(const c of document.querySelectorAll("#main .zone-card")){const r=c.getBoundingClientRect(),t=Math.round(r.top);(rows[t]||(rows[t]=[])).push({zone:c.dataset.zone,l:Math.round(r.left-g.left),r:Math.round(g.right-r.right),w:Math.round(r.width)})}return {cols,col:Math.round((g.width-12*(cols-1))/cols),rows:Object.keys(rows).sort((a,b)=>a-b).map(k=>rows[k].sort((a,b)=>a.l-b.l))}})()`);
+};
+/* A row is full when it runs edge to edge, and centred when the space either side of it is the same. */
+const rowFull = (row) => Math.abs(row[0].l) <= 1 && Math.abs(row[row.length - 1].r) <= 1;
+const rowCentred = (row) => Math.abs(row[0].l - row[row.length - 1].r) <= 1;
 // A real-data build has no fixture to test against, so this checks it against what Home Assistant reported.
 if (process.env.SMOKE) {
   const want = JSON.parse(readFileSync(`${dir}/ha-snap/expect.json`, "utf8"));
@@ -95,6 +104,14 @@ if (process.env.SMOKE) {
     check(`${id}: light matches HA`, w.light === null ? n.light === null : close(n.light, w.light, 1), [n.light, w.light]);
   }
   await go(`ui.screen="overview";render()`); await clean("Overview"); await shot("real-overview");
+  /* #187: the stakeholder links Nursery to Veg in the panel, which the snapshot doesn't carry, so the pair sits between
+     Garden and Breeding and on a wide screen each of those two has a row to itself. */
+  await ev(`(()=>{const z=zoneById("nursery");window.parent187="parent" in z?[z.parent]:[];z.parent="veg";render()})()`);
+  const realRows = await overviewRows(1400);
+  /* Put back exactly as it was, no parent key at all if it had none, or the zones read as changed from what is stored. */
+  await ev(`(()=>{const z=zoneById("nursery");if(window.parent187.length)z.parent=window.parent187[0];else delete z.parent;render()})()`); await send("Emulation.clearDeviceMetricsOverride"); await sleep(120);
+  const realNames = realRows.rows.map((row) => row.map((c) => c.zone).join());
+  check("Overview: at 1400px, with Nursery linked to Veg, Garden and Breeding each sit centred on a row of their own at a column's width, the pair edge to edge between them", realRows.cols === 2 && realNames.join("|") === "garden|veg,nursery|breeding" && [0, 2].every((i) => rowCentred(realRows.rows[i]) && realRows.rows[i][0].l > 100 && Math.abs(realRows.rows[i][0].w - realRows.col) <= 1) && rowFull(realRows.rows[1]), realRows);
   check("Overview: every zone with light draws its graph", (await ev(`document.querySelectorAll("#main .zone-card svg.lspark").length`)) === (await ev(`zones.filter(z=>lightLine(z)).length`)));
   for (const z of ["garden", "veg", "nursery", "breeding"]) { await go(`ui.screen="zone";ui.zone="${z}";render()`); await clean(z); await shot(`real-${z}`); }
   for (const [s, name] of [["devices", "Devices"], ["setup", "Setup"]]) { await go(`ui.screen="${s}";render()`); await clean(name); }
@@ -670,26 +687,58 @@ await phone(390, 844);
   check("Joined: side by side the seam is 2px, the tab's border matches it, and the tab clears the state chip on its left and the reading icon on its right by at least 10px", same(seamSide.seam, ["2px", "2px"]) && seamSide.tab === "2px" && seamSide.chip >= 10 && seamSide.icon >= 10, seamSide);
   await shot("joined-seam-1280-light");
   await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] }); await sleep(60); await shot("joined-seam-1280-dark"); await send("Emulation.setEmulatedMedia", { features: [] }); await sleep(60);
-  const badges = await ev(`[...document.querySelectorAll("#main .zone-card")].map(c=>[c.querySelector("h2").textContent,[...c.querySelectorAll(".parentbadge")].map(b=>b.textContent+(b.previousElementSibling&&b.previousElementSibling.tagName==="H2"?" by name":"")).join(),(c.querySelector(".zlinked")||{}).textContent||""])`);
-  check("Joined: the parent carries a Parent badge beside its name, whichever place it sits, and the linked card still says what it's linked to", same(badges, [["Garden", "", ""], ["Nursery", "", "Linked to Zone: Veg"], ["Veg", "Parent by name", "Zone: Nursery is linked to this zone"]]), badges);
+  /* #189: the link icon says which zone is the parent, so no Parent badge sits beside its name any more. */
+  const badges = await ev(`[...document.querySelectorAll("#main .zone-card")].map(c=>[c.querySelector("h2").textContent,c.querySelectorAll(".parentbadge").length+[...c.querySelectorAll(".card-head *")].filter(e=>e.textContent.trim()==="Parent").length,(c.querySelector(".zlinked")||{}).textContent||"",(c.querySelector(".linktab")||{}).title||""])`);
+  check("Joined: no card carries a Parent badge or the link's words, and the tab between the pair says which is linked to which (#189)", same(badges, [["Garden", 0, "", ""], ["Nursery", 0, "", "Zone: Nursery is linked to Zone: Veg"], ["Veg", 0, "", ""]]), badges);
   /* The linked line and the combine note sit on the name's line, so a linked or combined card's tracks start level with the rest of its row. */
-  const titleLine = () => ev(`(()=>{const R=(e)=>e&&e.getBoundingClientRect(),hit=(a,b)=>!!(a&&b)&&a.left<b.right-0.5&&b.left<a.right-0.5&&a.top<b.bottom-0.5&&b.top<a.bottom-0.5,vo=(a,b)=>!!(a&&b)&&a.top<b.bottom&&b.top<a.bottom;return [...document.querySelectorAll("#main .zone-card")].map(c=>{const r=R(c),h=R(c.querySelector("h2")),n=R(c.querySelector(".cardnote")),b=R(c.querySelector(".parentbadge"));return {zone:c.dataset.zone,top:Math.round(r.top),track:Math.round(R(c.querySelector(".track")).top),linked:vo(h,R(c.querySelector(".zlinked"))),combined:vo(h,R(c.querySelector(".zcombined"))),inside:[h,n,b].filter(Boolean).every(x=>x.left>=r.left-0.5&&x.right<=r.right+0.5),clash:hit(n,h)||hit(n,b)}})})()`);
+  const titleLine = () => ev(`(()=>{const R=(e)=>e&&e.getBoundingClientRect(),hit=(a,b)=>!!(a&&b)&&a.left<b.right-0.5&&b.left<a.right-0.5&&a.top<b.bottom-0.5&&b.top<a.bottom-0.5,vo=(a,b)=>!!(a&&b)&&a.top<b.bottom&&b.top<a.bottom;return [...document.querySelectorAll("#main .zone-card")].map(c=>{const r=R(c),h=R(c.querySelector("h2")),n=R(c.querySelector(".cardnote"));return {zone:c.dataset.zone,top:Math.round(r.top),track:Math.round(R(c.querySelector(".track")).top),linked:vo(h,R(c.querySelector(".zlinked"))),combined:vo(h,R(c.querySelector(".zcombined"))),inside:[h,n].filter(Boolean).every(x=>x.left>=r.left-0.5&&x.right<=r.right+0.5),clash:hit(n,h)}})})()`);
   const tl = await titleLine(), tlz = (id) => tl.find((c) => c.zone === id) || {};
-  check("Title line: on a linked card the linked text sits on the name's line, both sides of the link", tlz("nursery").linked && tlz("veg").linked, tl);
+  check("Title line: a linked card has no link text on the name's line, either side of the link (#189)", tlz("nursery").linked === false && tlz("veg").linked === false && tl.length === 3, tl);
   check("Title line: a card with several sensors says how they combine on the name's line", tlz("garden").combined, tl);
-  /* Three across only once each card gets about 640px, so not on a 1700px screen, where they'd be cramped. */
+  /* Three across only once each card gets 700px, so not on a 1700px screen, where they'd be cramped (#187). */
   const perRow = async (w) => { await send("Emulation.setDeviceMetricsOverride", { width: w, height: 900, deviceScaleFactor: 1, mobile: false }); await sleep(80); return ev(`(()=>{const n={};for(const c of document.querySelectorAll("#main .zone-card")){const t=Math.round(c.getBoundingClientRect().top);n[t]=(n[t]||0)+1}return Math.max(...Object.values(n))})()`); };
   const rows1700 = await perRow(1700), rows2300 = await perRow(2300);
   check("Grid: at 1700px no row of the Overview holds three cards, and at 2300px one does", rows1700 < 3 && rows2300 === 3, { rows1700, rows2300 });
-  /* #119: four across on an ultrawide screen, on the same 640px a card, so it takes at least four zones on their own. */
+  /* #119: four across on an ultrawide screen, on the same 700px a card (#187), so it takes at least four zones on their own. */
   await ev(`["g2","g3","g4"].forEach((id,i)=>zones.push({...JSON.parse(JSON.stringify(zoneById("garden"))),id,name:"Garden "+(i+2),parent:null}));render()`); await sleep(60);
   const wide = {};
   for (const w of [1700, 2300, 2560, 3440, 5120]) wide[w] = await perRow(w);
   const cardW = await ev(`Math.round(document.querySelector("#main .zone-card").getBoundingClientRect().width)`);
   await ev(`zones.splice(0,zones.length,...zones.filter(z=>!["g2","g3","g4"].includes(z.id)));render()`); await perRow(2300);
   check("Grid: with four zones on their own, a row holds two at 1700px, three at 2300px and 2560px, and four at 3440px and 5120px, a card never wider than about 700px there", same(wide, { 1700: 2, 2300: 3, 2560: 3, 3440: 4, 5120: 4 }) && cardW >= 640 && cardW <= 700, { wide, cardW });
+  /* #187: a row the cards don't fill is centred as a group, each card at a column's width, the last row like any other;
+     a full row, of two cards or of the joined pair, stays edge to edge. */
+  const lone = {};
+  lone.pair = await overviewRows(1280);
+  await ev(`["g2","g3"].forEach((id,i)=>zones.push({...JSON.parse(JSON.stringify(zoneById("garden"))),id,name:"Garden "+(i+2),parent:null}));render()`); await sleep(60);
+  lone.two = await overviewRows(1280); lone.three = await overviewRows(2300);
+  await ev(`zones.splice(zones.findIndex(z=>z.id==="g3"),1);render()`); await sleep(60);
+  lone.odd = await overviewRows(1280);
+  await ev(`zones.splice(0,zones.length,...zones.filter(z=>!["g2","g3"].includes(z.id)));render()`); await perRow(2300);
+  const names = (o) => o.rows.map((row) => row.map((c) => c.zone).join()), at = (o, i) => o.rows[i] || [{}];
+  check("Grid: two across, a card alone on its row sits centred at a column's width, and the joined pair below it still runs edge to edge", same(names(lone.pair), ["garden", "nursery,veg"]) && rowCentred(at(lone.pair, 0)) && at(lone.pair, 0)[0].l > 100 && Math.abs(at(lone.pair, 0)[0].w - lone.pair.col) <= 1 && rowFull(at(lone.pair, 1)), lone.pair);
+  check("Grid: two across, a full row of two separate cards stays edge to edge, and an odd card left over at the end is centred too", same(names(lone.two), ["garden", "nursery,veg", "g2,g3"]) && rowFull(at(lone.two, 2)) && Math.abs(at(lone.two, 2)[0].w - lone.two.col) <= 1 && same(names(lone.odd), ["garden", "nursery,veg", "g2"]) && rowCentred(at(lone.odd, 2)) && at(lone.odd, 2)[0].l > 100 && Math.abs(at(lone.odd, 2)[0].w - lone.odd.col) <= 1, { two: lone.two, odd: lone.odd });
+  check("Grid: three across, a full row stays edge to edge and the two cards left over are centred together, at a column's width", lone.three.cols === 3 && same(names(lone.three), ["garden,nursery,veg", "g2,g3"]) && rowFull(at(lone.three, 0)) && rowCentred(at(lone.three, 1)) && at(lone.three, 1)[0].l > 100 && at(lone.three, 1).every((c) => Math.abs(c.w - lone.three.col) <= 1), lone.three);
   const tl3 = await titleLine(), tl3z = (id) => tl3.find((c) => c.zone === id) || {};
   check("Title line: a linked card's first track starts level with an unlinked card's in the same row", tl3z("garden").top === tl3z("veg").top && tl3z("garden").track === tl3z("veg").track && tl3z("nursery").track === tl3z("veg").track, tl3);
+  /* #187: the stakeholder found a card narrower on a larger screen (two across, 544px) than on a smaller one (one across,
+     700px), and wanted the larger screen's cards let out rather than the smaller screen's held in. Overview's banners and
+     heading widen with its grid, so they keep its edges. */
+  const edgesAt = async (w) => { await overviewRows(w); return ev(`(()=>{const w=document.querySelector("#main .wrap"),R=(e)=>{const r=e.getBoundingClientRect();return [Math.round(r.left),Math.round(r.right)]};return {grid:R(w.querySelector(".cards.zones")),others:[w.querySelector(".pagehead"),...w.querySelectorAll(":scope > .notice")].filter(Boolean).map(R)}})()`); };
+  const oneAt1000 = await overviewRows(1000), oneW = Math.min(...oneAt1000.rows.flat().map((c) => c.w));
+  const loneAt1500 = await overviewRows(1500), loneW = (loneAt1500.rows.find((row) => row.length === 1 && row[0].zone === "garden") || [{}])[0];
+  const pairAt1500 = loneAt1500.rows.find((row) => row.length === 2) || null, edges1500 = await edgesAt(1500), edges2300 = await edgesAt(2300);
+  await ev(`["g2","g3"].forEach((id,i)=>zones.push({...JSON.parse(JSON.stringify(zoneById("garden"))),id,name:"Garden "+(i+2),parent:null}));render()`); await sleep(60);
+  const fullAt1500 = (await overviewRows(1500)).rows.find((row) => row.some((c) => c.zone === "g2")) || [];
+  await ev(`zones.splice(0,zones.length,...zones.filter(z=>!["g2","g3"].includes(z.id)));render()`); await sleep(60);
+  check("Grid: one across at 1000px a card is 700px wide", oneAt1000.cols === 1 && oneW >= 699 && oneAt1000.rows.flat().every((c) => c.w <= 700), oneAt1000);
+  check("Grid: at 1500px a card in a full row of two and a lone card centred on its row are each at least as wide as a card one across at 1000px", loneAt1500.cols === 2 && fullAt1500.length === 2 && rowFull(fullAt1500) && fullAt1500.every((c) => c.w >= oneW - 2) && loneW.w >= oneW - 2 && rowCentred([loneW]), { oneW, lone: loneW, full: fullAt1500 });
+  check("Grid: at 1500px the linked pair side by side fills its row", !!pairAt1500 && rowFull(pairAt1500), pairAt1500);
+  check("Grid: at 1500px and 2300px Overview's heading and banners share the grid's left and right edges", [edges1500, edges2300].every((e) => e.others.length >= 2 && e.others.every((o) => Math.abs(o[0] - e.grid[0]) <= 1 && Math.abs(o[1] - e.grid[1]) <= 1)) && edges1500.grid[1] - edges1500.grid[0] > 1100, { edges1500, edges2300 });
+  await phone(390, 844); await sleep(120);
+  const phoneCard = await ev(`(()=>{const g=document.querySelector("#main .cards.zones").getBoundingClientRect();return {vw:innerWidth,grid:Math.round(g.width),cards:[...document.querySelectorAll("#main .zone-card")].map(c=>Math.round(c.getBoundingClientRect().width))}})()`);
+  await send("Emulation.setTouchEmulationEnabled", { enabled: false });
+  check("Grid: on a 390px phone every card fills the width between the page's gutters", phoneCard.grid >= phoneCard.vw - 34 && phoneCard.cards.every((w) => Math.abs(w - phoneCard.grid) <= 1), phoneCard);
   /* #119: two across only while each card's tracks stay long enough to read, and one across a card stops at about the
      widest it gets two across, centred, so the step between the two is modest. */
   const across = async (w) => { await send("Emulation.setDeviceMetricsOverride", { width: w, height: 900, deviceScaleFactor: 1, mobile: false }); await sleep(80); return ev(`(()=>{const g=document.querySelector("#main .cards.zones").getBoundingClientRect(),cs=[...document.querySelectorAll("#main .zone-card")].map(c=>{const r=c.getBoundingClientRect();return {top:Math.round(r.top),w:Math.round(r.width),l:Math.round(r.left-g.left),r:Math.round(g.right-r.right),track:Math.round(Math.min(...[...c.querySelectorAll(".track")].map(t=>t.getBoundingClientRect().width)))}});return {side:cs.some((c,i)=>cs.some((o,j)=>i!==j&&o.top===c.top)),cs}})()`); };
@@ -700,8 +749,13 @@ await phone(390, 844);
     if (!a.side && a.cs.some((c) => c.w > 700 || Math.abs(c.l - c.r) > 1)) oneWide[w] = a.cs;
   }
   check("Grid: from 600px to 1400px, whenever two cards sit side by side every track is at least 150px long", Object.keys(short).length === 0, short);
-  const at900 = await across(900), at1000 = await across(1000), at1100 = await across(1100);
-  check("Grid: at 900px and 1000px Overview is one across and goes two across by 1100px", !at900.side && !at1000.side && at1100.side, { at900, at1000, at1100 });
+  const at900 = await across(900), at1000 = await across(1000), at1200 = await across(1200), at1280 = await across(1280);
+  check("Grid: at 900px, 1000px and 1200px Overview is one across and goes two across by 1280px", !at900.side && !at1000.side && !at1200.side && at1280.side, { at900, at1000, at1200, at1280 });
+  /* #187: the stakeholder chose two across only once each card gets about 600px, so the step down from a 700px card one
+     across is small. */
+  const one1200 = await overviewRows(1200), two1280 = await overviewRows(1280);
+  check("Grid: at 1200px Overview is one across with a 700px card", one1200.cols === 1 && one1200.rows.flat().every((c) => c.w <= 700) && Math.max(...one1200.rows.flat().map((c) => c.w)) >= 699, one1200);
+  check("Grid: at 1280px Overview is two across with every card about 600px or wider", two1280.cols === 2 && two1280.rows.flat().every((c) => c.w >= 595), two1280);
   /* #119: stacked, the seam runs across, and the tab clears the foot of the card above and the title of the card below. */
   await across(900); await ev(`window.scrollTo(0,0)`);
   const seamStack = await ev(`(()=>{const c=(id)=>document.querySelector('#main .zone-card[data-zone="'+id+'"]'),n=c("nursery"),v=c("veg"),t=document.querySelector("#main .linktab"),tr=t.getBoundingClientRect(),[a,b]=n.getBoundingClientRect().top<v.getBoundingClientRect().top?[n,v]:[v,n],kids=(e)=>[...e.children].filter(k=>!k.classList.contains("linktab")).map(k=>k.getBoundingClientRect());return {seam:[getComputedStyle(a).borderBottomWidth,getComputedStyle(b).borderTopWidth],above:Math.round(tr.top-Math.max(...kids(a).map(k=>k.bottom))),below:Math.round(Math.min(...kids(b).map(k=>k.top))-tr.bottom)}})()`);
@@ -826,12 +880,13 @@ check("Confirm: the dialog names the real entity, not the name the frame gave it
 check("Confirm: and flags that it's in another area", dlg.text.includes("In the Reservoir area in Home Assistant, not in the Garden area.") && dlg.text.includes("for the Garden zone."), dlg.text);
 await key("Escape", 27); await sleep(150);
 check("Confirm: Escape is a no", (await sneaky) === false && (await hostDialog()).open === false && (await onHA(`JSON.parse(fakeHA.disk).devices.some(d=>d.entity==="switch.reservoir_pump")`)) === false);
-const linking = evp(`saveConfig(()=>{const z=zoneById("veg");z.helpers.bands.day.vpd.min="input_number.spare_vpd_threshold"}).then(r=>r.ok)`);
+/* As Target, where its value keeps Veg's limits in order: as Min it would sit above the stored Low, which a save refuses. */
+const linking = evp(`saveConfig(()=>{const z=zoneById("veg");z.helpers.bands.day.vpd.target="input_number.spare_vpd_threshold"}).then(r=>r.ok)`);
 await sleep(300); dlg = await hostDialog();
 check("Confirm: a newly linked helper is asked about too, folded under a count", dlg.open && dlg.text.includes("1 helper: values can be changed") && dlg.text.includes("input_number.spare_vpd_threshold") && dlg.text.includes("Allow 1 helper"), dlg.text);
 await sleep(1100); await hostClick("allow"); await sleep(150);
-check("Confirm: and once allowed, the link is saved", (await linking) === true && (await onHA(`JSON.parse(fakeHA.disk).zones.find(z=>z.id==="veg").helpers.bands.day.vpd.min`)) === "input_number.spare_vpd_threshold");
-const unlinking = evp(`saveConfig(()=>{zoneById("veg").helpers.bands.day.vpd.min="input_number.veg_day_vpd_min_threshold"}).then(r=>r.ok)`);
+check("Confirm: and once allowed, the link is saved", (await linking) === true && (await onHA(`JSON.parse(fakeHA.disk).zones.find(z=>z.id==="veg").helpers.bands.day.vpd.target`)) === "input_number.spare_vpd_threshold");
+const unlinking = evp(`saveConfig(()=>{zoneById("veg").helpers.bands.day.vpd.target="input_number.veg_day_vpd_target"}).then(r=>r.ok)`);
 await sleep(1300); await hostClick("allow");
 check("Confirm: putting back a helper that was dropped asks again, since it's new again", (await unlinking) === true);
 const unknown = await evp(`saveConfig(()=>{devices.push({id:"lock",name:"Lock",ctl:"switch",zones:["garden"],entity:"lock.front_door"})}).then(r=>[r.ok,r.error])`);
@@ -1762,7 +1817,7 @@ const themeShots = async (name) => {
 };
 await ev(`ui.mapw.step=1;render()`); await sleep(30);
 await tap('[data-msensor="v-env"]');
-check("Share: a sensor outside this zone's family can't be ticked, and the panel's dialog says how it could be", same(await sensorNo(), { role: "alertdialog", title: "Veg environment", text: "This sensor is already associated to Zone: Veg. If you want a duplicate here, this zone must be linked to Veg. This can be done in the Zone details section of Setup.", buttons: ["OK|btn primary"], focus: "dlg-title" }) && (await ev(`!ui.mapw.pickS["v-env"]`)) === true, await sensorNo());
+check("Share: a sensor outside this zone's family can't be ticked, and the panel's dialog says why linking to that zone won't do, Veg having a linked zone already (#189)", same(await sensorNo(), { role: "alertdialog", title: "Veg environment", text: "This sensor is already associated to Zone: Veg. Veg already has a linked zone. For now a zone can have only one.", buttons: ["OK|btn primary"], focus: "dlg-title" }) && (await ev(`!ui.mapw.pickS["v-env"]`)) === true, await sensorNo());
 await themeShots("sensor-refused");
 await tap("[data-gkeep]");
 check("Share: OK closes it with the sensor still unticked, focus back on its row", (await noAsk()) && (await ev(`!ui.mapw.pickS["v-env"] && document.activeElement.dataset.msensor==="v-env"`)) === true);
@@ -1827,6 +1882,8 @@ await tap("[data-lothers]"); ln = await linkNow();
 check("One zone: the toggle on lists them where they fall, pressed and keeping focus, with no count line", same(ln.rows, TENT) && ln.toggle.pressed === "true" && ln.hidden === null && (await ev(`document.activeElement.matches("[data-lothers]")`)) === true, ln);
 check("One zone: such a row reads as unavailable, has no tick, says which zone has it, and can still be reached", same(await linkRowOf(TENT_ON), { disabled: "true", pressed: "false", tick: "", sub: "In Zone: Veg", focusable: true }), await linkRowOf(TENT_ON));
 await toggleShots("onezone-toggle-on");
+/* Zone details' refused parent (#189) has to show the same pointer as this row. */
+const refusedAutoCursor = await ev(`getComputedStyle(document.querySelector('[data-lpick="${TENT_ON}"]')).cursor`);
 await tap(`[data-lpick="${TENT_ON}"]`);
 check("One zone: tapping it explains in the panel's dialog, with one ordinary OK button, and ticks nothing", same(await okAsk(), { role: "alertdialog", title: "Tent Lights On", text: "This automation is already associated to Zone: Veg. Please remove it before associating it with a new zone.", buttons: ["OK|btn primary"], focus: "dlg-title" }) && (await ev(`ui.linkw.pick["${TENT_ON}"]`)) === undefined, await okAsk());
 await toggleShots("onezone-dialog");
@@ -1997,6 +2054,104 @@ check("Overview: zones count units, not pots", /\d+ units/.test(await ev(`ui.scr
 await ev(`zones[0].combine={env:"highest"};render()`); await sleep(40);
 check("Overview: the note names the environment method", (await ev(`document.querySelector("#main .zone-card").textContent`)).includes("Highest of 3 sensors"));
 await ev(`zones[0].combine=undefined;render()`);
+
+// ---------- The zone's dot (#191): one per Overview card and one in the zone page's title, by night as well as by day.
+// It judges the zone's combined readings, as the rows' pills do, and each counted sensor's own readings against the
+// same limits: red over amber over a missing reading's grey, green only with every reading there and ideal. The made-up
+// values come from the period's own bands (or the other period's, with from) and are put on the sensors, so render's
+// refreshReadings works the zone's figures out from them as it would from the room's.
+/* Overview's banners (#191 steer): each entry as read off the page, and for every zone the entries worked out afresh
+   from the zone's and each counted sensor's readings, set beside the banner's and the dot's colour. */
+await ev(`window.__bnRead=()=>{const g=(sel)=>[...document.querySelectorAll(sel)].map(b=>({text:b.textContent.replace(/\\s*\\u203a$/,""),zone:b.dataset.zone,go:b.dataset.go,k:b.dataset.gometric}));return {crit:g("#main .notice.critical .fixlink"),warn:g("#main .notice:not(.critical):not(.calm):not(.fix) .fixlink")}};
+window.__bnAll=()=>{ui.screen="overview";render();const bn=__bnRead(),P=["critlow","crithigh","low","high"],W={critlow:"critical low",crithigh:"critical high",low:"low",high:"high"},set=(a)=>JSON.stringify([...new Set(a)].sort());return zones.filter(z=>envOf(z).length).map(z=>{const used=countedEnv(z),want={crit:[],warn:[]};["temperature","humidity","vpd"].forEach(k=>{const r=bandState(z,k),add=(st,s)=>want[st.startsWith("crit")?"crit":"warn"].push(z.name+" "+(s&&used.length>1?(s.short||s.name)+" ":"")+M[k].short+" "+W[st]);if(P.includes(r))add(r);used.forEach(s=>{const st=bandState(z,k,sensorValue(z,s,k)??null);if(P.includes(st)&&st!==r&&r!=="crit"+st)add(st,s)})});const got={crit:bn.crit.filter(b=>b.zone===z.id).map(b=>b.text),warn:bn.warn.filter(b=>b.zone===z.id&&!b.text.endsWith(" no data")).map(b=>b.text)},dot=zoneVerdict(z).state;return {zone:z.name,want,got,dot,match:set(want.crit)===set(got.crit)&&set(want.warn)===set(got.warn)&&got.crit.length===new Set(got.crit).size&&got.warn.length===new Set(got.warn).size&&(dot==="crit")===(got.crit.length>0)&&(dot==="warn")===(!got.crit.length&&got.warn.length>0)}})};1`);
+await ev(`window.__zdRead=(c)=>{if(typeof c==="number")c=document.querySelectorAll("#main .zone-card")[c];const tok=(v)=>{const e=document.createElement("i");e.style.background="var("+v+")";document.body.append(e);const c=getComputedStyle(e).backgroundColor;e.remove();return c};const d=c&&c.querySelector(".zdot"),cs=d&&getComputedStyle(d);return {n:c?c.querySelectorAll(".zdot").length:0,cls:d&&d.className,bg:cs&&cs.backgroundColor,border:cs&&cs.borderTopStyle!=="none"&&cs.borderTopWidth!=="0px",label:d&&d.getAttribute("aria-label"),title:d&&d.getAttribute("title"),role:d&&d.getAttribute("role"),pills:[...c.querySelectorAll(".pillcell .pill")].map(p=>p.textContent),ok:tok("--ok"),warn:tok("--warn"),crit:tok("--crit")}};
+window.__zd=(i,pick,night,o={})=>{const z=zones[i],s=scheduleOf(z),keep={dayAt:s.dayAt,nightAt:s.nightAt,mode:s.periodMode,combine:z.combine,sensors:z.sensors.map(x=>({...x}))};if(night){s.periodMode="fixed";s.dayAt=(NOW+60)%1440;s.nightAt=(NOW+120)%1440}if(o.combine)z.combine={env:o.combine};const b=targetsOf(z).bands[o.from||period(z)],val=(k,p)=>{const [mn,lo,,hi,mx]=b[k];return {ok:(lo+hi)/2,low:(mn+lo)/2,high:(hi+mx)/2,crit:mx+(mx-mn),dead:null}[p||"ok"]};const used=countedEnv(z);used.forEach((x,j)=>{const p={...pick,...((o.sens||{})[j]||{})};x.t=p.off?null:val("temperature",p.temperature);x.h=val("humidity",p.humidity);x.vpd=val("vpd",p.vpd)});(o.out||[]).forEach(j=>{const x=used[j];x.avg=false;x.h=val("humidity","crit")});ui.screen="overview";render();const card=__zdRead(document.querySelectorAll("#main .zone-card")[i]),bn=__bnRead();ui.screen="zone";ui.zone=z.id;render();const page=__zdRead(document.querySelector("#main .pagehead h1"));const out={...card,page,bn,all:__bnAll(),zname:z.name,shorts:used.map(x=>x.short),period:period(z),names:used.map(x=>x.name),dayStates:["temperature","humidity","vpd"].map(k=>{const [mn,lo,,hi,mx]=targetsOf(z).bands.day[k],v=val(k);return v<lo||v>hi?"out":"ok"})};z.sensors.forEach((x,j)=>{for(const k of Object.keys(x))if(!(k in keep.sensors[j]))delete x[k];Object.assign(x,keep.sensors[j])});z.combine=keep.combine;Object.assign(s,{dayAt:keep.dayAt,nightAt:keep.nightAt,periodMode:keep.mode});ui.screen="overview";render();return out};1`);
+const zones0 = await ev(`zones[0].id`);
+const zdIs = (r, cls, words, colour) => r.n === 1 && r.cls === `zdot ${cls}` && r.role === "img" && r.label === words && r.title === words && (colour === null ? r.bg === "rgba(0, 0, 0, 0)" && r.border : r.bg === r[colour]);
+/* The zone's page carries the same dot as its card: same state, same words, same colour. */
+const zdBoth = (r, cls, words, colour) => zdIs(r, cls, words, colour) && zdIs(r.page, cls, words, colour);
+for (const night of [false, true]) {
+  const when = night ? "by night" : "by day";
+  const ideal = await ev(`__zd(0,{},${night})`);
+  check(`Zone dot ${when}: green, saying Ideal, when every sensor's every reading is there and ideal, on the card and the zone's page`, ideal.period === (night ? "night" : "day") && zdBoth(ideal, "ok", "Ideal", "ok") && ideal.pills.every((p) => p === "Ideal"), ideal);
+  const high = await ev(`__zd(0,{humidity:"high"},${night})`), low = await ev(`__zd(0,{vpd:"low"},${night})`);
+  check(`Zone dot ${when}: the warning colour, saying Outside ideal zone, when a row reads High or Low`, zdBoth(high, "warn", "Outside ideal zone", "warn") && high.pills.includes("High") && zdBoth(low, "warn", "Outside ideal zone", "warn") && low.pills.includes("Low"), [high, low]);
+  const crit = await ev(`__zd(0,{temperature:"crit",vpd:"low"},${night})`);
+  check(`Zone dot ${when}: red, saying Critical, when a row is critical, even beside a Low`, zdBoth(crit, "crit", "Critical", "crit") && crit.pills.includes("Critical") && crit.pills.includes("Low"), crit);
+  /* The median of three keeps the zone's figure ideal while one sensor alone is out, so the rows all read Ideal. */
+  const one = await ev(`__zd(0,{},${night},{combine:"median",sens:{0:{humidity:"crit"}}})`);
+  check(`Zone dot ${when}: one sensor critical while the zone's figure is ideal gives red, naming that sensor's reading`, zdBoth(one, "crit", `Critical: ${one.names[0]} humidity`, "crit") && one.pills.every((p) => p === "Ideal"), one);
+  const two = await ev(`__zd(0,{},${night},{combine:"median",sens:{0:{humidity:"crit",vpd:"crit"},1:{temperature:"crit"}}})`);
+  check(`Zone dot ${when}: two sensors critical are both named, each with its readings`, zdBoth(two, "crit", `Critical: ${two.names[0]} humidity and VPD, ${two.names[1]} temperature`, "crit") && two.pills.every((p) => p === "Ideal"), two);
+  const amber = await ev(`__zd(0,{},${night},{combine:"median",sens:{1:{vpd:"high"}}})`);
+  check(`Zone dot ${when}: one sensor outside ideal gives amber, naming it`, zdBoth(amber, "warn", `Outside ideal zone: ${amber.names[1]} VPD`, "warn") && amber.pills.every((p) => p === "Ideal"), amber);
+  /* The banners carry the dot's causes: one sensor's problem is listed under the zone with the sensor's short name,
+     a problem in the zone's combined figure reads as it always did, once, and every zone's entries match its dot. */
+  const zb = (r, g) => r.bn[g].filter((b) => b.zone === zones0).map((b) => b.text);
+  check(`Banner ${when}: one sensor critical while the zone's figure is ideal is listed under Critical with the sensor, and its link opens the zone`, same(zb(one, "crit"), [`${one.zname} ${one.shorts[0]} RH critical high`]) && zb(one, "warn").length === 0 && one.bn.crit.every((b) => b.go === "zone") && one.cls === "zdot crit" && one.all.every((x) => x.match), one);
+  check(`Banner ${when}: one sensor outside ideal is listed under Outside ideal zone with the sensor`, same(zb(amber, "warn"), [`${amber.zname} ${amber.shorts[1]} VPD high`]) && zb(amber, "crit").length === 0 && amber.cls === "zdot warn" && amber.all.every((x) => x.match), amber);
+  check(`Banner ${when}: two sensors critical list each sensor's readings, in reading order`, same(zb(two, "crit"), [`${two.zname} ${two.shorts[1]} Temp critical high`, `${two.zname} ${two.shorts[0]} RH critical high`, `${two.zname} ${two.shorts[0]} VPD critical high`]) && two.all.every((x) => x.match), two);
+  check(`Banner ${when}: a problem in the zone's combined figure reads as before, listed once, not again per sensor`, same(zb(crit, "crit"), [`${crit.zname} Temp critical high`]) && same(zb(crit, "warn"), [`${crit.zname} VPD low`]) && same(zb(high, "warn"), [`${high.zname} RH high`]) && [crit, high, low].every((r) => r.all.every((x) => x.match)), [crit.bn, high.bn]);
+  const off = await ev(`__zd(0,{},${night},{sens:{2:{off:true}}})`), gapOne = await ev(`__zd(0,{},${night},{sens:{0:{humidity:"dead"}}})`);
+  check(`Zone dot ${when}: a sensor not reporting, or one of its readings missing, with everything else ideal gives grey, naming what's missing`, zdBoth(off, "dead", `No data: ${off.names[2]}`, null) && off.pills.every((p) => p === "Ideal") && zdBoth(gapOne, "dead", `No data: ${gapOne.names[0]} humidity`, null) && gapOne.pills.every((p) => p === "Ideal"), [off, gapOne]);
+  const both = await ev(`__zd(0,{},${night},{combine:"median",sens:{0:{off:true},1:{temperature:"crit"},2:{vpd:"high"}}})`);
+  check(`Zone dot ${when}: a reading missing doesn't hide a critical one elsewhere: red`, zdBoth(both, "crit", both.label, "crit") && both.label.startsWith("Critical"), both);
+  const gap = await ev(`__zd(0,{humidity:"dead"},${night})`);
+  check(`Zone dot ${when}: a row with no data gives grey, saying No data`, zdBoth(gap, "dead", "No data", null) && gap.pills.includes("No data"), gap);
+  const none = await ev(`__zd(0,{temperature:"dead",humidity:"dead",vpd:"dead",off:true},${night})`);
+  check(`Zone dot ${when}: no usable reading gives a grey ring saying No data, neither green nor red`, zdBoth(none, "dead", "No data", null) && none.pills.every((p) => p === "No data"), none);
+}
+/* At night the limits in force are the night's: readings ideal by night are green even where the day's limits would call them out. */
+const zdNight = await ev(`__zd(0,{},true,{from:"night"})`);
+check("Zone dot: at night it judges against the night's limits", zdNight.period === "night" && zdNight.dayStates.includes("out") && zdBoth(zdNight, "ok", "Ideal", "ok"), zdNight);
+const zdOut = await ev(`__zd(0,{},false,{out:[0]})`);
+check("Zone dot: a sensor left out of the zone's reading isn't judged", zdBoth(zdOut, "ok", "Ideal", "ok"), zdOut);
+const bnSample = await ev(`__bnAll()`);
+check("Banner: for every zone in the sample data its entries are exactly its dot's causes, and its dot's colour matches the banner it is in", bnSample.length > 1 && bnSample.every((x) => x.match), bnSample);
+const bnSolo = await ev(`(()=>{const i=zones.findIndex(z=>countedEnv(z).length===1);return __zd(i,{humidity:"crit"},false)})()`);
+check("Banner: a zone with one sensor keeps the zone's short text, without the sensor's name", same(bnSolo.bn.crit.filter((b) => b.text.startsWith(bnSolo.zname + " ")).map((b) => b.text), [`${bnSolo.zname} RH critical high`]) && bnSolo.all.every((x) => x.match), bnSolo.bn);
+/* The most a zone of three gives while its median stays ideal: one sensor critical high and one critical low on every
+   reading, six entries. At phone width each link stays whole on its own line inside the banner, nothing scrolls sideways. */
+const bnWorstSet = `(()=>{const z=zones[0],b=targetsOf(z).bands[period(z)],u=countedEnv(z);window.__bnKeep={combine:z.combine,s:z.sensors.map(x=>({...x}))};z.combine={env:"median"};const w=(k,d)=>{const [mn,,,,mx]=b[k];return d>0?mx+(mx-mn):mn-(mx-mn)};[[1,u[0]],[-1,u[1]]].forEach(([d,x])=>{x.t=w("temperature",d);x.h=w("humidity",d);x.vpd=w("vpd",d)});ui.screen="overview";render();window.scrollTo(0,0);return 1})()`;
+const bnWorstUndo = `(()=>{const z=zones[0];z.sensors.forEach((x,j)=>{for(const k of Object.keys(x))if(!(k in __bnKeep.s[j]))delete x[k];Object.assign(x,__bnKeep.s[j])});z.combine=__bnKeep.combine;render();return 1})()`;
+await ev(bnWorstSet);
+const bnWorst = await ev(`(()=>{const n=document.querySelector("#main .notice.critical"),R=n.getBoundingClientRect(),lh=parseFloat(getComputedStyle(n).lineHeight)||parseFloat(getComputedStyle(n).fontSize)*1.4,links=[...n.querySelectorAll(".fixlink")].map(l=>{const r=l.getBoundingClientRect();return {t:l.textContent,l:r.left,r:r.right,h:r.height}});return {all:__bnAll(),links,lh,box:[R.left,R.right,R.height],wide:document.documentElement.scrollWidth>document.documentElement.clientWidth}})()`);
+await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] }); await ev(bnWorstUndo);
+await ev(`(()=>{const z=zones[0],u=countedEnv(z),b=targetsOf(z).bands[period(z)].humidity;window.__bnKeep={combine:z.combine,s:z.sensors.map(x=>({...x}))};z.combine={env:"median"};u[0].h=b[4]+(b[4]-b[0]);ui.screen="overview";render();window.scrollTo(0,0);return 1})()`);
+await shot("banner-sensor-phone-dark"); await ev(bnWorstUndo); await send("Emulation.setEmulatedMedia", { features: [] });
+check("Banner: six entries for one zone of three still wrap inside the banner at phone width, each link whole on one line", bnWorst.links.length >= 6 && bnWorst.all.every((x) => x.match) && !bnWorst.wide && bnWorst.links.every((l) => l.l >= bnWorst.box[0] && l.r <= bnWorst.box[1] && l.h <= bnWorst.lh * 1.6), bnWorst);
+/* The stakeholder (#191, 2026-11-29): an entry outside the ideal zone is amber, the warning colour its dot, pills and bars
+   use, so it no longer reads as critical; the Critical banner's entries keep their colour. */
+const bnInk = [];
+for (const theme of ["light", "dark"]) {
+  bnInk.push({ theme, ...(await ev(`(()=>{const r=document.documentElement,was=r.dataset.theme;r.dataset.theme="${theme}";ui.screen="overview";render();const tok=(v)=>{const e=document.createElement("i");e.style.color="var("+v+")";document.body.append(e);const c=getComputedStyle(e).color;e.remove();return c},ink=(sel)=>[...document.querySelectorAll(sel)].map(l=>getComputedStyle(l).color),out={warn:tok("--warn"),before:tok("--primary"),warnInk:ink("#main .notice:not(.critical):not(.calm):not(.fix) .fixlink"),critInk:ink("#main .notice.critical .fixlink")};if(was)r.dataset.theme=was;else delete r.dataset.theme;render();return out})()`)) });
+}
+check("Banner: Outside ideal zone's entries are amber in both themes, the Critical banner's keep their colour", bnInk.every((t) => t.warn !== t.before && t.warnInk.length > 0 && t.warnInk.every((c) => c === t.warn) && t.critInk.length > 0 && t.critInk.every((c) => c === t.before)) && bnInk[0].warn !== bnInk[1].warn, bnInk);
+const zdAll = await ev(`(()=>{render();const cards=[...document.querySelectorAll("#main .zone-card")];return cards.map((c,i)=>{const r=__zdRead(i),h=c.querySelector(".card-head h2"),d=c.querySelector(".zdot")?.getBoundingClientRect();return {...r,size:d?[d.width,d.height,parseFloat(getComputedStyle(h).fontSize)]:[]}})})()`);
+/* Never milder than the card's pills; harsher only for a cause on one sensor, which it then names. */
+const zdRank = (w) => (w.startsWith("Critical") ? 3 : w === "Low" || w === "High" || w.startsWith("Outside") ? 2 : w.startsWith("No ") ? 1 : 0);
+const fromPills = (p) => Math.max(0, ...p.map(zdRank));
+check("Zone dot: every card on Overview has one, in its name, never milder than its pills, and naming the cause when it's harsher", zdAll.length > 1 && zdAll.every((r) => r.n === 1 && zdRank(r.label) >= fromPills(r.pills) && (zdRank(r.label) > fromPills(r.pills)) === r.label.includes(": ")), zdAll);
+check("Zone dot: about the height of a lower-case letter", zdAll.length > 1 && zdAll.every(({ size: [w, h, f] }) => w > 0 && w === h && h >= f * 0.35 && h <= f * 0.6), zdAll.map((r) => r.size));
+/* The stakeholder wants the dot on the left of the name: on the name's line, centred on its text, a small gap away. */
+const zdPlace = await ev(`(()=>{render();return [...document.querySelectorAll("#main .zone-card")].map(c=>{const h=c.querySelector(".card-head h2"),t=[...h.childNodes].find(n=>n.nodeType===3),rg=document.createRange();rg.selectNodeContents(t);const n=rg.getBoundingClientRect(),d=h.querySelector(".zdot").getBoundingClientRect(),f=parseFloat(getComputedStyle(h).fontSize);return {name:t.textContent,gap:+(n.left-d.right).toFixed(2),off:+(((d.top+d.bottom)-(n.top+n.bottom))/2).toFixed(2),f}})})()`);
+check("Zone dot: on the left of the zone's name, a small gap away, centred on the name's text", zdPlace.length > 1 && zdPlace.every((r) => r.gap >= r.f * 0.15 && r.gap <= r.f * 0.6 && Math.abs(r.off) <= 1), zdPlace);
+/* Against the card with no dot and a plain heading, as it was before the dot: the heading and everything below or beside it keep their height. */
+const zdMoves = await ev(`(()=>{const at=()=>[...document.querySelectorAll("#main .zone-card .mrow, #main .zone-card .card-head > *")].map(e=>{const r=e.getBoundingClientRect();return Math.round(r.top*10)+"/"+Math.round(r.height*10)});const a=at();document.querySelectorAll("#main .zdot").forEach(d=>d.remove());document.querySelectorAll("#main .zone-card .card-head h2").forEach(h=>h.style.display="block");const b=at();render();return a.join()===b.join()?true:[a.join(),b.join()]})()`);
+check("Zone dot: it moves nothing else on the card", zdMoves === true, zdMoves);
+const zdBare = await ev(`(()=>{const z=zones[1],keep=z.sensors;z.sensors=[];render();const r=__zdRead(1);z.sensors=keep;render();return r})()`);
+check("Zone dot: a zone with no sensors gives a grey ring saying No data", zdIs(zdBare, "dead", "No data", null), zdBare);
+const zdUnset = await ev(`(()=>{const z=targetsOf(zones[0]),keep=z.setup;z.setup={...(keep||{}),targets:"todo"};render();const r=__zdRead(0);z.setup=keep;render();return r})()`);
+check("Zone dot: a zone whose targets aren't set gives a grey ring saying No targets yet", zdIs(zdUnset, "unset", "No targets yet", null) && zdUnset.pills.every((p) => p === "No targets yet"), zdUnset);
+/* The stakeholder wants the zone's page to carry it too, on the left of the title, with the title where it was. Measured
+   against the same page with the title as plain text, as it was before the dot. */
+for (const w of [390, 1280]) {
+  if (w === 1280) await send("Emulation.setDeviceMetricsOverride", { width: w, height: 900, deviceScaleFactor: 1, mobile: false }); await sleep(60);
+  const zdTitle = await ev(`(()=>{ui.screen="zone";ui.zone=zones[0].id;render();const h=document.querySelector("#main .pagehead h1"),t=()=>{const n=[...h.querySelectorAll("*"),h].flatMap(e=>[...e.childNodes]).find(n=>n.nodeType===3&&n.textContent.trim()),rg=document.createRange();rg.selectNodeContents(n);return rg.getBoundingClientRect()},a=t(),d=h.querySelector(".zdot").getBoundingClientRect(),f=parseFloat(getComputedStyle(h).fontSize),dots=document.querySelectorAll("#main .zdot").length,hb=h.getBoundingClientRect().height;h.textContent=zones[0].name;const b=t(),hb2=h.getBoundingClientRect().height;ui.screen="overview";render();return {dots,f,gap:a.left-d.right,off:(d.top+d.bottom)/2-(a.top+a.bottom)/2,dx:(a.left+a.right)/2-(b.left+b.right)/2,dy:a.top-b.top,dh:hb-hb2,size:[d.width,d.height]}})()`);
+  check(`${w}px: Zone dot: on the zone's page too, once, on the left of the title, a small gap away, centred on its text`, zdTitle.dots === 1 && zdTitle.gap >= zdTitle.f * 0.15 && zdTitle.gap <= zdTitle.f * 0.6 && Math.abs(zdTitle.off) <= 1 && zdTitle.size[0] === zdTitle.size[1] && zdTitle.size[1] >= zdTitle.f * 0.35 && zdTitle.size[1] <= zdTitle.f * 0.6, zdTitle);
+  check(`${w}px: Zone dot: the zone's title stays where it was, centred, with the heading as tall`, Math.abs(zdTitle.dx) <= 0.5 && Math.abs(zdTitle.dy) <= 0.5 && Math.abs(zdTitle.dh) <= 0.5, zdTitle);
+}
+await phone(390, 844); await sleep(60);
 const spark = await ev(`(()=>{const row=[...document.querySelectorAll("#main .zone-card")[0].querySelectorAll(".mrow")].pop(),g=row.querySelector("svg.lspark"),tr=document.querySelector("#main .zone-card .track").getBoundingClientRect(),pill=document.querySelector("#main .zone-card .pillcell").getBoundingClientRect();if(!g)return null;const r=g.getBoundingClientRect();return {l:r.left,r:r.right,h:r.height,trl:tr.left,pillr:pill.right,label:g.getAttribute("aria-label"),stroke:g.querySelector("path:last-child").getAttribute("stroke")}})()`);
 check("Overview: light has a short graph", spark && spark.h > 20 && spark.h <= 40, spark);
 check("Overview: the light graph runs from the tracks' left edge to the pills' right edge", spark && Math.abs(spark.l - spark.trl) < 1 && Math.abs(spark.r - spark.pillr) < 1, spark);
@@ -2316,6 +2471,88 @@ await openT("garden"); await ev(`ui.vpdw.bands[ui.vpdw.period].temperature[0]-=1
 await clickIt("[data-dreview]"); await clickIt("[data-rapply]"); await sleep(GIVE_UP);
 check("Linked: a helper that doesn't report keeps the review open and says what it still holds", ((await ev(`ui.review && ui.review.errors`)) || []).some((e) => e.includes("Temperature Min: not confirmed. Your helper still reports")), await ev(`ui.review && ui.review.errors`));
 await boardSilent(minHelper, false); await ev(`ui.review=null;renderModal()`); await clickIt("[data-ddiscard]");
+
+/* #202: a reading's limits hold Min <= Low <= Target <= High <= Max. Only Min, Target and Max can be helpers, so one
+   moved in HA past a stored Low or High sets that Low or High to the limit it passed, and stores it. Numbers below are
+   made up around the faked seed. */
+const tenth = (x) => Math.round(x * 10) / 10;
+const ordered = async () => { for (let i = 0; i < 60 && (await ev(`typeof ordering!=="undefined"&&(ordering||orderAgain)`)); i++) await sleep(50); await sleep(100); };
+const oP = await ev(`period(zoneById("garden"))`), oHelp = ["min_threshold", "target", "max_threshold"].map((s) => `input_number.garden_${oP}_temperature_${s}`);
+const oHeld = await onHA(`${JSON.stringify(oHelp)}.map(e=>fakeHA.states[e].state)`), oDisk = JSON.parse(JSON.stringify(await diskZone("garden")));
+const edges = async (id, p) => (await diskZone(id)).bands[p].temperature.filter((_, i) => i === 1 || i === 3);
+const oPutBack = async () => {
+  await haSet(oHelp.map((e, i) => [e, oHeld[i]])); await ordered();
+  return evp(`saveConfig(()=>{const z=zoneById("garden"),d=${JSON.stringify(oDisk)};z.bands=d.bands;if(d.description===undefined)delete z.description;else z.description=d.description}).then(r=>r.error||"ok")`);
+};
+/* Max just under the reading and Min just over the stored Low: the Low falls below Min and the High rises above Max, the
+   reading turns critical high, and the old bar left it sitting on green. */
+const oNow = await ev(`zoneById("garden").now.temperature`), [, oLo, , oHi] = oDisk.bands[oP].temperature, oMax = tenth(oNow - 0.3), oMin = tenth(oLo + 0.3), oTg = tenth((oMin + oMax) / 2);
+check("Order: the made-up helper values sit where the test needs them", oLo < oMin && oMin < oMax && oMax < oHi && oNow > oMax, [oLo, oMin, oMax, oHi, oNow]);
+/* The bar as drawn: red behind, grey Min to Max, green Low to High. The marker's colour has to be the one its pill names. */
+const barOf = (sel) => ev(`(()=>{const t=document.querySelector(${JSON.stringify(sel)});if(!t)return null;const tr=t.querySelector(".track"),n=(e,p)=>{const v=e?parseFloat(e.style[p]):NaN;return Number.isFinite(v)?v:0};
+  const r=tr.querySelector(".bandr"),g=tr.querySelector(".bandi"),d=tr.querySelector(".dot"),rl=n(r,"left"),rw=n(r,"width"),gl=n(g,"left"),gw=n(g,"width"),x=n(d,"left");
+  const pill=(t.querySelector(".pill")||{className:""}).className.replace("pill ","");
+  const colour=gw>0&&x>=gl&&x<=gl+gw?"ok":rw>0&&x>=rl&&x<=rl+rw?"warn":"crit", want={ok:"ok",low:"warn",high:"warn",critlow:"crit",crithigh:"crit"}[pill];
+  return {inOrder:rw>=0&&gw>=0&&(gw===0||(gl>=rl-1e-6&&gl+gw<=rl+rw+1e-6)),agrees:colour===want,pill,colour,rl,rw,gl,gw,x}})()`);
+await haSet([[oHelp[0], oMin], [oHelp[1], oTg], [oHelp[2], oMax]]); await ordered();
+check("Order: a Low left below a helper's Min is stored as that Min, and a High left above its Max as that Max", same(await edges("garden", oP), [oMin, oMax]), await edges("garden", oP));
+check("Order: and the zone reads Min <= Low <= Target <= High <= Max", same(await ev(`zoneById("garden").bands["${oP}"].temperature`), [oMin, oMin, oTg, oMax, oMax]), await ev(`zoneById("garden").bands["${oP}"].temperature`));
+await ev(`ui.td=null;ui.sched=null;ui.vpdw=null;ui.review=null;renderModal();ui.screen="overview";render()`); await sleep(60);
+const oCard = await barOf(`.zone-card[data-zone="garden"] .mrow`);
+check("Order: Overview's card draws its bar in order, the marker on the colour its pill names", oCard && oCard.inOrder && oCard.agrees && oCard.pill === "crithigh", oCard);
+await ev(`ui.screen="zone";ui.zone="garden";render()`); await sleep(60);
+const oTile = await barOf(`.tiles .tile`), oRange = await ev(`[...document.querySelector(".tiles .tile .range").querySelectorAll("b")].map(b=>Number(b.textContent))`);
+check("Order: the zone page's tile shows the stored Low and High, and its bar agrees with its pill", same(oRange, [oMin, oMin, oTg, oMax, oMax]) && oTile.inOrder && oTile.agrees, [oRange, oTile]);
+const tLowHigh = () => ev(`[1,3].map(i=>Number(document.querySelector("#vin-temperature-"+i).value))`);
+await openT("garden"); await ev(`ui.vpdw.period="${oP}";render()`); await sleep(40);
+check("Order: Targets shows them too, with nothing to review and no note", same(await tLowHigh(), [oMin, oMax]) && (await ev(`vpdDraft(ui.vpdw).items.length + tdDraft(ui.td).items.length`)) === 0 && (await ev(`!document.querySelector("#t-pulled") && !document.querySelector("#td-targets").textContent.includes("pulled in")`)), await tLowHigh());
+await onHA(`reopenPanel()`); await refindFrame(); await ordered();
+await openT("garden"); await ev(`ui.vpdw.period="${oP}";render()`); await sleep(40);
+check("Order: and after a reload they are still the stored Low and High", same(await tLowHigh(), [oMin, oMax]) && same(await edges("garden", oP), [oMin, oMax]), await tLowHigh());
+const oPast = await evp(`saveConfig(()=>{zoneById("garden").bands["${oP}"].temperature[1]=${tenth(oMin - 0.2)}}).then(r=>r.error||"saved")`);
+check("Order: a save past the editor with a Low below the helper's Min is refused, in plain words", oPast.includes(`Zone: Garden's ${oP === "day" ? "Day" : "Night"} Temperature Low has to be between Min and Target`), oPast);
+const oRename = await evp(`saveConfig(()=>{zoneById("garden").description="Made-up note"}).then(r=>r.ok)`);
+check("Order: an unrelated save goes through and keeps the stored Low and High", oRename === true && same(await edges("garden", oP), [oMin, oMax]), await edges("garden", oP));
+await openT("garden"); await ev(`ui.vpdw.period="${oP}";ui.vpdw.bands["${oP}"].temperature[1]=${tenth(oMin - 0.2)};render()`); await sleep(40);
+check("Order: Targets still refuses a Low typed below the helper's Min, with its own words", (await ev(`document.querySelector("#v-issues").textContent`)).includes("Temperature Low can't be below Min") && (await reviewBtn()) === true, await ev(`document.querySelector("#v-issues").textContent`));
+await ev(`ui.td=null;ui.sched=null;ui.vpdw=null;ui.review=null;renderModal();ui.screen="overview";render()`);
+/* A Min above Max is HA's to fix: no order can be stored, so nothing is, and the bar and pill both say critical. */
+await haSet([[oHelp[0], tenth(oMax + 1)]]); await ordered();
+await ev(`ui.screen="overview";render()`); await sleep(60);
+const oFlip = await barOf(`.zone-card[data-zone="garden"] .mrow`);
+check("Order: helpers out of order themselves, Min above Max, leave a bar and pill that agree and storage alone", oFlip && oFlip.inOrder && oFlip.agrees && oFlip.pill.startsWith("crit") && (await onHA(`fakeHA.states["${oHelp[0]}"].state`)) === String(tenth(oMax + 1)) && same(await edges("garden", oP), [oMin, oMax]), [oFlip, await edges("garden", oP)]);
+let oBack = await oPutBack();
+check("Order: Garden is put back as it was", oBack === "ok" && same((await diskZone("garden")).bands, oDisk.bands), oBack);
+/* The other two directions, one Target move each: below the stored Low, then above the stored High. */
+const [oMn0, , , , oMx0] = oDisk.bands[oP].temperature, oTgDown = tenth(oLo - 0.5), oTgUp = tenth(oHi + 0.5);
+check("Order: the made-up Targets sit inside Min..Max", oMn0 < oTgDown && oTgUp < oMx0, [oMn0, oTgDown, oTgUp, oMx0]);
+await haSet([[oHelp[1], oTgDown]]); await ordered();
+check("Order: a Low left above a helper's Target is stored as that Target", same(await edges("garden", oP), [oTgDown, oHi]), await edges("garden", oP));
+await haSet([[oHelp[1], oTgUp]]); await ordered();
+check("Order: a High left below a helper's Target is stored as that Target", same(await edges("garden", oP), [oTgDown, oTgUp]), await edges("garden", oP));
+oBack = await oPutBack();
+check("Order: Garden is put back again", oBack === "ok" && same((await diskZone("garden")).bands, oDisk.bands), oBack);
+/* Out of order already when the panel opens, as from an older setup: set once, at load. */
+const oLoadLo = tenth(Number(oHeld[0]) - 0.5), oLoadHi = tenth(Number(oHeld[2]) + 0.5);
+await onHA(`(()=>{const b=fakeHA.config.zones.find(z=>z.id==="garden").bands["${oP}"].temperature;b[1]=${oLoadLo};b[3]=${oLoadHi};fakeHA.config.revision+=1;fakeHA.disk=JSON.stringify(fakeHA.config)})()`);
+await onHA(`reopenPanel()`); await refindFrame(); await ordered();
+check("Order: a Low and High already outside Min..Max when the panel opens are stored as Min and Max", same(await edges("garden", oP), [Number(oHeld[0]), Number(oHeld[2])]), [oLoadLo, oLoadHi, await edges("garden", oP)]);
+oBack = await oPutBack();
+check("Order: Garden is put back once more", oBack === "ok" && same((await diskZone("garden")).bands, oDisk.bands), oBack);
+/* A reading with no Target: Low between Min and Max, High between Low and Max. */
+const vP = await ev(`period(zoneById("veg"))`), vDisk = JSON.parse(JSON.stringify(await diskZone("veg"))), vHelp = ["min_threshold", "max_threshold"].map((s) => `input_number.veg_${vP}_temperature_${s}`), vHeld = await onHA(`${JSON.stringify(vHelp)}.map(e=>fakeHA.states[e].state)`);
+const vNo = await evp(`saveConfig(()=>{const z=zoneById("veg");for(const p of ["day","night"])for(const k of ["temperature","humidity","vpd"]){z.bands[p][k][2]=null;delete z.helpers.bands[p][k].target}}).then(r=>r.error||"ok")`);
+const [, vLo, , vHi] = vDisk.bands[vP].temperature, vMin = tenth(vLo + 0.5), vMax = tenth(vHi - 1);
+await haSet([[vHelp[0], vMin], [vHelp[1], vMax]]); await ordered();
+await ev(`ui.screen="overview";render()`); await sleep(60);
+const vCard = await barOf(`.zone-card[data-zone="veg"] .mrow`);
+check("Order: with no Target, a Low below Min and a High above Max are stored as Min and Max, and the bar agrees with its pill", vNo === "ok" && same(await edges("veg", vP), [vMin, vMax]) && same(await ev(`zoneById("veg").bands["${vP}"].temperature`), [vMin, vMin, null, vMax, vMax]) && vCard.inOrder && vCard.agrees, [vNo, await edges("veg", vP), vCard]);
+await haSet(vHelp.map((e, i) => [e, vHeld[i]])); await ordered();
+/* Putting back a target link that was dropped asks the host again, as any newly linked helper does. */
+const vBackP = evp(`saveConfig(()=>{const z=zoneById("veg"),d=${JSON.stringify(vDisk)};z.bands=d.bands;z.helpers=d.helpers}).then(r=>r.error||"ok")`);
+await sleep(1300); if ((await hostDialog()).open) { await hostClick("allow"); await sleep(150); }
+const vBack = await vBackP;
+check("Order: Veg is put back as it was", vBack === "ok" && same((await diskZone("veg")).bands, vDisk.bands) && same((await diskZone("veg")).helpers, vDisk.helpers), vBack);
 
 await openT("nursery"); await tap("#vin-temperature-2"); await type("23.5"); await key("Enter", 13); await sleep(80);
 await clickIt("[data-calw]");
@@ -3186,6 +3423,11 @@ await evp(`saveConfig(()=>{zoneById("garden").virtual=[{id:"v-drain_tank",name:"
 await ev(`openWizard("garden");ui.wiz.step=3;ui.wiz.pick=null;render()`); await sleep(40);
 check("Placement: placing only places, with a way to Device identification for adding", (await ev(`!document.querySelector("#wiz-vname") && !!document.querySelector("[data-weditdevs]")`)) === true);
 check("Placement: the way to Device identification is a red button, so it stands out", (await ev(`(()=>{const b=document.querySelector("[data-weditdevs]"),p=document.createElement("i");p.style.background="var(--crit)";b.parentNode.appendChild(p);const same=getComputedStyle(b).backgroundColor===getComputedStyle(p).backgroundColor;p.remove();return same})()`)) === true);
+await ev(`openWizard("garden");ui.wiz.step=2;render()`); await sleep(40);
+// The stakeholder reads the grid across, then deep (#186), like the spacing line under it
+{ const row = await ev(`document.querySelector("#main [data-suggest]").closest(".row").textContent.replace(/\\s+/g," ")`), order = await ev(`[...document.querySelectorAll("#main .row [data-grid]")].map((b)=>b.dataset.grid).filter((g,k,a)=>a.indexOf(g)===k).join()`);
+  check("Units and labels: Columns comes before Rows, then Suggest a grid", order === "cols,rows" && /^Columns\s*-\s*\d+\s*\+\s*Rows\s*-\s*\d+\s*\+\s*Suggest a grid$/.test(row.trim()), `${order} | ${row}`); }
+await ev(`openWizard("garden");ui.wiz.step=3;ui.wiz.pick=null;render()`); await sleep(40);
 check("Placement: a virtual device from Device identification is listed with its type, needing a place", (await ev(`document.querySelector('[data-pick="v-drain_tank"]').textContent`)).includes("Drain tank Tank") && (await ev(`document.querySelector('[data-pick="v-drain_tank"]').textContent`)).includes("Needs placing"));
 await clickIt('[data-pick="v-drain_tank"]');
 check("Placement: it has to be placed before saving", (await nextOff()) === true && (await ev(`document.querySelector('.fixlink[data-pick]')?.textContent || ""`)).includes("Place Drain tank to save") && (await spotLabel("3,3")) === "Outside the wall, by unit 12", await spotLabel("3,3"));
@@ -3236,20 +3478,60 @@ const both = async (name) => {
 };
 await phone(390, 844); await reset(); await setupOnly();
 /* Who says what under a zone's name. */
-const linkLines = () => ev(`(()=>{const out={};for(const id of ["garden","veg","nursery"]){ui.screen="zone";ui.zone=id;render();out[id]=document.querySelector("#main .pagehead .zlinked")?.textContent||""}ui.screen="overview";render();out.overview=[...document.querySelectorAll("#main .zone-card")].map(c=>c.querySelector(".zlinked")?.textContent||"");ui.screen="setup";render();out.setup=[...document.querySelectorAll("#main .task")].filter(t=>t.querySelector("[data-zmenu]")).map(t=>t.querySelector(".zlinked")?.textContent||"");return out})()`);
+const linkLines = () => ev(`(()=>{const out={};for(const id of ["garden","veg","nursery"]){ui.screen="zone";ui.zone=id;render();out[id]=document.querySelector("#main .pagehead .zlink")?.getAttribute("aria-label")||""}ui.screen="overview";render();out.overview=[...document.querySelectorAll("#main .zone-card")].map(c=>c.querySelector(".zlinked")?.textContent||"");ui.screen="setup";render();out.setup=[...document.querySelectorAll("#main .task")].filter(t=>t.querySelector("[data-zmenu]")).map(t=>t.querySelector(".zlinked")?.textContent||"");return out})()`);
 let ll = await linkLines();
-check("Linked: under the name, on its page, its Overview card and its Setup row, Nursery says it's linked to Veg, and Veg names Nursery", same(ll, { garden: "", veg: "Zone: Nursery is linked to this zone", nursery: "Linked to Zone: Veg", overview: ["", "Zone: Nursery is linked to this zone", "Linked to Zone: Veg"], setup: ["", "Zone: Nursery is linked to this zone", "Linked to Zone: Veg"] }), ll);
+check("Linked: on its page as the link icon's name and under the name on its Setup row, Nursery says it's linked to Veg, and Veg names Nursery, while Overview's cards say nothing", same(ll, { garden: "", veg: "Zone: Nursery is linked to this zone", nursery: "Linked to Zone: Veg", overview: ["", "", ""], setup: ["", "Zone: Nursery is linked to this zone", "Linked to Zone: Veg"] }), ll);
 await both("linked-overview");
-/* Two and three zones linked to one parent: "Zone:" once, then the bare names, in a sentence's own "and" list. */
-const manyKids = await ev(`(()=>{const add=[{id:"seedlings",name:"Seedlings",parent:"veg"},{id:"clones",name:"Clones",parent:"veg"}],veg=zones.find(z=>z.id==="veg"),out=[];zones.push(add[0]);out.push(linkText(veg));zones.push(add[1]);out.push(linkText(veg));zones.splice(zones.indexOf(add[0]),1);zones.splice(zones.indexOf(add[1]),1);return out})()`);
-check("Linked: a parent with two or three linked zones names them as Zone: once, then by name", same(manyKids, ["Zone: Nursery and Seedlings are linked to this zone", "Zone: Nursery, Seedlings and Clones are linked to this zone"]), manyKids);
+/* #189: on Overview the link's words are only the hover text and name of the tab between the pair, which goes nowhere. */
+const ovTabs = await ev(`(()=>{ui.screen="overview";render();return {lines:document.querySelectorAll("#main .zone-card .zlinked").length,tabs:[...document.querySelectorAll("#main .linktab")].map(t=>({in:t.closest(".zone-card").dataset.zone,tag:t.tagName,role:t.getAttribute("role"),label:t.getAttribute("aria-label"),title:t.title,go:t.hasAttribute("data-go")}))}})()`);
+check("Linked: Overview's cards drop the link's words and the tab between Nursery and Veg says them on hover and to a screen reader, without going anywhere", ovTabs.lines === 0 && same(ovTabs.tabs, [{ in: "nursery", tag: "SPAN", role: "img", label: "Zone: Nursery is linked to Zone: Veg", title: "Zone: Nursery is linked to Zone: Veg", go: false }]), ovTabs);
+/* #189: on a zone's page the link is an icon beside the name, not a line under it, and pressing it goes to the other end. */
+const headLink = (id) => ev(`(()=>{ui.screen="zone";ui.zone="${id}";render();window.scrollTo(0,0);const ph=document.querySelector("#main .pagehead"),h=ph.querySelector("h1"),b=ph.querySelector(".zlink"),R=(e)=>e.getBoundingClientRect(),hr=R(h),pr=R(ph),br=b&&R(b);return {line:ph.querySelectorAll(".zlinked").length,tag:b&&b.tagName,type:b&&b.type,label:b&&b.getAttribute("aria-label"),title:b&&b.title,icon:!!(b&&b.querySelector("svg")),beside:!!b&&br.left>=hr.right-0.5&&br.top<hr.bottom&&hr.top<br.bottom,clear:!!b&&br.right<=R(ph.querySelector(".zmenu:not(.navmenu)")).left,centred:Math.round((hr.left+(br?br.right:hr.right))/2-(pr.left+pr.width/2))}})()`);
+const hn = await headLink("nursery"), hv = await headLink("veg"), hg = await headLink("garden");
+check("Linked: on Nursery's page the line under the name is gone and a link icon button sits beside the name, its hover text and name the old line", hn.line === 0 && hn.tag === "BUTTON" && hn.type === "submit" && hn.icon && hn.label === "Linked to Zone: Veg" && hn.title === hn.label && hn.beside && hn.clear, hn);
+check("Linked: on Veg's page too, its hover text and name the sentence the line said", hv.line === 0 && hv.tag === "BUTTON" && hv.label === "Zone: Nursery is linked to this zone" && hv.title === hv.label && hv.beside && hv.clear, hv);
+check("Linked: the name and the icon beside it stay centred together, and a zone with no link has no icon", hn.tag === "BUTTON" && hv.tag === "BUTTON" && Math.abs(hn.centred) <= 1 && Math.abs(hv.centred) <= 1 && hg.tag === null && hg.line === 0, { hn: hn.centred, hv: hv.centred, hg });
+/* #191: the dot and the icon sit the same small gap either side of the name and read as one group, centred as a whole,
+   so the icon doesn't float away from the name; a zone without a link keeps its name centred, the dot hanging left. */
+const headGroup = (id) => ev(`(()=>{ui.screen="zone";ui.zone="${id}";render();window.scrollTo(0,0);const ph=document.querySelector("#main .pagehead"),h=ph.querySelector("h1"),R=(e)=>e&&e.getBoundingClientRect(),n=[...h.querySelectorAll("*"),h].flatMap(e=>[...e.childNodes]).find(x=>x.nodeType===3&&x.textContent.trim()),rg=document.createRange();rg.selectNodeContents(n);const t=rg.getBoundingClientRect(),d=R(h.querySelector(".zdot")),b=R(ph.querySelector(".zlink")),p=R(ph),mid=p.left+p.width/2,l=d?d.left:t.left,r=b?b.right:t.right;return {icon:!!b,dotGap:d?Math.round((t.left-d.right)*10)/10:null,iconGap:b?Math.round((b.left-t.right)*10)/10:null,dotW:d?d.width:null,group:Math.round(((l+r)/2-mid)*10)/10,name:Math.round(((t.left+t.right)/2-mid)*10)/10}})()`);
+for (const w of [390, 1280]) {
+  await send("Emulation.setDeviceMetricsOverride", { width: w, height: 900, deviceScaleFactor: 1, mobile: w < 600 }); await sleep(80);
+  const gn = await headGroup("nursery"), gv = await headGroup("veg"), gg = await headGroup("garden");
+  check(`${w}px: Linked: the link icon sits as close to the name as the dot does on the other side, within 2px (#191)`, [gn, gv].every((g) => g.icon && g.dotGap > 0 && Math.abs(g.iconGap - g.dotGap) <= 2), { gn, gv });
+  check(`${w}px: Linked: dot, name and icon are centred together as one group, within 1px (#191)`, [gn, gv].every((g) => g.icon && Math.abs(g.group) <= 1), { gn, gv });
+  check(`${w}px: Linked: a zone with no link shows no icon and its name is off centre by no more than the dot's width (#191)`, !gg.icon && gg.dotW > 0 && Math.abs(gg.name) <= gg.dotW, gg);
+}
+await phone(390, 844); await sleep(60);
+await ev(`ui.screen="zone";ui.zone="nursery";render()`); await shot("linked-head-nursery");
+await ev(`ui.screen="zone";ui.zone="veg";render()`); await shot("linked-head-veg");
+/* Guarded, so a page without the icon fails these checks rather than stopping the run. */
+const pressLink = async () => { if (await ev(`!!document.querySelector("#main .pagehead .zlink")`)) await tap("#main .pagehead .zlink"); };
+await ev(`ui.screen="zone";ui.zone="nursery";render()`); await pressLink();
+check("Linked: pressing it on Nursery's page opens Veg's page, focus on its heading", (await ev(`ui.screen==="zone"&&ui.zone==="veg"&&document.querySelector("#main h1").textContent==="Veg"&&document.activeElement===document.querySelector("#main h1")`)) === true, await ev(`[ui.screen,ui.zone,document.activeElement.outerHTML.slice(0,60)]`));
+await pressLink();
+check("Linked: pressing it on Veg's page opens Nursery's page, focus on its heading", (await ev(`ui.screen==="zone"&&ui.zone==="nursery"&&document.activeElement===document.querySelector("#main h1")&&document.activeElement.textContent==="Nursery"`)) === true, await ev(`[ui.screen,ui.zone,document.activeElement.outerHTML.slice(0,60)]`));
+await ev(`ui.screen="setup";render()`);
 /* Zone details: a tick box, then the parent from radio chips, never a select. A linked zone isn't offered as a parent. */
-const detailsLinked = () => ev(`(()=>{const box=document.querySelector("#wiz-linked"),t=document.querySelector("#wiz-linkme"),f=box&&box.querySelector("fieldset.chips");return {tick:t?t.checked:null,tickLabel:t?t.closest("label").textContent:null,chips:f?[...f.querySelectorAll("label.chip")].map(l=>l.textContent+(l.querySelector("input").checked?"*":"")):null,legend:f?f.querySelector("legend").textContent:null,line:box?box.textContent.replace(/\\s+/g," ").trim():"",selects:document.querySelectorAll("select").length,next:document.querySelector('[data-wiz="next"]').disabled,fix:document.querySelector("#wiz-parent-fix")?.textContent||""}})()`);
+const detailsLinked = () => ev(`(()=>{const box=document.querySelector("#wiz-linked"),t=document.querySelector("#wiz-linkme"),f=box&&box.querySelector("fieldset.chips");return {tick:t?t.checked:null,tickLabel:t?t.closest("label").textContent:null,chips:f?[...f.querySelectorAll("label.chip")].map(l=>l.textContent+(l.querySelector("input").checked?"*":"")):null,legend:f?f.querySelector("legend").textContent:null,line:box?box.textContent.replace(/\\s+/g," ").trim():"",selects:document.querySelectorAll("select").length,next:document.querySelector('[data-wiz="next"]').disabled,fix:document.querySelector("#wiz-parent-fix")?.textContent||"",off:f?[...f.querySelectorAll('input[aria-disabled="true"]')].map(i=>i.closest("label").textContent+(i.getAttribute("aria-describedby")==="wiz-parent-why"?"|why":"")):null,why:document.querySelector("#wiz-parent-why")?.textContent||""}})()`);
 await ev(`openNewZone();render()`); await sleep(40); await tap("#wiz-name"); await type("Bench");
 let dl = await detailsLinked();
 check("Linked: Add zone's first step has the tick box, unticked, and no parent choice yet", dl.tick === false && dl.tickLabel === "This is a linked zone" && dl.chips === null && dl.next === false && dl.line.endsWith("A linked zone is part of the same space as its parent. What it shares with the parent is set in the parent."), dl);
 await tap("#wiz-linkme"); dl = await detailsLinked();
 check("Linked: ticking it shows the parent as radio chips, every zone that isn't itself linked, in Overview's order, and Next waits for one", dl.tick === true && same(dl.chips, ["Zone: Garden", "Zone: Veg"]) && dl.legend === "Linked to" && dl.selects === 0 && dl.next === true && dl.fix === "Pick the zone it's linked to ›" && (await ev(`document.activeElement.id`)) === "wiz-linkme", dl);
+/* #189: links are one to one for now, so Veg, which has Nursery, is listed but can't be picked, and pressing it says why in
+   the same dialog a refused automation opens in Link automations, with the same pointer. */
+const VEG_WHY = "Zone: Veg already has a linked zone. For now a zone can have only one.";
+check("Linked: a zone that already has a linked zone can't be picked as the parent, stays reachable, and a short line under the chips says why", same(dl.off, ["Zone: Veg|why"]) && dl.why === VEG_WHY && (await ev(`(()=>{const i=document.querySelector('[data-wparent="veg"]');return i.closest(".chip").classList.contains("taken")&&!i.disabled})()`)) === true, dl);
+const vegCursor = await ev(`getComputedStyle(document.querySelector('[data-wparent="veg"]')).cursor`);
+check("Linked: the pointer over Veg is the one over a refused automation in Link automations, the not-allowed one (#189)", refusedAutoCursor === "not-allowed" && vegCursor === refusedAutoCursor, [vegCursor, refusedAutoCursor]);
+await tap('[data-wparent="veg"]');
+check("Linked: tapping Veg opens the panel's dialog saying why, with one ordinary OK button, and picks nothing", same(await okAsk(), { role: "alertdialog", title: "Zone: Veg", text: VEG_WHY, buttons: ["OK|btn primary"], focus: "dlg-title" }) && (await ev(`ui.wiz.parent`)) === "", await okAsk());
+await key("Escape", 27);
+check("Linked: Escape closes it, focus back on Veg, still on Zone details with nothing picked", (await okAsk()) === null && (await ev(`document.activeElement.matches('[data-wparent="veg"]') && ui.wiz.step===0 && ui.wiz.parent===""`)) === true, await ev(`[document.activeElement.outerHTML.slice(0,80),ui.wiz.step,ui.wiz.parent]`));
+await key(" ", 32);
+check("Linked: Space on Veg opens the same dialog", ((await okAsk()) || {}).text === VEG_WHY, await okAsk());
+await tap("[data-gkeep]"); dl = await detailsLinked();
+check("Linked: OK closes it, focus back on Veg, nothing picked, and Next still waits", (await okAsk()) === null && (await ev(`document.activeElement.matches('[data-wparent="veg"]') && ui.wiz.step===0`)) === true && same(dl.chips, ["Zone: Garden", "Zone: Veg"]) && (await ev(`ui.wiz.parent`)) === "" && dl.next === true, dl);
 await both("linked-details-add");
 await tap("#wiz-parent-fix");
 check("Linked: the bar's prompt lands on the choice", (await ev(`document.activeElement.id`)) === "wiz-linked");
@@ -3272,7 +3554,7 @@ check("Linked: it's stored at the end of its parent's family, so the family stay
 check("Linked: it's created linked to Garden, and nothing else about setting it up changes", (await ev(`zones.length`)) === zonesBefore + 1 && (await diskZone(bench)).parent === "garden" && (await ev(`ui.screen==="setup" && !!ui.guide && ui.guide.id==="${bench}"`)) === true, await diskZone(bench));
 await ev(`ui.guide=null;openWizard("nursery",[0]);render()`); await sleep(40);
 dl = await detailsLinked();
-check("Linked: opened later, Zone details has the same controls, Nursery's ticked with Veg picked, and Bench, itself linked, not offered", dl.tick === true && same(dl.chips, ["Zone: Garden", "Zone: Veg*"]) && dl.next === false, dl);
+check("Linked: opened later, Zone details has the same controls, Nursery's ticked with Veg picked, Bench, itself linked, not offered, and Garden, now Bench's parent, not pickable while Veg, its own, stays pickable (#189)", dl.tick === true && same(dl.chips, ["Zone: Garden", "Zone: Veg*"]) && same(dl.off, ["Zone: Garden|why"]) && dl.why === "Zone: Garden already has a linked zone. For now a zone can have only one." && dl.next === false, dl);
 await both("linked-details-nursery");
 await ev(`openWizard("veg",[0]);render()`); await sleep(40); dl = await detailsLinked();
 check("Linked: a zone with zones linked to it says so in place of the tick box", dl.tick === null && dl.chips === null && dl.line === "Zone: Nursery is linked to this zone, so it can't be linked to another.", dl);
@@ -3454,7 +3736,7 @@ check("Linked: in Veg the same device is switched as ever, and its line names Nu
 await ev(`ui.zone="garden";render()`); await sleep(30);
 const gardenAux = await devRow("aux", "garden");
 check("Linked: Garden isn't linked, so a device it shares with both stays switchable there", !!gardenAux && gardenAux.acts > 0 && gardenAux.ro.every((x) => !x) && !gardenAux.sub.includes("Runs on"), gardenAux);
-check("Linked: a zone that isn't linked to one shows none of it: only the line naming the zone linked to it, no parent notice, no From card", (await ev(`(()=>{ui.screen="zone";ui.zone="garden";render();const a=document.querySelector("#main .pagehead .zlinked")?.textContent==="Zone: Bench is linked to this zone"&&!document.querySelector("#parent-failsafe");openAutos("garden","failsafe");const b=!document.querySelector("[data-fromzone]")&&!!document.querySelector("#modal [data-autosdlg]");ui.autos=null;renderModal();return a&&b})()`)) === true);
+check("Linked: a zone that isn't linked to one shows none of it: only the link icon naming the zone linked to it, no parent notice, no From card", (await ev(`(()=>{ui.screen="zone";ui.zone="garden";render();const a=document.querySelector("#main .pagehead .zlink")?.getAttribute("aria-label")==="Zone: Bench is linked to this zone"&&!document.querySelector("#parent-failsafe");openAutos("garden","failsafe");const b=!document.querySelector("[data-fromzone]")&&!!document.querySelector("#modal [data-autosdlg]");ui.autos=null;renderModal();return a&&b})()`)) === true);
 /* Targets, day and night: Nursery shares Veg's lights, so its day and night and red lights are Veg's; its own sensor keeps its targets its own. */
 await ev(`openTd("nursery");render();window.scrollTo(0,0)`); await sleep(80);
 const tdNow = () => ev(`(()=>{const sec=(id)=>{const s=document.querySelector(id);return {line:s.querySelector("[data-sharedline]")?.textContent||"",chips:s.querySelectorAll("fieldset.chips").length,boxes:[...s.querySelectorAll("input:not([type=radio])")].map(i=>[i.disabled||i.readOnly,i.title,!!i.dataset.sin])}};const t=document.querySelector("#td-targets");return {times:sec("#s-times"),red:sec("#s-emerson"),targets:{line:t.querySelector("[data-sharedline]")?.textContent||"",src:!!t.querySelector('[name="limits-src"]'),stages:t.querySelectorAll("[data-vstage]").length,boxes:[...t.querySelectorAll(".vcell input")].map(i=>i.disabled||i.readOnly),ro:t.querySelector("#vwrap").hasAttribute("data-ro")},bar:[...document.querySelectorAll("#pagebar button")].map(b=>b.textContent),draft:tdDraft(ui.td).items.length}})()`);
@@ -3528,15 +3810,15 @@ check("Linked: unlinking a zone that shares its parent's sensor is refused, nami
 await cClick("[data-rback]"); await ev(`ui.review=null;ui.wiz=null;renderModal();render()`);
 /* Removing a parent unlinks its zones, which stay. The Remove dialog says so first. */
 await ev(`askRemoveZone("garden")`); await sleep(40);
-const rmRow = await ev(`[...document.querySelectorAll("#modal .review-row")].map(r=>r.textContent).find(t=>t.startsWith("Linked zones"))||""`);
-check("Linked: removing a parent lists its linked zones as unlinked", rmRow === "Linked zonesBench is unlinked", rmRow);
+const rmRow = await ev(`[...document.querySelectorAll("#modal .review-row")].map(r=>r.textContent).find(t=>t.startsWith("Linked zone"))||""`);
+check("Linked: removing a parent lists its linked zone as unlinked", rmRow === "Linked zoneBench is unlinked", rmRow);
 await ev(`(()=>{const i=document.querySelector("#dlg-confirm");i.value=ui.guard.confirm;i.dispatchEvent(new Event("input",{bubbles:true}))})()`); await cClick("[data-gdiscard]"); await sleep(300);
 check("Linked: but while Bench shares Garden's sensor, removing Garden is refused, naming the sensor", (await toastNow()).includes("Environment left is in both Garden and Bench. Take it out of Bench before removing Garden.") && !!(await diskZone("garden")) && (await ev(`!!zoneById("garden")`)) === true, await toastNow());
 await evp(`saveConfig(()=>{zoneById("${bench}").sensors=[]})`); await sleep(100);
-await ev(`zoneById("garden").parent=undefined;zoneById("${bench}").parent="veg";askRemoveZone("veg")`); await sleep(40);
-/* Listed in the zone order, where Bench now sits next to Garden, the parent it was made under. */
-const rmRows = await ev(`[...document.querySelectorAll("#modal .review-row")].map(r=>r.textContent).find(t=>t.startsWith("Linked zones"))||""`);
-check("Linked: several are named together", rmRows === "Linked zonesBench and Nursery are unlinked", rmRows);
+await ev(`askRemoveZone("veg")`); await sleep(40);
+/* One to one (#189): a parent has one linked zone, so the row names one, never a list. */
+const rmRows = await ev(`[...document.querySelectorAll("#modal .review-row")].map(r=>r.textContent).find(t=>t.startsWith("Linked zone"))||""`);
+check("Linked: removing Veg names its one linked zone", rmRows === "Linked zoneNursery is unlinked", rmRows);
 await both("linked-remove");
 await key("Escape", 27); await ev(`zoneById("${bench}").parent="garden";delete zoneById("garden").parent;render()`);
 /* Removing Bench's parent for real would take Garden, so Bench becomes a parent here instead: Shelf, linked to it. */
@@ -3544,7 +3826,7 @@ await evp(`saveConfig(()=>{zoneById("${bench}").parent=undefined;delete zoneById
 check("Linked: Shelf is stored linked to Bench", (await diskZone("shelf")).parent === bench, await diskZone("shelf"));
 await ev(`askRemoveZone("${bench}")`); await sleep(40);
 await ev(`(()=>{const i=document.querySelector("#dlg-confirm");i.value=ui.guard.confirm;i.dispatchEvent(new Event("input",{bubbles:true}))})()`); await cClick("[data-gdiscard]"); await sleep(300);
-check("Linked: removed, Bench is gone and Shelf stays, unlinked, and shows none of it: no line, no parent notice, no From card", !(await diskZone(bench)) && !!(await diskZone("shelf")) && (await diskZone("shelf")).parent === undefined && (await ev(`(()=>{ui.screen="zone";ui.zone="shelf";render();const a=!document.querySelector("#main .zlinked")&&!document.querySelector("#parent-failsafe");openAutos("shelf","control");const b=!document.querySelector("[data-fromzone]")&&!!document.querySelector("#modal [data-autosdlg]");ui.autos=null;renderModal();return a&&b})()`)) === true, await diskZone("shelf"));
+check("Linked: removed, Bench is gone and Shelf stays, unlinked, and shows none of it: no line or link icon, no parent notice, no From card", !(await diskZone(bench)) && !!(await diskZone("shelf")) && (await diskZone("shelf")).parent === undefined && (await ev(`(()=>{ui.screen="zone";ui.zone="shelf";render();const a=!document.querySelector("#main .zlinked")&&!document.querySelector("#main .zlink")&&!document.querySelector("#parent-failsafe");openAutos("shelf","control");const b=!document.querySelector("[data-fromzone]")&&!!document.querySelector("#modal [data-autosdlg]");ui.autos=null;renderModal();return a&&b})()`)) === true, await diskZone("shelf"));
 /* Straight against the fake, then put back: a save that drops Veg unlinks Nursery, which stays. */
 const lone = await onHA(`(()=>{const keep={config:fakeHA.config,disk:fakeHA.disk,saves:fakeHA.saves.length};try{const c=JSON.parse(fakeHA.disk);fakeHA.save({revision:fakeHA.config.revision,config:{zones:c.zones.filter(z=>z.id!=="veg"),devices:c.devices.map(d=>({...d,zones:d.zones.filter(z=>z!=="veg")})).map(d=>{if(d.place)delete d.place.veg;return d}),room:c.room}});const n=JSON.parse(fakeHA.disk).zones.find(z=>z.id==="nursery");return [true,!!n&&n.parent===undefined]}catch(e){return [false,e.message]}finally{fakeHA.config=keep.config;fakeHA.disk=keep.disk;fakeHA.saves.length=keep.saves}})()`);
 check("Linked: the backend itself unlinks the zones of a parent removed in the same save", same(lone, [true, true]), lone);
@@ -3776,7 +4058,7 @@ check("Remove: and the first zone is back on Overview", (await see("overview")).
 
 // ---------- Storage: setup is written by the backend, and survives restarts, power cuts and updates
 /* Reopening the panel builds a new frame, so the tests follow it to its new context. */
-const refindFrame = async () => {
+async function refindFrame() {
   await sleep(700);
   for (const c of [...contexts].reverse()) {
     const r = await rawSend("Runtime.evaluate", { expression: "window.self!==window.top && typeof ui==='object' && Array.isArray(zones)", returnByValue: true, contextId: c.id });
