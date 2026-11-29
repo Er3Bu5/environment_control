@@ -57,9 +57,9 @@ body { display: block; min-height: 100vh; background: var(--bg); color: var(--fg
      let out again only on an ultrawide screen with room for four (#119). Two go across only once each gets 520px:
      narrower, a card's tracks get too short to read (#119). */
   .cards.zones { grid-template-columns: repeat(auto-fit, minmax(max(min(520px, 100%), min(calc((100% - 24px) / 3 + 1px), 640px)), 1fr)); }
-  /* One across, a card stops at 520px, the width a column has where the grid first goes two across, so a card never gets
-     wider as the window narrows (#187). A phone is narrower than that, so there it still fills the width. */
-  @container (max-width: 1051.98px) { .cards.zones > .zone-card, .cards.zones > .fam { width: 100%; max-width: 520px; justify-self: center; } }
+  /* One across, a card stops at about the widest it gets two across, so the step down from two is a modest change in its
+     size rather than a doubling. A phone is narrower than that, so there it still fills the width. */
+  @container (max-width: 1051.98px) { .cards.zones > .zone-card, .cards.zones > .fam { width: 100%; max-width: 700px; justify-self: center; } }
   @media (min-width: 1976px) { .wrap:has(> .cards.zones) { max-width: 2100px; } }
   /* Moved over by centreRows, so a row that isn't full sits in the middle without changing where any card is placed. */
   .cards.zones > * { position: relative; left: var(--rowshift, 0px); }
