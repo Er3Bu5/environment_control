@@ -151,9 +151,10 @@ test.describe("map devices", () => {
     await expect(ask).toHaveCount(0);
   });
 
-  /* Only inside a family: Flower tent is linked to Veg, so Veg taking its sensor is asked about. */
+  /* Only inside a family: Flower tent is linked to Garden, so Garden taking its sensor is asked about. Garden, as Veg
+     already has Nursery and links are one to one (#189). */
   test("a sensor another zone has asks first too, as a sensor", async ({ page }) => {
-    const frame = await newZoneMap(page, "Veg");
+    const frame = await newZoneMap(page, "Garden");
     await row(frame, "Environment board").getByRole("button").first().click();
     for (let i = 0; i < 3; i++) await next(frame).click();
     await dialog(frame).getByRole("button", { name: /^Apply \d+ changes?$/ }).click();
@@ -162,7 +163,7 @@ test.describe("map devices", () => {
     await next(frame).click();
     await expect(app(frame).getByRole("heading", { level: 1, name: "Set up Flower tent", exact: true })).toBeVisible();
     await goTo(frame, "Setup");
-    await app(frame).getByRole("button", { name: "Set up Veg" }).click();
+    await app(frame).getByRole("button", { name: "Set up Garden" }).click();
     await app(frame).getByRole("menuitem", { name: "Device identification", exact: true }).click();
     const board = row(frame, "Environment board").locator(".pickrow"), ask = app(frame).getByRole("alertdialog");
     await board.click();

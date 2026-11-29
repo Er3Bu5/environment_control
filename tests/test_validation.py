@@ -530,6 +530,7 @@ def _bench(c, parent, *sensors):
 
 
 SHARED = "A sensor can only be shared between a zone and the zones linked to it."
+ONE_LINK = "Zone: Veg already has a linked zone. For now a zone can have only one."
 LINK_CASES = {
     "a parent that isn't text": (
         lambda c: _zone(c, "nursery").update(parent=5),
@@ -598,6 +599,18 @@ LINK_CASES = {
         ),
         "garden is linked to a zone that is itself linked to another",
     ),
+    "a second zone linked to a parent": (
+        lambda c: _bench(c, "veg"),
+        ONE_LINK,
+    ),
+    "a plain zone linked to a parent that has a linked zone": (
+        lambda c: _zone(c, "garden").update(parent="veg"),
+        ONE_LINK,
+    ),
+    "two zones linked to one parent in one save": (
+        lambda c: (_zone(c, "nursery").update(parent="garden"), _bench(c, "garden")),
+        "Zone: Garden already has a linked zone. For now a zone can have only one.",
+    ),
     "a zone name that isn't text": (
         lambda c: _zone(c, "garden").update(name=5),
         "garden has a name that isn't short text",
@@ -632,10 +645,6 @@ ALLOWED = {
     "a parent taking its linked zone's sensor": lambda c: _zone(c, "veg")["sensors"].append(
         _sensor(c, "nursery", "n-env")
     ),
-    "two linked zones sharing the parent's sensor": lambda c: (
-        _zone(c, "nursery")["sensors"].append(_sensor(c, "veg", "v-env")),
-        _bench(c, "veg", ("veg", "v-env"), ("nursery", "n-env")),
-    ),
     "a new zone linked to a plain zone": lambda c: _bench(c, "garden", ("garden", "g-under")),
     "a zone with no parent": lambda c: _zone(c, "nursery").pop("parent"),
     "a device in unrelated zones": lambda c: c["devices"][0].update(zones=["garden", "veg", "nursery"]),
@@ -645,6 +654,48 @@ ALLOWED = {
 @pytest.mark.parametrize("name", list(ALLOWED))
 def test_a_family_may_share_sensors_and_any_zones_devices(sample_config, name) -> None:
     validate_config(_bad(sample_config, ALLOWED[name]), _room(sample_config))
+
+
+def _two_linked_to_veg(sample_config):
+    """A setup stored before links were one to one (#189): Bench and Nursery both linked to Veg."""
+    stored = _room(sample_config)
+    _bench(stored, "veg")
+    return stored
+
+
+def test_a_setup_stored_with_two_zones_linked_to_one_parent_saves_while_its_links_are_left_alone(sample_config) -> None:
+    stored = _two_linked_to_veg(sample_config)
+    c = copy.deepcopy(stored)
+    _zone(c, "garden")["name"] = "Flower"
+    validate_config(c, stored)
+    # Sharing inside that family is still sharing inside one family.
+    _zone(c, "nursery")["sensors"].append(_sensor(c, "veg", "v-env"))
+    for zid, sid in (("veg", "v-env"), ("nursery", "n-env")):
+        _zone(c, "bench")["sensors"].append({k: v for k, v in _sensor(c, zid, sid).items() if k != "pos"})
+    validate_config(c, stored)
+
+
+def test_a_setup_stored_with_two_zones_linked_to_one_parent_takes_no_third(sample_config) -> None:
+    stored = _two_linked_to_veg(sample_config)
+    c = copy.deepcopy(stored)
+    _zone(c, "garden")["parent"] = "veg"
+    with pytest.raises(InvalidConfig, match=f"^{re.escape(ONE_LINK)}$"):
+        validate_config(c, stored)
+
+
+def test_a_zone_relinked_from_one_parent_to_another_is_allowed(sample_config) -> None:
+    before = _room(sample_config)
+    c = copy.deepcopy(before)
+    _zone(c, "nursery")["parent"] = "garden"
+    validate_config(c, before)
+    # Veg is free again once Nursery has moved, so another zone may take its place in the same save.
+    _bench(c, "veg")
+    validate_config(c, before)
+    # One of two zones stored linked to one parent may move to a parent that has none.
+    stored = _two_linked_to_veg(sample_config)
+    c = copy.deepcopy(stored)
+    _zone(c, "bench")["parent"] = "garden"
+    validate_config(c, stored)
 
 
 def test_the_sample_room_has_a_linked_zone(sample_config) -> None:
