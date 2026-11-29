@@ -93,8 +93,6 @@ body { display: block; min-height: 100vh; background: var(--bg); color: var(--fg
   /* Offset by half the seam: the cards overlap by its whole width, so a card's inner edge is the seam's far side. */
   .linktab.after { bottom: calc(var(--seam) / -2); transform: translate(-50%, 50%); }
   .linktab.before { top: calc(var(--seam) / -2); transform: translate(-50%, -50%); }
-  /* Beside the name, not pushed to the far side with the rest of the heading. */
-  .parentbadge { color: var(--fg); margin-right: auto; }
   /* The linked line and the combine note share the name's line, so they push nothing down and the tracks of every card in a row start level. Too long for it, the note wraps under the name rather than squeezing it. */
   .card-head h2 { min-width: 0; overflow-wrap: anywhere; align-self: baseline; }
   /* Given a row's height by levelHeads, the head keeps its name at the top rather than floating in the middle. */
@@ -1018,7 +1016,6 @@ function renderOverview() {
     const said = `Zone: ${z.name} is linked to Zone: ${p.name}`;
     return `<span class="linktab ${r.zones.indexOf(z) < r.zones.indexOf(p) ? "after" : "before"}" role="img" aria-label="${esc(said)}" title="${esc(said)}">${icon("link")}</span>`;
   };
-  const parentBadge = (z) => (runs[runOf(z)].zones.length > 1 && !parentOf(z) ? '<span class="pill plain parentbadge">Parent</span>' : "");
   const cardNote = (z) => {
     /* The stakeholder (#189): the link's words are only the link tab's hover text, so a linked card's head carries none. */
     const parts = [[combinedNote(z), "zcombined"]].filter(([t]) => t);
@@ -1026,7 +1023,7 @@ function renderOverview() {
   };
   const card = (z) => {
     const ds = devices.filter((d) => d.ctl && d.zones.includes(z.id)), on = ds.filter((d) => d.on).length;
-    return `${a ? `<div class="card zone-card sorting" data-sortcard="${z.id}">` : `<button class="card zone-card" data-go="zone" data-zone="${z.id}">`}${tab(z)}<div class="card-head"><h2>${esc(z.name)}</h2>${parentBadge(z)}${cardNote(z)}${setupLeft(z).length ? '<span class="pill warn">Not set up</span>' : ""}${a ? cardArrows(z) : ""}</div>${z.description ? `<p class="small muted">${esc(z.description)}</p>` : ""}
+    return `${a ? `<div class="card zone-card sorting" data-sortcard="${z.id}">` : `<button class="card zone-card" data-go="zone" data-zone="${z.id}">`}${tab(z)}<div class="card-head"><h2>${esc(z.name)}</h2>${cardNote(z)}${setupLeft(z).length ? '<span class="pill warn">Not set up</span>' : ""}${a ? cardArrows(z) : ""}</div>${z.description ? `<p class="small muted">${esc(z.description)}</p>` : ""}
       ${periodBlock(z, false)}
       <div class="rows">${["temperature", "humidity", "vpd"].map((k) => `<div class="mrow">${ic(M[k].icon, `var(${M[k].c})`)}<div><div class="t1">${M[k].label}</div><div class="t2">${fmt(k, z.now[k])}<span>${M[k].unit}</span></div></div>${track(z, k)}<div class="pillcell">${statePill(bandState(z, k))}</div></div>`).join("")}
         ${noLight(z) ? "" : `<div class="mrow">${ic(M.light.icon, `var(${M.light.c})`)}<div><div class="t1">${M.light.label}</div><div class="t2">${fmt("light", z.now.light)}<span>${M.light.unit}</span></div></div>${lightSpark(z)}</div>`}</div>
