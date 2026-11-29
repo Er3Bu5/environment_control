@@ -147,10 +147,12 @@ import {
   linkTarget,
   linksInUse,
   liveBands,
+  limitEntities,
   chartAxes,
   moveOnChart,
   nudge,
   openTargets,
+  orderLimits,
   pickLink,
   setSource,
   setTarget,
@@ -668,7 +670,10 @@ export class EcApp extends LitElement {
         if (st) next[e] = st;
         else delete next[e];
       }
+      const helpers = m.type === "init" ? null : limitEntities(this.stored?.zones ?? []);
+      const helperMoved = !helpers || Object.keys(m.states).some((e) => helpers.has(e) && numberOf(this.states[e]) !== numberOf(next[e]));
       [this.states, this.now] = [next, Date.now()];
+      if (helperMoved) this.keepLimitsInOrder();
     }
     if (m.type === "states") this.controlsReported(Object.keys(m.states));
     if (m.type === "states") {
@@ -804,6 +809,27 @@ export class EcApp extends LitElement {
     const r = await this.ask("save", { base: this.stored.revision, config: c });
     if (r.ok && r.stored) this.stored = { ...r.stored, zones: familyOrder(r.stored.zones) };
     return r;
+  }
+
+  /* A helper moved past a stored Low or High sets it to that limit and stores it, also once at load for values already
+     past. Only a helper's change asks, so a Targets apply that lowers a Min and the Low under it together isn't undone
+     before its helper write reports. One save at a time: helpers often move together, and a second save from the same
+     revision would be refused. While a Targets apply's helper writes are out, a helper that reports first would be
+     judged against helpers still on their old values and undo what was just applied, so it waits for them all. */
+  private ordering = false;
+  private orderAgain = false;
+  private applying = false;
+  private keepLimitsInOrder(): void {
+    if (this.ordering || this.applying) {
+      this.orderAgain = true;
+      return;
+    }
+    if (!this.stored || !orderLimits(this.config, this.states)) return;
+    [this.ordering, this.orderAgain] = [true, false];
+    void this.save((c) => void orderLimits(c, this.states)).finally(() => {
+      this.ordering = false;
+      if (this.orderAgain) this.keepLimitsInOrder();
+    });
   }
 
   private toast(text: string): void {
@@ -1877,6 +1903,19 @@ export class EcApp extends LitElement {
   /* Environment Control's own record first, so the values after it land on whatever they now come from; then each helper
      holding something different, counting only once HA reports it. With everything in, the step is confirmed. */
   private async applySched(d: SchedDraft): Promise<Result> {
+    this.applying = true;
+    try {
+      return await this.applySchedHeld(d);
+    } finally {
+      this.applying = false;
+      if (this.orderAgain) {
+        this.orderAgain = false;
+        this.keepLimitsInOrder();
+      }
+    }
+  }
+
+  private async applySchedHeld(d: SchedDraft): Promise<Result> {
     const raw = this.raw(d.zoneId), tg = this.ownTgt(d.zoneId), changes = this.schedChangeList(d), z = this.zoneById(d.zoneId), mine = !this.takes(d.zoneId).lights;
     const names: Record<string, string> = { day: "Lights on", night: "Lights off", ...EM_NAME };
     const sends = [
@@ -2637,10 +2676,13 @@ export class EcApp extends LitElement {
   private track(z: Zone, k: Metric) {
     const band = this.bandNow(z, k), v = this.zoneNow(z.id, k).value;
     if (!this.judged(z) || !band) return html`<div class="track unset" aria-hidden="true"><span class="bandc"></span></div>`;
-    const [mn, lo, tg, hi, mx] = band.map((x) => x ?? 0), pad = (mx - mn) * 0.35, a = mn - pad, b = mx + pad || 1;
-    const x = (n: number) => Math.min(100, Math.max(0, ((n - a) / (b - a)) * 100));
+    /* Min and Max can be helpers set in HA in either order. The scale runs low to high whichever they are, so a Min above
+       Max, where nothing is ideal and every reading is critical, draws all red instead of mirrored, and an equal pair
+       still has width. */
+    const [mn, lo, tg, hi, mx] = band.map((x) => x ?? 0), pad = (Math.abs(mx - mn) || 1) * 0.35, a = Math.min(mn, mx) - pad, b = Math.max(mn, mx) + pad;
+    const x = (n: number) => Math.min(100, Math.max(0, ((n - a) / (b - a)) * 100)), w = (from: number, to: number) => Math.max(0, x(to) - x(from));
     return html`<div class="track" aria-hidden="true">
-      <span class="bandc"></span><span class="bandr" style="left:${x(mn)}%;width:${x(mx) - x(mn)}%"></span><span class="bandi" style="left:${x(lo)}%;width:${x(hi) - x(lo)}%"></span>
+      <span class="bandc"></span><span class="bandr" style="left:${x(mn)}%;width:${w(mn, mx)}%"></span><span class="bandi" style="left:${x(lo)}%;width:${w(lo, hi)}%"></span>
       ${band[2] === null ? nothing : html`<span class="tick" style="left:${x(tg)}%"></span>`}${v === null ? nothing : html`<span class="dot ${this.stateOf(z, k)}" style="left:${x(v)}%"></span>`}
     </div>`;
   }

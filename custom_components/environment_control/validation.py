@@ -8,7 +8,9 @@ entities; it can never make this integration call a service.
 from __future__ import annotations
 
 import json
+import math
 import re
+from collections.abc import Callable
 from typing import Any
 
 from .const import MAX_CONFIG_BYTES, MAX_DEVICES, MAX_ZONES
@@ -113,8 +115,8 @@ def _on_off_ok(v: Any) -> bool:
 def _check_limits(zid: str, z: dict[str, Any]) -> None:
     """A zone's limits: day and night, each Min, Low, Target, High, Max per reading, and a light limit a period.
 
-    Only the Target may be missing, for a zone that aims for none. Their order isn't checked here: Min, Target and Max
-    can sit on helpers, whose values Home Assistant holds, and the panel won't apply an order that doesn't run upward.
+    Only the Target may be missing, for a zone that aims for none. Their order is checked once every zone's shape has
+    passed, by _check_limit_order, since a linked limit is judged at Home Assistant's value.
     """
     bands = z.get("bands")
     if bands is not None:
@@ -139,6 +141,73 @@ def _check_limits(zid: str, z: dict[str, Any]) -> None:
         and all(_is_num(v) and 0 <= v <= MAX_LUX for v in light.values())
     ):
         _fail(f"{zid} has light limits that aren't a day minimum and a night maximum in lux")
+
+
+# Which of a reading's five limits can sit on a helper.
+HELPER_SLOTS = {0: "min", 2: "target", 4: "max"}
+PERIOD_WORDS = {"day": "Day", "night": "Night"}
+METRIC_WORDS = {"temperature": "Temperature", "humidity": "Humidity", "vpd": "VPD"}
+
+
+def _reading_links(z: dict[str, Any] | None, p: str, k: str) -> dict[str, Any]:
+    h = (z or {}).get("helpers")
+    bands = h.get("bands") if isinstance(h, dict) else None
+    per = bands.get(p) if isinstance(bands, dict) else None
+    links = per.get(k) if isinstance(per, dict) else None
+    return links if isinstance(links, dict) else {}
+
+
+def _check_limit_order(
+    zones: list[dict[str, Any]], stored: list[dict[str, Any]], held: Callable[[str], float | None]
+) -> None:
+    """Each reading runs Min <= Low <= Target <= High <= Max, equal neighbours allowed, as in the mock's fake backend.
+
+    Each limit is judged at the value the save sends: the panel writes a linked one to its helper straight after, and a
+    stored copy of a helper's value is only the last known. A helper this save newly links is only read, never written,
+    so the value it holds is in force. Only a reading whose limits or links this save changes is judged: a helper moved
+    in Home Assistant must not make an unrelated save, such as a rename, fail.
+    """
+    before = {z.get("id"): z for z in stored}
+    for z in zones:
+        old = before.get(z["id"])
+        bands = z.get("bands") or {}
+        for p, period in PERIOD_WORDS.items():
+            for k, metric in METRIC_WORDS.items():
+                b = bands.get(p, {}).get(k) if bands else None
+                if not isinstance(b, list) or len(b) != 5:
+                    continue
+                old_bands = (old or {}).get("bands")
+                was = ((old_bands or {}).get(p) or {}).get(k) if isinstance(old_bands, dict) else None
+                links, was_links = _reading_links(z, p, k), _reading_links(old, p, k)
+                newly = {
+                    i: e
+                    for i, s in HELPER_SLOTS.items()
+                    if isinstance(e := links.get(s), str) and e != was_links.get(s)
+                }
+                if b == was and not newly:
+                    continue
+                in_force = [held(newly[i]) if i in newly else None for i in range(5)]
+                mn, lo, tg, hi, mx = (x if x is None or f is None else f for x, f in zip(b, in_force, strict=True))
+                named = f"Zone: {_zone_name(z)}'s {period} {metric}"
+                if lo < mn or lo > (mx if tg is None else tg):
+                    edge = "Max" if tg is None else "Target"
+                    _fail(f"{named} Low has to be between Min and {edge}. They run Min, Low, Target, High, Max.")
+                if hi > mx or hi < (lo if tg is None else tg):
+                    edge = "Low" if tg is None else "Target"
+                    _fail(f"{named} High has to be between {edge} and Max. They run Min, Low, Target, High, Max.")
+
+
+def _held_nothing(_entity: str) -> float | None:
+    return None
+
+
+def helper_number(state: Any) -> float | None:
+    """What a number helper holds, from its state, or None when it has no number to give."""
+    try:
+        n = float(state.state) if state is not None else math.nan
+    except TypeError, ValueError:
+        return None
+    return n if math.isfinite(n) else None
 
 
 def _spot_ok(p: Any, layout: Any) -> bool:
@@ -419,8 +488,11 @@ def unlink_removed_parents(before: dict[str, Any], c: Any) -> Any:
     return {**c, "zones": zones}
 
 
-def validate_config(c: Any, before: dict[str, Any] | None = None) -> None:
-    """Raise InvalidConfig if the setup can't be stored. `before` is the stored setup it replaces."""
+def validate_config(
+    c: Any, before: dict[str, Any] | None = None, held: Callable[[str], float | None] = _held_nothing
+) -> None:
+    """Raise InvalidConfig if the setup can't be stored. `before` is the stored setup it replaces, and `held` gives
+    what a helper holds in Home Assistant now, or None."""
     if not isinstance(c, dict) or not isinstance(c.get("zones"), list) or not isinstance(c.get("devices"), list):
         _fail("Config isn't zones and devices")
     if not set(c) <= CONFIG_KEYS:
@@ -460,6 +532,15 @@ def validate_config(c: Any, before: dict[str, Any] | None = None) -> None:
         ]
         if any(e is not None and not e.startswith("input_number.") for e in numbers):
             _fail(f"{zid} links a number setting to something that isn't a number helper")
+        linked_bands = h.get("bands")
+        if linked_bands is not None and not (
+            isinstance(linked_bands, dict)
+            and all(
+                isinstance(per, dict) and all(isinstance(v, dict) for v in per.values())
+                for per in linked_bands.values()
+            )
+        ):
+            _fail(f"{zid} links its limits to helpers by something other than day or night, reading and limit")
         period = z.get("periodMode")
         if period is not None and period not in PERIOD_MODES:
             _fail(f"{zid} has a day and night source this panel doesn't know")
@@ -535,6 +616,7 @@ def validate_config(c: Any, before: dict[str, Any] | None = None) -> None:
                 if v.get("pos") is not None and not _spot_ok(v.get("pos"), z.get("layout")):
                     _fail(f"{vid} is placed outside {zid}'s map")
     _check_shared_sensors(zones, stored)
+    _check_limit_order(zones, stored, held)
 
     for d in devices:
         did, dz = d.get("id"), d.get("zones")

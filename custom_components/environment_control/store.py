@@ -17,7 +17,7 @@ from homeassistant.util import dt as dt_util
 from .const import CHANGES_STORAGE_KEY, CHANGES_STORAGE_VERSION, STORAGE_KEY, STORAGE_VERSION
 from .leaf_links import check_leaf_links
 from .limits import check_revision, clean_log, record_changes
-from .validation import unlink_removed_parents, validate_config
+from .validation import helper_number, unlink_removed_parents, validate_config
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -69,7 +69,7 @@ class ConfigStore:
             if revision != self.data["revision"]:
                 raise RevisionConflict
             config = unlink_removed_parents(self.data, config)
-            validate_config(config, self.data)
+            validate_config(config, self.data, lambda e: helper_number(self._hass.states.get(e)))
             # A new offset link decides what a calibration can write, so it is checked against HA's registry too.
             check_leaf_links(self._hass, self.data, config)
             nxt = {**config, "revision": self.data["revision"] + 1}

@@ -170,11 +170,48 @@ function bandsUnder(links: Record<string, string>, useLinks: boolean, aim: boole
   return b;
 }
 
+/* Only Min, Target and Max can be helpers, so one changed in HA can leave a stored Low or High past it. Every screen
+   reads that Low or High at the limit it passed, and orderLimits stores it there. Helpers out of order themselves (Min
+   above Max, Target outside them) are HA's to fix: the Low and High are still placed inside them for the bar and pill,
+   but no order can be stored. Linked helpers are transitional, so this stays this small. */
+export const inOrder = ([mn, lo, tg, hi, mx]: (number | null)[]): boolean =>
+  mn !== null && lo !== null && hi !== null && mx !== null && mn <= lo && lo <= (tg ?? mx) && (tg ?? lo) <= hi && hi <= mx;
+function placeLowHigh(b: (number | null)[]): void {
+  const [mn, lo, tg, hi, mx] = b;
+  if (mn === null || lo === null || hi === null || mx === null) return;
+  b[1] = Math.max(mn, Math.min(lo, tg ?? mx));
+  b[3] = Math.min(mx, Math.max(hi, tg ?? b[1]));
+}
+
 /* A zone's limits as every screen judges by them. */
 export function liveBands(z: Record<string, unknown> | undefined, states: Record<string, HaState>): Bands {
-  const stored = storedBands(z);
-  return bandsUnder(storedLinks(z), true, hasTarget(stored), z, states, null);
+  const stored = storedBands(z), b = bandsUnder(storedLinks(z), true, hasTarget(stored), z, states, null);
+  for (const [p] of PERIODS) for (const k of BAND_KEYS) placeLowHigh(b[p][k]);
+  return b;
 }
+
+/* Sets each stored Low or High that a helper has left out of order to the limit it passed, day and night each on
+   their own, and stores that reading's helpers at what they hold: the backend judges a save at the values it sends, so
+   a stale copy of a helper's value would let the next save judge the Low or High against the wrong neighbour. True when
+   anything changed, so nothing is saved when all is in order. */
+export function orderLimits(c: RawConfig, states: Record<string, HaState>): boolean {
+  let moved = false;
+  for (const z of c.zones) {
+    const live = liveBands(z, states), bands = isObj(z.bands) ? z.bands : {};
+    for (const [p] of PERIODS)
+      for (const k of BAND_KEYS) {
+        const raw = isObj(bands[p]) ? (bands[p] as Record<string, unknown>)[k] : undefined, b = live[p][k];
+        if (!Array.isArray(raw) || raw.length !== 5 || ![raw[1], raw[3]].every((x) => typeof x === "number" && Number.isFinite(x))) continue;
+        if ((raw[1] === b[1] && raw[3] === b[3]) || !inOrder(b)) continue;
+        raw.splice(0, 5, ...b);
+        moved = true;
+      }
+  }
+  return moved;
+}
+
+/* The helpers any zone's limits sit on: a change to one of them is what can leave a stored Low or High out of order. */
+export const limitEntities = (zones: unknown[]): Set<string> => new Set(zones.filter(isObj).flatMap((z) => Object.values(storedLinks(z)).filter(Boolean)));
 /* The zone with those limits in place of its stored ones, for code that reads a zone's bands. */
 export function withLiveLimits(z: Record<string, unknown> | undefined, states: Record<string, HaState>): Record<string, unknown> | undefined {
   if (!z) return z;
