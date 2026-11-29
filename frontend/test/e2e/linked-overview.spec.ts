@@ -130,7 +130,7 @@ test.describe("linked zones on Overview", () => {
       await page.setViewportSize({ width, height: 900 });
       await expect.poll(async () => { const [a, b] = await level(); return a - b; }, { message: `${width}px wide` }).toBe(0);
     }
-    const long = await room(page, { nursery: "Nursery bench by the back door on the left shelf under the window" });
+    const long = await room(page, { nursery: "Nursery bench by the back door on the left shelf under the window beside the tall cabinet" });
     await page.setViewportSize({ width: 1280, height: 900 });
     const veg = card(long, "Veg"), nursery = card(long, "Nursery");
     /* The long name wraps on its half, so the head there is taller than the parent's would be on its own. */

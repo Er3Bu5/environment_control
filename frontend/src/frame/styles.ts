@@ -56,17 +56,23 @@ export const styles = css`
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
   .card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
   .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 12px; }
-  /* Zone cards go three across only once each gets 640px: narrower, the tracks and state chips are cramped. Below that a
-     column is kept wider than a third, so the row holds two. The Overview's width is let out only on a screen wide enough
-     for three; under it the page keeps the width every other page has. Four go across on the same 640px, so the width is
-     let out again only on an ultrawide screen with room for four (#119). Two go across only once each gets 520px:
-     narrower, a card's tracks get too short to read (#119). */
-  .cards.zones { container-type: inline-size; grid-template-columns: repeat(auto-fit, minmax(max(min(520px, 100%), min(calc((100% - 24px) / 3 + 1px), 640px)), 1fr)); }
-  /* One across, a card stops at about the widest it gets two across, so the step down from two is a modest change in its
-     size rather than a doubling. A phone is narrower than that, so there it still fills the width. */
-  @container (max-width: 1051.98px) { .cards.zones > .zone-card, .cards.zones > .fam { width: 100%; max-width: 700px; justify-self: center; } }
-  @media (min-width: 1976px) { .wrap:has(> .cards.zones) { max-width: 2100px; } }
-  @media (min-width: 2640px) { .wrap:has(> .cards.zones) { max-width: 2760px; } }
+  /* Two go across only once each gets 600px (a container of 1212px, two cards and the gap), so a card never drops far
+     below the 700px it has one across; at 520px a card's tracks were still readable (#119), but the step down from one
+     across was too large (#187). A card tops out at 700px, the width it has one across, and three or four go across only
+     once each gets that much, so once a screen gives a card 700px a larger one never gives it less (#187). Below that a
+     column is kept wider than a third, so the row holds two. */
+  .cards.zones { container-type: inline-size; grid-template-columns: repeat(auto-fit, minmax(max(min(600px, 100%), min(calc((100% - 24px) / 3 + 1px), 700px)), 1fr)); }
+  /* One across, a card stops at the widest it gets two across, so the step down from two is a modest change in its size
+     rather than a doubling. A phone is narrower than that, so there it still fills the width. */
+  @container (max-width: 1211.98px) { .cards.zones > .zone-card, .cards.zones > .fam { width: 100%; max-width: 700px; justify-self: center; } }
+  /* Overview's page, its banners and heading with its cards, is let out to two, three or four 700px cards across as the
+     frame allows; every other page keeps 1100px. Each step up waits for 24px more than the cards and the page's padding
+     need, as the frame's width counts a scrollbar the page doesn't get. */
+  .wrap:has(> .cards.zones) { max-width: 1412px; }
+  @media (min-width: 2180px) { .wrap:has(> .cards.zones) { max-width: 2124px; } }
+  @media (min-width: 2892px) { .wrap:has(> .cards.zones) { max-width: 2836px; } }
+  /* Moved over by centreRows, so a row that isn't full sits in the middle without changing where any card is placed. */
+  .cards.zones > * { position: relative; left: var(--rowshift, 0px); }
   .zone-card { text-align: left; color: inherit; font: inherit; }
   .zone-card:hover { border-color: var(--primary); }
   /* The linked line and the combine note share the name's line, so they push nothing down and the tracks of every card in
@@ -103,7 +109,7 @@ export const styles = css`
   .fambar { display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 12px; background: var(--tile); border: 1px solid var(--line); border-bottom: 0; border-radius: 12px 12px 0 0; }
   .fambar .ic { flex: none; }
   .fam.sorting .famcards > .zone-card:first-child { border-top-left-radius: 0; border-top-right-radius: 0; }
-  @container (min-width: 1052px) {
+  @container (min-width: 1212px) {
     .fam.n2 { grid-column: span 2; grid-row: auto; }
     .fam.n2 .famcards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .fam.n2 .famcards > .zone-card:not(:last-child) { border-bottom-width: 1px; padding-bottom: 14px; border-right-width: var(--seam); padding-right: var(--seampad-inline); }
