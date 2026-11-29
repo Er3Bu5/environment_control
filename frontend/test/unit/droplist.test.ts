@@ -22,6 +22,16 @@ describe("placeDrop", () => {
     expect(at.maxHeight).toBe(320);
   });
 
+  it("lets a menu take all the room below its button, less the edge, before it scrolls", () => {
+    expect(placeDrop(box(50), view, { full: 500, row: 40, width: 220 }, false, true).maxHeight).toBe(500);
+    expect(placeDrop(box(50), view, { full: 2000, row: 40, width: 220 }, false, true).maxHeight).toBe(698);
+  });
+
+  it("opens a menu upwards into the room above when that's bigger, still inside the edge", () => {
+    const at = placeDrop(box(600), view, { full: 2000, row: 40, width: 220 }, false, true);
+    expect(at).toMatchObject({ up: true, maxHeight: 588, top: 8 });
+  });
+
   it("keeps at least four rows where they fit, on a short view", () => {
     const at = placeDrop(box(20), { top: 0, h: 300, w: 400 }, { full: 2000, row: 40, width: 300 });
     expect(at.maxHeight).toBe(170);
