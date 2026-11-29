@@ -67,6 +67,8 @@ export const styles = css`
   @container (max-width: 1051.98px) { .cards.zones > .zone-card, .cards.zones > .fam { width: 100%; max-width: 700px; justify-self: center; } }
   @media (min-width: 1976px) { .wrap:has(> .cards.zones) { max-width: 2100px; } }
   @media (min-width: 2640px) { .wrap:has(> .cards.zones) { max-width: 2760px; } }
+  /* Moved over by centreRows, so a row that isn't full sits in the middle without changing where any card is placed. */
+  .cards.zones > * { position: relative; left: var(--rowshift, 0px); }
   .zone-card { text-align: left; color: inherit; font: inherit; }
   .zone-card:hover { border-color: var(--primary); }
   /* The linked line and the combine note share the name's line, so they push nothing down and the tracks of every card in

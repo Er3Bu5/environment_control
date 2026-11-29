@@ -1,5 +1,5 @@
-/* Overview's zone cards: how many go across at each width, how wide one card gets on its own, and that the cards in a row
-   start their readings level whatever their title line holds (#119). */
+/* Overview's zone cards: how many go across at each width, how wide one card gets on its own, that a row they don't fill
+   is centred (#187), and that the cards in a row start their readings level whatever their title line holds (#119). */
 import { type Frame, type Page, expect, test } from "@playwright/test";
 import { PAGE, app, goTo, panelFrame } from "./helpers";
 
@@ -36,6 +36,23 @@ test.describe("overview layout", () => {
       return tops.filter((t) => t === tops[0]).length;
     });
 
+  /* Overview's zone cards row by row: each card's name, its distance from the grid's left and right edges and its width,
+     with the number of columns and a column's width, as the design mock's suite reads them (#187). */
+  type Row = { name: string; l: number; r: number; w: number }[];
+  const rows = (frame: Frame) =>
+    app(frame).evaluate((el) => {
+      const grid = el.shadowRoot!.querySelector(".cards.zones")!, g = grid.getBoundingClientRect();
+      const cols = getComputedStyle(grid).gridTemplateColumns.split(" ").length, byTop = new Map<number, { name: string; l: number; r: number; w: number }[]>();
+      for (const c of el.shadowRoot!.querySelectorAll(".zone-card")) {
+        const b = c.getBoundingClientRect(), t = Math.round(b.top);
+        byTop.set(t, [...(byTop.get(t) ?? []), { name: c.querySelector("h2")!.textContent!.trim(), l: Math.round(b.left - g.left), r: Math.round(g.right - b.right), w: Math.round(b.width) }]);
+      }
+      return { cols, col: Math.round((g.width - 12 * (cols - 1)) / cols), rows: [...byTop.keys()].sort((a, b) => a - b).map((t) => byTop.get(t)!.sort((a, b) => a.l - b.l)) };
+    });
+  /* A row is full when it runs edge to edge, and centred when the space either side of it is the same. */
+  const full = (row: Row) => Math.abs(row[0].l) <= 1 && Math.abs(row[row.length - 1].r) <= 1;
+  const centred = (row: Row) => Math.abs(row[0].l - row[row.length - 1].r) <= 1 && row[0].l > 100;
+
   test("one card across below two at 520px each, two up to three at 640px each, four on an ultrawide window", async ({ page }) => {
     const frame = await zones(page, 5);
     for (const [width, across] of [[700, 1], [900, 1], [1000, 1], [1100, 2], [1280, 2], [2300, 3], [3440, 4]]) {
@@ -60,6 +77,41 @@ test.describe("overview layout", () => {
       await expect.poll(() => firstRow(frame), { message: `${width}px wide` }).toBe(2);
       const track = (await cards(frame).first().locator(".mrow .track").first().boundingBox())!;
       expect(track.width, `${width}px wide`).toBeGreaterThanOrEqual(150);
+    }
+  });
+
+  test("two across, a card alone on its row sits centred at a column's width, and a full row stays edge to edge", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    const frame = await zones(page, 3);
+    await expect.poll(async () => (await rows(frame)).rows.map((r) => r.length)).toEqual([2, 1]);
+    const at = await rows(frame);
+    expect(full(at.rows[0]), JSON.stringify(at)).toBe(true);
+    expect(centred(at.rows[1]), JSON.stringify(at)).toBe(true);
+    expect(Math.abs(at.rows[1][0].w - at.col)).toBeLessThanOrEqual(1);
+  });
+
+  test("three across, a full row stays edge to edge and the two cards left over are centred together", async ({ page }) => {
+    await page.setViewportSize({ width: 2300, height: 900 });
+    const frame = await zones(page, 5);
+    await expect.poll(async () => (await rows(frame)).rows.map((r) => r.length)).toEqual([3, 2]);
+    const at = await rows(frame);
+    expect(full(at.rows[0]), JSON.stringify(at)).toBe(true);
+    expect(centred(at.rows[1]), JSON.stringify(at)).toBe(true);
+    for (const c of at.rows[1]) expect(Math.abs(c.w - at.col)).toBeLessThanOrEqual(1);
+  });
+
+  test("the sample room: Garden alone is centred above the linked pair, and the pair side by side fills its row", async ({ page }) => {
+    await page.goto(PAGE);
+    const frame = await panelFrame(page);
+    await expect(cards(frame)).toHaveCount(3);
+    for (const width of [1280, 1500]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect.poll(async () => (await rows(frame)).rows.map((r) => r.length), { message: `${width}px wide` }).toEqual([1, 2]);
+      const at = await rows(frame);
+      expect(at.rows[0][0].name, `${width}px wide`).toMatch(/^Garden/);
+      expect(centred(at.rows[0]), `${width}px wide: ${JSON.stringify(at)}`).toBe(true);
+      expect(Math.abs(at.rows[0][0].w - at.col)).toBeLessThanOrEqual(1);
+      expect(full(at.rows[1]), `${width}px wide: ${JSON.stringify(at)}`).toBe(true);
     }
   });
 

@@ -97,6 +97,25 @@ test.describe("sort", () => {
     await expect.poll(() => inSetup(frame)).toEqual(["Garden", "Nursery", "Veg"]);
   });
 
+  /* #187: Sort draws the same grid, so a card alone on its row is centred there too, and stays so as cards move. */
+  test("while sorting, a card alone on its row is centred two across, before and after a move", async ({ page, isMobile }) => {
+    test.skip(isMobile, "desktop window widths");
+    await page.setViewportSize({ width: 1280, height: 900 });
+    const frame = await startSort(page);
+    /* How far a card's centre sits from the grid's, and whether it shares its row with another card. */
+    const placed = (name: string) =>
+      app(frame).evaluate((el, name) => {
+        const grid = el.shadowRoot!.querySelector(".cards.zones")!.getBoundingClientRect(), all = [...el.shadowRoot!.querySelectorAll(".zone-card")];
+        const it = all.find((c) => c.querySelector("h2")!.textContent!.trim() === name)!, card = it.getBoundingClientRect();
+        return { off: Math.round(card.left + card.right - grid.left - grid.right) / 2, alone: all.every((c) => c === it || Math.round(c.getBoundingClientRect().top) !== Math.round(card.top)) };
+      }, name);
+    await expect.poll(() => placed("Garden")).toEqual({ off: 0, alone: true });
+    await move(frame, "Garden", "next").click();
+    await expect.poll(() => cards(frame)).toEqual(["Veg", "Nursery", "Garden"]);
+    await expect.poll(() => placed("Garden")).toEqual({ off: 0, alone: true });
+    await expect.poll(async () => Math.abs((await placed("Veg")).off)).toBeGreaterThan(100);
+  });
+
   test("Discard puts the order back, and leaving with a draft asks first", async ({ page }) => {
     const frame = await startSort(page);
     const before = await stored(page);

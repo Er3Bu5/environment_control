@@ -189,7 +189,7 @@ import {
   zoneReading,
 } from "./readings";
 import { onColor } from "./colour";
-import { levelledHeights } from "./heads";
+import { levelledHeights, rowShifts } from "./heads";
 import { PALETTES, styles } from "./styles";
 import {
   KEPT,
@@ -504,6 +504,7 @@ export class EcApp extends LitElement {
     if (w !== this.zoneGridW) {
       this.zoneGridW = w;
       this.levelHeads();
+      this.centreRows();
     }
   });
   private leafBack: { screen: Screen; zoneId: string | null } = { screen: "setup", zoneId: null };
@@ -881,7 +882,10 @@ export class EcApp extends LitElement {
       this.zoneGridW = 0;
       if (zoneGrid) this.zoneGridRO.observe(zoneGrid);
     }
-    if (zoneGrid) this.levelHeads();
+    if (zoneGrid) {
+      this.levelHeads();
+      this.centreRows();
+    }
     const held = this.draftCount > 0;
     this.classList.toggle("drafting", (this.screen === "setup" && !!(this.leafw || this.sched || this.wiz || this.mapw || this.lay || this.guide || this.linkw)) || this.sortOn);
     this.classList.toggle("typing", this.typing);
@@ -2799,6 +2803,21 @@ export class EcApp extends LitElement {
     heads.forEach((h, i) => {
       const t = wanted[i];
       if (t !== null) h.style.minHeight = `${t}px`;
+    });
+  }
+
+  /* After levelHeads, whose heights can move the rows below. Cards are moved with a relative offset, so no card's place in
+     the grid changes and the next read starts from where the grid put them. */
+  private centreRows(): void {
+    const grid = this.zoneGrid as HTMLElement | null;
+    if (!grid) return;
+    const items = [...grid.children] as HTMLElement[];
+    for (const it of items) it.style.removeProperty("--rowshift");
+    if (getComputedStyle(grid).gridTemplateColumns.split(" ").length < 2) return;
+    const shifts = rowShifts(grid.getBoundingClientRect(), items.map((it) => it.getBoundingClientRect()));
+    items.forEach((it, i) => {
+      const shift = shifts[i];
+      if (shift !== null) it.style.setProperty("--rowshift", `${shift}px`);
     });
   }
 
