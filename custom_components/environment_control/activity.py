@@ -34,6 +34,7 @@ from homeassistant.util import dt as dt_util
 from .climate import Plan, climate_rows
 from .const import DOMAIN, MAX_LOOKBACK_HOURS
 from .history import number, recorded, sensor_readings
+from .validation import helper_number
 
 # A page is a local day, and a day across a clock change is 25 hours.
 MAX_PAGE_HOURS = 25
@@ -54,8 +55,9 @@ GONE = frozenset({"unavailable", "unknown"})
 # The logbook's own bounds are exclusive and its times finer than a datetime holds, so each slice is read this much
 # wider and cut to the exact times here.
 PAD = timedelta(seconds=1)
-# Runs of a streak further apart than this are two rows, so a row's times mean the automation kept running across them.
-STREAK_GAP_S = 60 * 60
+# Runs of a streak further apart than the room's alert repeat time are two rows, so a row's times mean the alert kept
+# firing across them. With no helper giving a number above 0 this stands in, rather than never collapsing.
+FALLBACK_STREAK_GAP_S = 10 * 60
 # Readings of one sensor that stop or come back within this long of each other are one board's event, one row.
 TOGETHER_S = 1.0
 # The recorder's database threads are shared with Home Assistant's own history and logbook, and a timed-out read keeps
@@ -142,6 +144,15 @@ def zone_entities(config: dict[str, Any], zone_id: str) -> Zone | None:
         (d["entity"], d["name"]) for d in mapped if isinstance(d.get("entity"), str) and isinstance(d.get("name"), str)
     )
     return devices, automations, names, readings
+
+
+def streak_gap_s(hass: HomeAssistant, config: dict[str, Any]) -> float:
+    """How far apart two runs of one streak may be: the room's alert repeat time, its helper read in minutes, or
+    FALLBACK_STREAK_GAP_S when no helper is linked or it holds no number above 0."""
+    room = config.get("room")
+    entity = room.get("alertRepeat") if isinstance(room, dict) else None
+    minutes = helper_number(hass.states.get(entity)) if isinstance(entity, str) else None
+    return minutes * 60 if minutes is not None and minutes > 0 else FALLBACK_STREAK_GAP_S
 
 
 def trigger(source: Any, names: dict[str, str]) -> dict[str, str]:
@@ -309,20 +320,22 @@ def _when(x: dict[str, Any] | SensorRow) -> Any:
 class Collapse:
     """The panel's rows, built from the logbook's newest first, each automation's repeated runs collapsed.
 
-    A streak is the same automation running on the same trigger with no other entry of that automation in between and no
-    gap of more than STREAK_GAP_S between runs; entries of other entities in between don't break it. Once the cap is met
-    the walk stops before the next row that would add an entry, never between two rows of the same time, so `next_end`
-    (the oldest row taken) splits the log cleanly: the next page, asked to end there, holds exactly the rows not taken
-    here. A streak still open at that point carries on as a row of its own on the next page; its runs are counted once
-    either way. A sensor or climate row is taken like a device change.
+    A streak is one automation's runs on one trigger, each within `gap_s` of the one before it, with no change of that
+    automation in between. Its runs on other triggers and entries of other entities don't break it, so two sensors
+    taking turns over one limit give a row each, side by side. Once the cap is met the walk stops before the next row
+    that would add an entry, never between two rows of the same time, so `next_end` (the oldest row taken) splits the
+    log cleanly: the next page, asked to end there, holds exactly the rows not taken here. Every streak still open at
+    that point carries on as a row of its own on the next page; its runs are counted once either way. A sensor or
+    climate row is taken like a device change.
     """
 
-    def __init__(self, devices: set[str], linked: set[str], names: dict[str, str], cap: int) -> None:
-        self.devices, self.linked, self.names, self.cap = devices, linked, names, cap
+    def __init__(self, devices: set[str], linked: set[str], names: dict[str, str], cap: int, gap_s: float) -> None:
+        self.devices, self.linked, self.names, self.cap, self.gap_s = devices, linked, names, cap, gap_s
         self.entries: list[dict[str, Any]] = []
         self.more = False
         self.next_end: float | None = None
-        self._streaks: dict[str, tuple[Any, dict[str, Any]]] = {}
+        # Each automation's open streaks, by trigger.
+        self._streaks: dict[str, dict[str, dict[str, Any]]] = {}
         # Changes with no recorded cause, waiting on the change before them to say whether they were a reconnect.
         self._unexplained: dict[str, dict[str, Any]] = {}
         # A sensor row back from a stop older than its slice reaches, waiting on that stop for its readings' times.
@@ -357,8 +370,12 @@ class Collapse:
             is_change = "state" in row and (entity in self.devices or entity in self.linked)
             # A run is the automation's own triggered event; a hand-written logbook entry about it has no source key.
             is_run = not is_change and row.get("domain") == "automation" and "source" in row and entity in self.linked
-            streak = self._streaks.get(entity) if is_run else None
-            extends = streak is not None and streak[0] == row["source"] and streak[1]["first"] - when <= STREAK_GAP_S
+            # The event's data sets the trigger's description, so it needn't be a string, or even hashable.
+            source = row.get("source")
+            if not isinstance(source, str):
+                source = repr(source)
+            streak = self._streaks.get(entity, {}).get(source) if is_run else None
+            extends = streak is not None and streak["first"] - when <= self.gap_s
             if (
                 len(self.entries) >= self.cap
                 and (is_change or (is_run and not extends))
@@ -372,12 +389,12 @@ class Collapse:
                 self._change(row, entity, when, users, startups)
             elif extends:
                 assert streak is not None
-                streak[1]["count"] += 1
-                streak[1]["first"] = when
+                streak["count"] += 1
+                streak["first"] = when
             elif is_run:
                 run = {"kind": "run", "when": when, "entity": entity, "name": row.get("name")}
                 run.update(trigger=trigger(row["source"], self.names), count=1, first=when, last=when)
-                self._streaks[entity] = (row["source"], run)
+                self._streaks.setdefault(entity, {})[source] = run
                 self.entries.append(run)
         return True
 
@@ -497,11 +514,18 @@ def _done(read: _Read, task: asyncio.Task[Any]) -> None:
 
 
 async def async_activity(
-    hass: HomeAssistant, zone_id: str, zone: Zone, start: float, end: float, climate: Plan | None = None
+    hass: HomeAssistant,
+    zone_id: str,
+    zone: Zone,
+    start: float,
+    end: float,
+    climate: Plan | None = None,
+    gap_s: float = FALLBACK_STREAK_GAP_S,
 ) -> dict[str, Any]:
     """One page of a zone's Activity, from start up to end, with start clamped to the oldest moment Activity reaches.
 
-    `climate` is what judging the zone's readings needs, or None where they aren't judged.
+    `climate` is what judging the zone's readings needs, or None where they aren't judged. `gap_s` is how far apart two
+    runs of one streak may be.
     """
     from homeassistant.components.logbook.helpers import async_determine_event_types, async_filter_entities
     from homeassistant.components.recorder import get_instance
@@ -523,7 +547,7 @@ async def async_activity(
     if read is None:
         read = _Read(key)
         kept = set(entities)
-        collapse = Collapse(set(devices) & kept, linked & kept, names, MAX_ENTRIES)
+        collapse = Collapse(set(devices) & kept, linked & kept, names, MAX_ENTRIES, gap_s)
         event_types = async_determine_event_types(hass, entities, None)
         read.task = hass.async_create_background_task(
             _page(hass, read, collapse, entities, readings, event_types, page, climate), name=f"{DOMAIN} activity read"
