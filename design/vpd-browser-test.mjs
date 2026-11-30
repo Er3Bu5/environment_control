@@ -1082,7 +1082,7 @@ await shot("activity-dialog-phone");
 {
   const at = (hms) => `2026-11-17T${hms}+13:00`, ALERT = "automation.critical_garden_humidity_low_day";
   const raw = (hms, name, extra = {}) => ({ kind: "run", when: at(hms), entity: ALERT, name: "Critical Garden Humidity Low Day", trigger: name ? { kind: "state", name } : { kind: "state" }, count: 1, first: at(hms), last: at(hms), ...extra });
-  const collapsed = (entries, setup = "") => onHA(`(async()=>{const h="input_number.alert_repeat_rate",was={e:fakeHA.activity.entries.garden,room:fakeHA.config.room,st:fakeHA.states[h].state,ms:fakeHA.knobs.activityMs,n:fakeHA.activityCalls.length};
+  const collapsed = (entries, setup = "") => onHA(`(async()=>{const h="input_number.alert_repeat_window",was={e:fakeHA.activity.entries.garden,room:fakeHA.config.room,st:fakeHA.states[h].state,ms:fakeHA.knobs.activityMs,n:fakeHA.activityCalls.length};
     try{fakeHA.activity.entries.garden=${JSON.stringify(entries)};fakeHA.knobs.activityMs=0;${setup};
       return (await fakeHA.activityPage({type:"environment_control/activity",zone:"garden",day:"2026-11-17"})).entries.filter(e=>e.kind==="run").map(e=>[e.trigger.name||e.trigger.kind,e.count,e.first.slice(11,16),e.last.slice(11,16),...("source" in e?["source"]:[])])}
     finally{fakeHA.activity.entries.garden=was.e;fakeHA.config.room=was.room;fakeHA.states[h].state=was.st;fakeHA.knobs.activityMs=was.ms;fakeHA.activityCalls.length=was.n}})()`);
