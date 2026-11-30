@@ -1077,6 +1077,34 @@ check("Activity: Earlier stops at the earliest day, and says plainly that histor
 check("Activity: no row is a dehumidifier's mode or a light's brightness: the log can't supply them", ad.rows.length > 30 && ad.rows.every((r) => !/mode|brightness|dimmed|%\s*bright/i.test(r.text + r.by)), ad.rows.filter((r) => /mode|bright/i.test(r.text)));
 check("Activity: times are local and 24 hour", (await ev(`[...document.querySelectorAll("#act-body .act-time")].every(t=>/^([01]\\d|2[0-3]):[0-5]\\d$/.test(t.textContent))`)) === true);
 await shot("activity-dialog-phone");
+// The fake collapses runs as the backend does (#241): one row per automation and trigger, each run within the room's alert
+// repeat time of the one before it, 10 minutes with no number above 0 to go by, and a switch of the automation ends them.
+{
+  const at = (hms) => `2026-11-17T${hms}+13:00`, ALERT = "automation.critical_garden_humidity_low_day";
+  const raw = (hms, name, extra = {}) => ({ kind: "run", when: at(hms), entity: ALERT, name: "Critical Garden Humidity Low Day", trigger: name ? { kind: "state", name } : { kind: "state" }, count: 1, first: at(hms), last: at(hms), ...extra });
+  const collapsed = (entries, setup = "") => onHA(`(async()=>{const h="input_number.alert_repeat_rate",was={e:fakeHA.activity.entries.garden,room:fakeHA.config.room,st:fakeHA.states[h].state,ms:fakeHA.knobs.activityMs,n:fakeHA.activityCalls.length};
+    try{fakeHA.activity.entries.garden=${JSON.stringify(entries)};fakeHA.knobs.activityMs=0;${setup};
+      return (await fakeHA.activityPage({type:"environment_control/activity",zone:"garden",day:"2026-11-17"})).entries.filter(e=>e.kind==="run").map(e=>[e.trigger.name||e.trigger.kind,e.count,e.first.slice(11,16),e.last.slice(11,16),...("source" in e?["source"]:[])])}
+    finally{fakeHA.activity.entries.garden=was.e;fakeHA.config.room=was.room;fakeHA.states[h].state=was.st;fakeHA.knobs.activityMs=was.ms;fakeHA.activityCalls.length=was.n}})()`);
+  const turns = Array.from({ length: 10 }, (_, i) => raw(`08:0${i}:00`, i % 2 ? "Right" : "Left"));
+  let got = await collapsed(turns);
+  check("Activity (fake HA): two sensors taking turns over one limit are a row each, side by side", same(got, [["Right", 5, "08:01", "08:09"], ["Left", 5, "08:00", "08:08"]]), got);
+  got = await collapsed([raw("10:00:00", "Left"), raw("10:15:00", "Left"), raw("10:31:00", "Left")]);
+  check("Activity (fake HA): a gap over the room's alert repeat time splits a row, and one up to it doesn't", same(got, [["Left", 1, "10:31", "10:31"], ["Left", 2, "10:00", "10:15"]]), got);
+  const spaced = [raw("10:00:00", "Left"), raw("10:04:00", "Left"), raw("10:10:00", "Left"), raw("10:21:00", "Left")];
+  got = await collapsed(spaced, `fakeHA.states[h].state="5"`);
+  check("Activity (fake HA): the window follows the alert repeat helper", same(got, [["Left", 1, "10:21", "10:21"], ["Left", 1, "10:10", "10:10"], ["Left", 2, "10:00", "10:04"]]), got);
+  for (const [label, setup] of [["unlinked", "delete fakeHA.config.room"], ["with no number", `fakeHA.states[h].state="unavailable"`], ["at 0", `fakeHA.states[h].state="0"`]]) {
+    got = await collapsed(spaced, setup);
+    check(`Activity (fake HA): with the helper ${label} the window is 10 minutes`, same(got, [["Left", 1, "10:21", "10:21"], ["Left", 3, "10:00", "10:10"]]), got);
+  }
+  got = await collapsed([raw("11:00:00", "Left"), { kind: "automation", when: at("11:01:00"), entity: ALERT, name: "Critical Garden Humidity Low Day", state: "on", cause: { type: "person", name: "Sam" } }, raw("11:02:00", "Left")]);
+  check("Activity (fake HA): switching the automation ends its streak", same(got, [["Left", 1, "11:02", "11:02"], ["Left", 1, "11:00", "11:00"]]), got);
+  got = await collapsed([raw("12:00:00", null, { source: "state of a" }), raw("12:01:00", null, { source: "state of b" }), raw("12:02:00", null, { source: "state of a" })]);
+  check("Activity (fake HA): triggers that read alike stay apart by HA's own wording, which never leaves", same(got, [["state", 2, "12:00", "12:02"], ["state", 1, "12:01", "12:01"]]), got);
+  got = await collapsed([raw("05:00:00", "Left", { count: 100, last: at("05:30:00"), when: at("05:30:00") }), raw("05:40:00", "Left")]);
+  check("Activity (fake HA): a seed's streak joins a run within the window as one", same(got, [["Left", 101, "05:00", "05:40"]]), got);
+}
 // Each filter shows only its kind, across every day read
 for (const [k, label] of [["device", "Devices"], ["lights", "Lights"], ["automation", "Automations"], ["climate", "Climate"], ["sensor", "Sensors"]]) {
   await tap(`#modal [data-activity="${k}"]`); ad = await actDlg();

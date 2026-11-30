@@ -3,6 +3,7 @@ time, with causes put in words and repeated runs collapsed."""
 
 import asyncio
 import gc
+import itertools
 import threading
 import time
 from datetime import timedelta
@@ -48,7 +49,10 @@ ROOM = {
 }
 
 
-async def _setup(hass: HomeAssistant, hass_ws_client, logbook: bool):
+REPEAT = "input_number.alert_repeat_rate"
+
+
+async def _setup(hass: HomeAssistant, hass_ws_client, logbook: bool, config=ROOM):
     if logbook:
         assert await async_setup_component(hass, "automation", {})
         assert await async_setup_component(hass, "logbook", {})
@@ -57,7 +61,7 @@ async def _setup(hass: HomeAssistant, hass_ws_client, logbook: bool):
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     client = await hass_ws_client(hass)
-    await client.send_json_auto_id({"type": f"{DOMAIN}/config/save", "revision": 0, "config": ROOM})
+    await client.send_json_auto_id({"type": f"{DOMAIN}/config/save", "revision": 0, "config": config})
     assert (await client.receive_json())["success"]
     return client
 
@@ -182,44 +186,150 @@ def test_the_zone_asks_only_for_its_devices_and_linked_automations_never_its_sen
     assert activity.zone_entities(ROOM, "kitchen") is None
 
 
-def test_a_streak_is_broken_by_another_trigger_or_another_entry_of_its_automation_only() -> None:
-    def run(when, source="time", entity=ALERT):
-        return {"when": when, "entity_id": entity, "domain": "automation", "name": "A", "source": source}
+def _alert_run(when, source="time", entity=ALERT):
+    return {"when": when, "entity_id": entity, "domain": "automation", "name": "A", "source": source}
 
+
+def _collapse(cap=activity.MAX_ENTRIES, gap_s=activity.FALLBACK_STREAK_GAP_S):
+    names = {"sensor.left_temp": "Left", "sensor.right_temp": "Right"}
+    return activity.Collapse({HEATER}, {ALERT}, names, cap, gap_s)
+
+
+def test_a_streak_is_broken_by_a_change_of_its_automation_only() -> None:
     rows = [
-        run(1),
-        run(2),
+        _alert_run(1),
+        _alert_run(2),
         {"when": 3, "entity_id": HEATER, "state": "on", "name": "Heater"},
-        run(4),
-        run(5, source="state of sensor.left_temp"),
-        run(6),
+        _alert_run(4),
+        _alert_run(5, source="state of sensor.left_temp"),
+        _alert_run(6),
         {"when": 7, "entity_id": ALERT, "state": "off", "name": "A"},
-        run(8),
-        run(9, entity=OTHER),
+        _alert_run(8),
+        _alert_run(9, entity=OTHER),
     ]
-    collapse = activity.Collapse({HEATER}, {ALERT}, {}, activity.MAX_ENTRIES)
+    collapse = _collapse()
     assert collapse.feed(rows, {}, [])
     runs = [(e["count"], e["first"], e["last"], e["trigger"]["kind"]) for e in collapse.entries if e["kind"] == "run"]
-    assert runs == [(1, 8, 8, "time"), (1, 6, 6, "time"), (1, 5, 5, "state"), (3, 1, 4, "time")]
-    assert [e["kind"] for e in collapse.entries] == ["run", "automation", "run", "run", "run", "device"]
+    # The run on another trigger at 5 sits inside the streak from 1 to 6 without ending it.
+    assert runs == [(1, 8, 8, "time"), (4, 1, 6, "time"), (1, 5, 5, "state")]
+    assert [e["kind"] for e in collapse.entries] == ["run", "automation", "run", "run", "device"]
     assert collapse.more is False
 
 
-def test_a_streak_is_broken_by_a_gap_of_more_than_an_hour() -> None:
-    def run(hour, minute):
-        when = hour * 3600 + minute * 60
-        return {"when": when, "entity_id": ALERT, "domain": "automation", "name": "A", "source": "time"}
-
-    collapse = activity.Collapse({HEATER}, {ALERT}, {}, activity.MAX_ENTRIES)
-    assert collapse.feed([run(7, 0), run(7, 2), run(9, 30), run(9, 32)], {}, [])
-    assert [(e["count"], e["first"], e["last"]) for e in collapse.entries] == [
-        (2, 9 * 3600 + 30 * 60, 9 * 3600 + 32 * 60),
-        (2, 7 * 3600, 7 * 3600 + 2 * 60),
+def test_two_sensors_taking_turns_over_one_limit_are_a_row_each() -> None:
+    rows = [_alert_run(60 * i, f"state of sensor.{('left', 'right')[i % 2]}_temp") for i in range(20)]
+    collapse = _collapse(gap_s=5 * 60)
+    assert collapse.feed(rows, {}, [])
+    assert [(e["trigger"], e["count"], e["first"], e["last"]) for e in collapse.entries] == [
+        ({"kind": "state", "name": "Right"}, 10, 60, 19 * 60),
+        ({"kind": "state", "name": "Left"}, 10, 0, 18 * 60),
     ]
-    # An hour exactly is still one streak.
-    collapse = activity.Collapse({HEATER}, {ALERT}, {}, activity.MAX_ENTRIES)
-    assert collapse.feed([run(7, 0), run(8, 0)], {}, [])
-    assert [e["count"] for e in collapse.entries] == [2]
+
+
+def test_a_gap_over_the_window_splits_a_streak_and_one_up_to_it_doesnt() -> None:
+    collapse = _collapse(gap_s=300)
+    assert collapse.feed([_alert_run(0), _alert_run(300), _alert_run(601)], {}, [])
+    assert [(e["count"], e["first"], e["last"]) for e in collapse.entries] == [(1, 601, 601), (2, 0, 300)]
+
+
+def test_a_trigger_described_by_something_unhashable_still_collapses() -> None:
+    collapse = _collapse()
+    assert collapse.feed([_alert_run(1, ["a"]), _alert_run(2, ["a"]), _alert_run(3, {"b": 1})], {}, [])
+    assert [(e["count"], e["trigger"]) for e in collapse.entries] == [(1, {"kind": "other"}), (2, {"kind": "other"})]
+
+
+def _pages(rows, cap, gap_s):
+    """Every page of rows, newest first, each asked to end where the one before it stopped."""
+    pages, end = [], None
+    while True:
+        collapse = _collapse(cap, gap_s)
+        collapse.feed([r for r in rows if end is None or r["when"] < end], {}, [])
+        pages.append(collapse)
+        if not collapse.more:
+            return pages
+        end = collapse.next_end
+
+
+def test_streaks_open_at_a_pages_end_carry_on_as_rows_of_their_own_counted_once() -> None:
+    # Two triggers taking turns every second, a heater change every fifth second.
+    rows = []
+    for when in range(1, 41):
+        if when % 5 == 0:
+            rows.append({"when": when, "entity_id": HEATER, "state": ("on", "off")[when % 2], "name": "Heater"})
+        else:
+            rows.append(_alert_run(when, ("time", "state of sensor.left_temp")[when % 2]))
+    pages = _pages(rows, 4, 60)
+    assert len(pages) > 2
+    taken = [
+        (e["first"], e["last"], e["count"], e["trigger"]["kind"])
+        for p in pages
+        for e in p.entries
+        if e["kind"] == "run"
+    ]
+    # Every run is in exactly one row, the rows of one trigger never overlap, and each page holds only its own.
+    assert sum(c for _, _, c, _ in taken) == sum(1 for r in rows if "source" in r)
+    for kind in ("time", "state"):
+        spans = sorted((f, la) for f, la, _, k in taken if k == kind)
+        assert all(a[1] < b[0] for a, b in itertools.pairwise(spans))
+    for newer, older in itertools.pairwise(pages):
+        assert all(e.get("first", e["when"]) >= newer.next_end for e in newer.entries)
+        assert all(e["when"] < newer.next_end for e in older.entries)
+    # Both triggers' streaks were open at a page's end: each carried on as a row of its own on the next page.
+    assert all(e["kind"] == "device" or e["count"] > 1 for e in pages[0].entries)
+    for p in pages[:2]:
+        assert {e["trigger"]["kind"] for e in p.entries if e["kind"] == "run"} == {"time", "state"}
+    devices = sorted(e["when"] for p in pages for e in p.entries if e["kind"] == "device")
+    assert devices == [r["when"] for r in rows if "state" in r]
+
+
+async def test_the_window_follows_the_alert_repeat_helper_each_time_a_page_is_asked_for(
+    hass, hass_ws_client, freezer
+) -> None:
+    client = await _setup(hass, hass_ws_client, logbook=True, config={**ROOM, "room": {"alertRepeat": REPEAT}})
+    start = dt_util.utcnow().replace(microsecond=0)
+    for second in (0, 1, 3, 7):
+        freezer.move_to(start + timedelta(seconds=second))
+        _run(hass, ALERT, "state of sensor.left_temp")()
+        await hass.async_block_till_done()
+    await async_wait_recording_done(hass)
+
+    async def streaks(minutes):
+        hass.states.async_set(REPEAT, minutes, {"unit_of_measurement": "min"})
+        r = await _activity(client, **_day())
+        assert r["success"], r
+        return [
+            (e["count"], e["first"] - start.timestamp(), e["last"] - start.timestamp()) for e in r["result"]["entries"]
+        ]
+
+    # Three seconds, then six, then three again.
+    assert await streaks("0.05") == [(1, 7, 7), (3, 0, 3)]
+    assert await streaks("0.1") == [(4, 0, 7)]
+    assert await streaks("0.05") == [(1, 7, 7), (3, 0, 3)]
+    # Ten minutes, rather than never collapsing.
+    assert await streaks("unavailable") == [(4, 0, 7)]
+
+
+@pytest.mark.parametrize(
+    ("room", "state", "gap_s"),
+    [
+        ({"alertRepeat": REPEAT}, "5", 300),
+        ({"alertRepeat": REPEAT}, "2.5", 150),
+        ({"alertRepeat": REPEAT}, None, 600),
+        ({"alertRepeat": REPEAT}, "unavailable", 600),
+        ({"alertRepeat": REPEAT}, "unknown", 600),
+        ({"alertRepeat": REPEAT}, "0", 600),
+        ({"alertRepeat": REPEAT}, "-5", 600),
+        ({}, "5", 600),
+        (None, "5", 600),
+    ],
+)
+async def test_the_window_is_the_helper_in_minutes_or_ten_minutes_without_a_number_above_0(
+    hass, room, state, gap_s
+) -> None:
+    if state is not None:
+        hass.states.async_set(REPEAT, state)
+    config = ROOM if room is None else {**ROOM, "room": room}
+    assert activity.streak_gap_s(hass, config) == gap_s
 
 
 async def test_a_change_with_no_cause_just_after_home_assistant_starts_is_put_down_to_the_start(
@@ -370,7 +480,9 @@ async def test_pages_follow_the_cursor_with_every_run_and_change_counted_once(ro
     await clock.step(_set(hass, HEATER, "off"))
     changes = []
     for state in ("on", "off", None, "on", "off", None):
+        # Two triggers taking turns, so streaks of one automation are open side by side at each page's end.
         await clock.step(_run(hass, ALERT, "time pattern"))
+        await clock.step(_run(hass, ALERT, "state of sensor.left_temp"))
         if state:
             await clock.step(_set(hass, HEATER, state))
             changes.append(clock.now.timestamp())
@@ -379,19 +491,27 @@ async def test_pages_follow_the_cursor_with_every_run_and_change_counted_once(ro
 
     r = await _activity(room, zone="garden", start=start, end=end)
     assert r["success"], r
-    page = r["result"]
-    assert page["more"] is True
+    pages = [r["result"]]
+    assert pages[0]["more"] is True
     # Reading stopped once the page was full, well short of its start.
     assert min(reads) > start + 30
-    r = await _activity(room, zone="garden", start=start, end=page["next_end"])
-    assert r["success"], r
-    older = r["result"]
-    assert older["more"] is False and older["next_end"] is None
+    while pages[-1]["more"]:
+        r = await _activity(room, zone="garden", start=start, end=pages[-1]["next_end"])
+        assert r["success"], r
+        pages.append(r["result"])
+    assert pages[-1]["next_end"] is None
 
-    entries = page["entries"] + older["entries"]
-    assert sum(e["count"] for e in entries if e["kind"] == "run") == 6
+    entries = [e for p in pages for e in p["entries"]]
+    assert sum(e["count"] for e in entries if e["kind"] == "run") == 12
     assert sorted(e["when"] for e in entries if e["kind"] == "device") == changes
-    assert all(e["first"] >= page["next_end"] for e in page["entries"] if e["kind"] == "run")
+    for newer, older in itertools.pairwise(pages):
+        assert all(e.get("first", e["when"]) >= newer["next_end"] for e in newer["entries"])
+        assert all(e["when"] < newer["next_end"] for e in older["entries"])
+    # Both triggers' streaks were open at the first page's end, and each carried on as a row of its own on the next.
+    first, second = ([e for e in p["entries"] if e["kind"] == "run"] for p in pages[:2])
+    assert all(e["count"] > 1 for e in first)
+    kinds = [sorted(e["trigger"]["kind"] for e in rows) for rows in (first, second)]
+    assert kinds == [["state", "time_pattern"]] * 2
 
 
 async def test_a_cause_on_record_wins_over_home_assistant_starting(room, hass) -> None:
