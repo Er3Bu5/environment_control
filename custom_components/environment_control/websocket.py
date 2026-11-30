@@ -17,6 +17,7 @@ from .activity import (
     ActivityTimeout,
     ActivityTooOld,
     async_activity,
+    streak_gap_s,
     zone_entities,
 )
 from .catalog import async_build_catalog
@@ -178,7 +179,8 @@ async def ws_activity(hass: HomeAssistant, connection: websocket_api.ActiveConne
         return
     try:
         judged = climate_plan(store.data, msg["zone"], store.zone_changes, dt_util.get_default_time_zone())
-        result = await async_activity(hass, msg["zone"], found, msg["start"], msg["end"], judged)
+        gap_s = streak_gap_s(hass, store.data)
+        result = await async_activity(hass, msg["zone"], found, msg["start"], msg["end"], judged, gap_s)
     except ActivityTooOld:
         connection.send_error(msg["id"], "invalid_format", "Activity doesn't reach back that far.")
         return
