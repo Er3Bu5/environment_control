@@ -21,7 +21,7 @@ describe("messages from the host", () => {
   });
 
   it("carries the room's settings with the stored setup, on init, config and a save's answer, and none when none was sent", () => {
-    const room = { alertRepeat: "input_number.alert_repeat_rate" };
+    const room = { alertRepeat: "input_number.alert_repeat_window" };
     expect(readHostMessage({ v: 1, type: "init", ...stored, room, states: {}, theme })).toMatchObject({ type: "init", room });
     expect(readHostMessage({ v: 1, type: "config", ...stored, room: {} })).toEqual({ type: "config", ...stored, room: {} });
     const saved = readHostMessage({ v: 1, type: "result", req: 4, ok: true, ...stored, room });

@@ -91,7 +91,7 @@ test.describe("a zone's Automations dialog", () => {
     await expect(autos(frame)).toContainText("Home Assistant runs these. Here you switch them on and off.");
     await expect(chip(frame, "Alerts")).toHaveAttribute("aria-pressed", "true");
     await expect(autos(frame)).toContainText("Home Assistant's alerts for this zone. Switched off, an alert stops notifying you until it's switched on again.");
-    await expect(card(frame, "Alert repeat")).toContainText("On your helper, input_number.alert_repeat_rate.");
+    await expect(card(frame, "Alert repeat")).toContainText("On your helper, input_number.alert_repeat_window.");
     await expect(repeatBox(frame)).toHaveValue("15");
     for (const [name, count] of [["Day alerts", "7 of 7 on"], ["Night alerts", "4 of 5 on"], ["Device alerts", "4 of 4 on"]]) await expect(card(frame, name).locator(".card-head")).toContainText(count);
     await expect(row(frame, "Critical Garden VPD Low Night")).toContainText("Off. Last triggered");
@@ -398,7 +398,7 @@ test.describe("the alert repeat", () => {
     await typeRepeat(frame, "abc");
     await expect(app(frame).locator("#repeat-bad")).toHaveText("Type a number of minutes.");
     /* The helper's step is the helper's: changed in Home Assistant, the box follows. */
-    await setState(page, "input_number.alert_repeat_rate", "15", { step: 5 });
+    await setState(page, "input_number.alert_repeat_window", "15", { step: 5 });
     await typeRepeat(frame, "22");
     await expect(app(frame).locator("#repeat-bad")).toHaveText("It has to be between 0 and 120, in steps of 5, as your helper allows.");
     await typeRepeat(frame, "20");
@@ -418,13 +418,13 @@ test.describe("the alert repeat", () => {
     await typeRepeat(frame, "20");
     await reviewChange(frame).click();
     await expect(review(frame).locator(".review-row")).toHaveText(["Alert repeat15 min → 20 min"]);
-    await expect(review(frame)).toContainText("This changes every alert in Home Assistant, not just this zone's. On your helper, input_number.alert_repeat_rate. Every alert follows it straight away.");
+    await expect(review(frame)).toContainText("This changes every alert in Home Assistant, not just this zone's. On your helper, input_number.alert_repeat_window. Every alert follows it straight away.");
     await page.evaluate("fakeHA.knobs.reportMs = 1500");
     await review(frame).getByRole("button", { name: "Apply 1 change" }).click();
     await expect(review(frame).getByRole("button", { name: "Applying and verifying..." })).toBeDisabled();
     await expect(review(frame)).toHaveCount(0);
     await expect(toast(frame)).toHaveText("Alert repeat changed.");
-    expect((await calls(page)).map((c) => [`${c.domain}.${c.service}`, c.data])).toEqual([["input_number.set_value", { entity_id: "input_number.alert_repeat_rate", value: 20 }]]);
+    expect((await calls(page)).map((c) => [`${c.domain}.${c.service}`, c.data])).toEqual([["input_number.set_value", { entity_id: "input_number.alert_repeat_window", value: 20 }]]);
     await expect(repeatBox(frame)).toHaveValue("20");
     await expect(reviewChange(frame)).toBeHidden();
     await expect(autosTitle(frame, "Garden")).toBeFocused();
@@ -649,13 +649,13 @@ test.describe("Setup's Alerts card", () => {
     await box.getByRole("button", { name: "Link a helper" }).click();
     const search = box.getByRole("combobox", { name: "Alert repeat helper" });
     await search.fill("repeat");
-    await box.getByRole("option", { name: /Alert repeat rate/ }).click();
+    await box.getByRole("option", { name: /Alert repeat window/ }).click();
     await expect.poll(() => hostDialogOpen(page)).toBe(true);
     expect(await hostDialogText(page)).toContain("Every alert's repeat rate comes from it.");
     await allow(page);
     await expect(toast(frame)).toHaveText("Alert repeat linked.");
-    await expect(box).toContainText("15 min. On your helper, input_number.alert_repeat_rate. Change it on any zone's Automations page, under Alerts.");
-    expect((await stored(page)).room).toEqual({ alertRepeat: "input_number.alert_repeat_rate" });
+    await expect(box).toContainText("15 min. On your helper, input_number.alert_repeat_window. Change it on any zone's Automations page, under Alerts.");
+    expect((await stored(page)).room).toEqual({ alertRepeat: "input_number.alert_repeat_window" });
     await box.getByRole("button", { name: "Link another" }).click();
     await box.getByRole("combobox", { name: "Alert repeat helper" }).fill("spare vpd");
     await box.getByRole("option", { name: /Spare VPD threshold/ }).click();
@@ -680,7 +680,7 @@ test.describe("Setup's Alerts card", () => {
     await draftBar(frame).getByRole("button", { name: "Review and apply" }).click();
     await review(frame).getByRole("button", { name: "Apply 1 change" }).click();
     await expect(toast(frame)).toHaveText("Veg's automations saved.");
-    expect((await stored(page)).room).toEqual({ alertRepeat: "input_number.alert_repeat_rate" });
+    expect((await stored(page)).room).toEqual({ alertRepeat: "input_number.alert_repeat_window" });
   });
 });
 
