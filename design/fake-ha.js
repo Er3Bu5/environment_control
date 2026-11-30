@@ -153,8 +153,23 @@ class FakeHA {
     const to = Math.min(new Date(y, m - 1, d + 1).getTime(), now);
     /* A zone added since has no history of its own: it starts today. */
     const earliest = Date.parse(this.activity.earliest[msg.zone] || "") || new Date(now).setHours(0, 0, 0, 0);
-    const entries = (this.activity.entries[msg.zone] || []).filter((e) => { const t = Date.parse(e.when); return t >= from && t < to && t >= earliest; })
+    const day = (this.activity.entries[msg.zone] || []).filter((e) => { const t = Date.parse(e.when); return t >= from && t < to && t >= earliest; })
       .sort((a, b) => Date.parse(b.when) - Date.parse(a.when));
+    /* Runs collapse as the backend collapses them: a streak is one automation on one trigger, each run within the room's
+       alert repeat time (its helper, in minutes) of the one before it, with no change of that automation in between. With
+       no helper giving a number above 0 it is 10 minutes. A seed's run may already be a streak, and joins as one. Rows are
+       built afresh, so a seed's `source` (HA's own wording of the trigger, which tells apart triggers that read alike)
+       never leaves. */
+    const helper = this.config.room && this.config.room.alertRepeat, minutes = Number(helper && this.states[helper] ? this.states[helper].state : NaN);
+    const gapMs = (Number.isFinite(minutes) && minutes > 0 ? minutes : 10) * 60000, open = new Map(), entries = [];
+    for (const e of day) {
+      if (e.kind === "automation") open.delete(e.entity);
+      if (e.kind !== "run") { entries.push(e); continue; }
+      const streaks = open.get(e.entity) || new Map(), key = e.source ?? JSON.stringify(e.trigger), streak = streaks.get(key);
+      if (streak && Date.parse(streak.first) - Date.parse(e.last) <= gapMs) { streak.count += e.count; streak.first = e.first; continue; }
+      const row = { kind: "run", when: e.when, entity: e.entity, name: e.name, trigger: e.trigger, count: e.count, first: e.first, last: e.last };
+      streaks.set(key, row); open.set(e.entity, streaks); entries.push(row);
+    }
     const iso = (t) => new Date(t).toISOString();
     return JSON.parse(JSON.stringify({ zone: msg.zone, start: iso(Math.max(from, earliest)), end: iso(Math.max(to, from)), earliest: iso(earliest), more: from > earliest, next_end: iso(from), entries }));
   }
