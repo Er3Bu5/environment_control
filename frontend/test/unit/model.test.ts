@@ -158,18 +158,18 @@ describe("a zone's automations", () => {
 
 describe("the room's settings", () => {
   it("ride along on a copy only when given, so a save without them leaves the host keeping what's stored", () => {
-    const room = { alertRepeat: "input_number.alert_repeat_rate" };
+    const room = { alertRepeat: "input_number.alert_repeat_window" };
     const c = copyConfig([], [], room);
     expect(c.room).toEqual(room);
     c.room = {};
-    expect(room).toEqual({ alertRepeat: "input_number.alert_repeat_rate" });
+    expect(room).toEqual({ alertRepeat: "input_number.alert_repeat_window" });
     expect("room" in copyConfig([], [])).toBe(false);
   });
 
   it("link, change and unlink the alert repeat helper, unlinking as an empty room rather than none", () => {
     const c = copyConfig([], [], {});
-    setAlertRepeat(c, "input_number.alert_repeat_rate");
-    expect(c.room).toEqual({ alertRepeat: "input_number.alert_repeat_rate" });
+    setAlertRepeat(c, "input_number.alert_repeat_window");
+    expect(c.room).toEqual({ alertRepeat: "input_number.alert_repeat_window" });
     setAlertRepeat(c, "input_number.other");
     expect(c.room).toEqual({ alertRepeat: "input_number.other" });
     setAlertRepeat(c, null);

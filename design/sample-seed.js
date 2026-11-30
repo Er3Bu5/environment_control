@@ -198,8 +198,8 @@ const SEED = (() => {
     ...link(["nursery_heat_mat_on", "nursery_heat_mat_off"], "control"),
   ]);
   /* One helper sets how often every alert in Home Assistant may buzz a phone, so it's linked once, for the whole room. */
-  states["input_number.alert_repeat_rate"] = helper(15, [0, 120, 1, "min"], "Alert repeat rate");
-  const room = { alertRepeat: "input_number.alert_repeat_rate" };
+  states["input_number.alert_repeat_window"] = helper(15, [0, 120, 1, "min"], "Alert repeat window");
+  const room = { alertRepeat: "input_number.alert_repeat_window" };
   /* What each failsafe holds a device to at the mock's time: fans always on, and light plugs on their schedule. */
   const failsafes = {
     "switch.veg_oscillating_fans": { want: "on", kind: "failsafe", by: "Veg fans auto on" },

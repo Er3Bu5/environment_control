@@ -2221,7 +2221,9 @@ function autosDialog(z) {
     <div class="dlgfoot"><button class="btn" data-uclose>Close</button>${canRepeat ? `<button class="btn primary" data-ureview${d && draftCount(d) ? "" : " hidden"}${d && (d.blocked || d.busy) ? " disabled" : ""}>Review change</button>` : ""}</div></div>`;
 }
 
-/* Every alert's repeat rate is one Home Assistant helper, linked once for the whole room on Setup and changed here. */
+/* Every alert's repeat rate is one Home Assistant helper, linked once for the whole room on Setup and changed here.
+   Activity ends a row of repeat runs at a quiet gap of the same length, so its name and line say both. */
+const REPEAT_ABOUT = "How long before an alert buzzes again, and how long a quiet gap ends a row in Activity.";
 function repeatProblem(v, a) {
   const n = Number(v);
   if (String(v).trim() === "" || !Number.isFinite(n)) return "Type a number of minutes.";
@@ -2231,17 +2233,17 @@ function repeatProblem(v, a) {
 }
 function repeatCard() {
   const e = room.alertRepeat, st = e && haStates[e];
-  if (!e) return `<section class="card" id="alert-repeat"><h2>Alert repeat</h2><p class="small muted">How often an alert may buzz your phone comes from one Home Assistant helper shared by every alert. Link it on Setup to change it here.</p><button class="fixlink" data-go="setup" data-gotarget="room-alerts">Link it on Setup &rsaquo;</button></section>`;
-  if (!st || st.state === "unavailable") return `<section class="card" id="alert-repeat"><h2>Alert repeat</h2><p class="small muted">Home Assistant doesn't have ${esc(e)} right now, so it can't be changed.</p></section>`;
+  if (!e) return `<section class="card" id="alert-repeat"><h2>Alert repeat window</h2><p class="small muted">${REPEAT_ABOUT}</p><p class="small muted">How often an alert may buzz your phone comes from one Home Assistant helper shared by every alert. Link it on Setup to change it here.</p><button class="fixlink" data-go="setup" data-gotarget="room-alerts">Link it on Setup &rsaquo;</button></section>`;
+  if (!st || st.state === "unavailable") return `<section class="card" id="alert-repeat"><h2>Alert repeat window</h2><p class="small muted">${REPEAT_ABOUT}</p><p class="small muted">Home Assistant doesn't have ${esc(e)} right now, so it can't be changed.</p></section>`;
   const a = st.attributes || {}, v = ui.autos.repeat === undefined ? st.state : ui.autos.repeat, bad = repeatProblem(v, a);
-  return `<section class="card" id="alert-repeat"><h2>Alert repeat</h2><p class="small muted">While an alert stays breached, it buzzes your phone at most once every this many minutes, and 0 buzzes on every update. One helper sets it for every alert in Home Assistant, irrigation and power included.</p>
+  return `<section class="card" id="alert-repeat"><h2>Alert repeat window</h2><p class="small muted">${REPEAT_ABOUT}</p><p class="small muted">While an alert stays breached, it buzzes your phone at most once every this many minutes, and 0 buzzes on every update. One helper sets it for every alert in Home Assistant, irrigation and power included.</p>
     <label class="field" for="repeat-in">Minutes between buzzes<input id="repeat-in" type="number" inputmode="numeric" min="${esc(a.min)}" max="${esc(a.max)}" step="${esc(a.step)}" value="${esc(v)}" aria-invalid="${!!bad}" aria-describedby="repeat-bad"></label><p class="small crit-text" id="repeat-bad"${bad ? "" : " hidden"}>${esc(bad)}</p><p class="small muted">On your helper, ${esc(e)}.</p></section>`;
 }
 function repeatDraft(au) {
   const e = room.alertRepeat, st = e && haStates[e];
   if (!au || au.page !== "alert" || au.repeat === undefined || !st) return null;
   const [items, add] = changeList(), a = st.attributes || {}, unit = a.unit_of_measurement ? ` ${a.unit_of_measurement}` : "";
-  add("Alert repeat", `${st.state}${unit}`, `${String(au.repeat).trim()}${unit}`);
+  add("Alert repeat window", `${st.state}${unit}`, `${String(au.repeat).trim()}${unit}`);
   if (items.length && Number(au.repeat) === Number(st.state)) items.length = 0;
   /* The dialog carries its own Review button, so the bar at the foot of the window stays out of it. */
   return { zone: "Alerts", affects: "This changes every alert in Home Assistant, not just this zone's.", items, skipped: [], bar: false, busy: !!au.sending, blocked: repeatProblem(au.repeat, a) ? "fix the problem before review" : "",
@@ -2252,12 +2254,12 @@ async function saveRepeat(au, done) {
   au.sending = true;
   draftSync();
   const r = await ask("setting", { name: "alertRepeat", value });
-  if (!r.ok) { au.sending = false; done([`Alert repeat wasn't changed. ${r.error}`]); return; }
+  if (!r.ok) { au.sending = false; done([`Alert repeat window wasn't changed. ${r.error}`]); return; }
   const ok = await untilState(() => Number((haStates[e] || {}).state) === value, 4000);
   au.sending = false;
-  if (!ok) { done([`Alert repeat: Home Assistant still reports ${(haStates[e] || {}).state}.`]); return; }
+  if (!ok) { done([`Alert repeat window: Home Assistant still reports ${(haStates[e] || {}).state}.`]); return; }
   au.repeat = undefined;
-  toast("Alert repeat changed.");
+  toast("Alert repeat window changed.");
   done([]);
   draftSync();
   if (ui.autos === au) refocus("repeat-in");
@@ -2373,7 +2375,7 @@ function repeatList() {
 const repeatDrop = () => (ui.repeatPick ? `<div class="picklist drop" id="repeat-list" tabindex="-1" role="group" aria-label="Number helpers">${repeatList()}</div>` : "");
 function alertsCard() {
   const e = room.alertRepeat, st = e && haStates[e], unit = st && st.attributes && st.attributes.unit_of_measurement ? ` ${st.attributes.unit_of_measurement}` : "";
-  const linked = e ? `<div class="task"><div><strong>Alert repeat</strong><p class="small muted">${st ? `${esc(st.state)}${esc(unit)}.` : "Home Assistant doesn't have it right now."} On your helper, ${esc(e)}. Change it on any zone's Automations page, under Alerts.</p></div><div class="row"><button class="btn" data-repeatpick aria-expanded="${!!ui.repeatPick}" aria-controls="repeat-list">Link another</button>${repeatDrop()}<button class="btn" data-repeatunlink>Unlink</button></div></div>`
+  const linked = e ? `<div class="task"><div><strong>Alert repeat window</strong><p class="small muted">${REPEAT_ABOUT}</p><p class="small muted">${st ? `${esc(st.state)}${esc(unit)}.` : "Home Assistant doesn't have it right now."} On your helper, ${esc(e)}. Change it on any zone's Automations page, under Alerts.</p></div><div class="row"><button class="btn" data-repeatpick aria-expanded="${!!ui.repeatPick}" aria-controls="repeat-list">Link another</button>${repeatDrop()}<button class="btn" data-repeatunlink>Unlink</button></div></div>`
     : `<div class="row"><button class="btn primary" data-repeatpick aria-expanded="${!!ui.repeatPick}" aria-controls="repeat-list">Link a helper</button>${repeatDrop()}</div>`;
   return `<section class="card" id="room-alerts"><div><h2>Alerts</h2><p class="small muted">How often an alert may buzz your phone comes from one number helper shared by every alert in Home Assistant, so it's linked here, for the whole room, rather than per zone.</p></div>${linked}</section>`;
 }
@@ -4451,8 +4453,8 @@ document.addEventListener("click", (e) => {
     return;
   }
   if (q("[data-repeatpick]")) { const open = !ui.repeatPick; closeDrop(); ui.repeatPick = open; render(); if (open) jumpTo("room-alerts"); refocusSel("[data-repeatpick]"); placeDrop(); return; }
-  if ((el = q("[data-repeatlink]"))) { const ent = el.dataset.repeatlink; saveConfig(() => { room.alertRepeat = ent; }).then((r) => { if (r.ok) ui.repeatPick = false; toast(r.ok ? "Alert repeat linked." : `Not saved. ${r.error}`); render(); }); return; }
-  if (q("[data-repeatunlink]")) { saveConfig(() => { delete room.alertRepeat; }).then((r) => { toast(r.ok ? "Alert repeat unlinked. Your helper stays as it is." : `Not saved. ${r.error}`); render(); }); return; }
+  if ((el = q("[data-repeatlink]"))) { const ent = el.dataset.repeatlink; saveConfig(() => { room.alertRepeat = ent; }).then((r) => { if (r.ok) ui.repeatPick = false; toast(r.ok ? "Alert repeat window linked." : `Not saved. ${r.error}`); render(); }); return; }
+  if (q("[data-repeatunlink]")) { saveConfig(() => { delete room.alertRepeat; }).then((r) => { toast(r.ok ? "Alert repeat window unlinked. Your helper stays as it is." : `Not saved. ${r.error}`); render(); }); return; }
   if (q("[data-sort]")) { ui.sort = { order: zones.map((z) => z.id) }; render(); refocus("sort-note"); return; }
   if ((el = q("[data-move]"))) { moveCard(el.dataset.move, Number(el.dataset.by)); return; }
   if ((el = q("[data-moveblock]"))) { moveRun(el.dataset.moveblock, Number(el.dataset.by)); return; }

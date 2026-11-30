@@ -49,7 +49,7 @@ ROOM = {
 }
 
 
-REPEAT = "input_number.alert_repeat_rate"
+REPEAT = "input_number.alert_repeat_window"
 
 
 async def _setup(hass: HomeAssistant, hass_ws_client, logbook: bool, config=ROOM):

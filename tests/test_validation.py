@@ -506,7 +506,7 @@ def test_a_zone_can_link_no_automations(sample_config) -> None:
     validate_config(_bad(sample_config, lambda c: c["zones"][0].update(automations=[])))
 
 
-@pytest.mark.parametrize("room", [{}, {"alertRepeat": "input_number.alert_repeat_rate"}])
+@pytest.mark.parametrize("room", [{}, {"alertRepeat": "input_number.alert_repeat_window"}])
 def test_the_room_can_link_the_alert_repeat_helper_or_nothing(sample_config, room) -> None:
     validate_config(_bad(sample_config, lambda c: c.update(room=room)))
 
