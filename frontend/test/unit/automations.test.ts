@@ -310,9 +310,9 @@ describe("failsafes that are off", () => {
 });
 
 describe("the alert repeat", () => {
-  const helper = st("15", { friendly_name: "Alert repeat rate", min: 0, max: 120, step: 1, unit_of_measurement: "min" });
-  const room = { alertRepeat: "input_number.alert_repeat_rate" };
-  const live = { "input_number.alert_repeat_rate": helper };
+  const helper = st("15", { friendly_name: "Alert repeat window", min: 0, max: 120, step: 1, unit_of_measurement: "min" });
+  const room = { alertRepeat: "input_number.alert_repeat_window" };
+  const live = { "input_number.alert_repeat_window": helper };
 
   it("reads the helper's own limits, and none it doesn't say or that make no sense", () => {
     expect(repeatLimits(helper)).toEqual({ min: 0, max: 120, step: 1 });
@@ -335,33 +335,33 @@ describe("the alert repeat", () => {
   it("offers a link while none is linked, says so while HA doesn't have the helper, and otherwise shows the box", () => {
     expect(repeatCard({}, live, undefined)).toEqual({ kind: "unlinked" });
     expect(repeatCard(undefined, live, undefined)).toEqual({ kind: "unlinked" });
-    expect(repeatCard(room, {}, undefined)).toEqual({ kind: "missing", entity: "input_number.alert_repeat_rate" });
-    expect(repeatCard(room, { "input_number.alert_repeat_rate": st("unavailable") }, "20")).toEqual({ kind: "missing", entity: "input_number.alert_repeat_rate" });
-    expect(repeatCard(room, live, undefined)).toEqual({ kind: "ready", entity: "input_number.alert_repeat_rate", value: "15", limits: { min: 0, max: 120, step: 1 }, problem: "" });
+    expect(repeatCard(room, {}, undefined)).toEqual({ kind: "missing", entity: "input_number.alert_repeat_window" });
+    expect(repeatCard(room, { "input_number.alert_repeat_window": st("unavailable") }, "20")).toEqual({ kind: "missing", entity: "input_number.alert_repeat_window" });
+    expect(repeatCard(room, live, undefined)).toEqual({ kind: "ready", entity: "input_number.alert_repeat_window", value: "15", limits: { min: 0, max: 120, step: 1 }, problem: "" });
     expect(repeatCard(room, live, "500")).toMatchObject({ value: "500", problem: "It has to be between 0 and 120, in steps of 1, as your helper allows." });
   });
 
   it("is one change while the box differs from what the helper reports, and none for the same number written another way", () => {
-    expect(repeatChanges(room, live, "20")).toEqual([{ label: "Alert repeat", before: "15 min", after: "20 min" }]);
-    expect(repeatChanges(room, live, " 20 ")).toEqual([{ label: "Alert repeat", before: "15 min", after: "20 min" }]);
+    expect(repeatChanges(room, live, "20")).toEqual([{ label: "Alert repeat window", before: "15 min", after: "20 min" }]);
+    expect(repeatChanges(room, live, " 20 ")).toEqual([{ label: "Alert repeat window", before: "15 min", after: "20 min" }]);
     expect(repeatChanges(room, live, "15.0")).toEqual([]);
     expect(repeatChanges(room, live, undefined)).toEqual([]);
     expect(repeatChanges(room, live, "")).toHaveLength(1);
-    expect(repeatChanges(room, { "input_number.alert_repeat_rate": st("15", {}) }, "20")).toEqual([{ label: "Alert repeat", before: "15", after: "20" }]);
+    expect(repeatChanges(room, { "input_number.alert_repeat_window": st("15", {}) }, "20")).toEqual([{ label: "Alert repeat window", before: "15", after: "20" }]);
   });
 
   it("has nothing to apply while HA doesn't have the helper or none is linked", () => {
     expect(repeatChanges(room, {}, "20")).toEqual([]);
-    expect(repeatChanges(room, { "input_number.alert_repeat_rate": st("unavailable") }, "20")).toEqual([]);
+    expect(repeatChanges(room, { "input_number.alert_repeat_window": st("unavailable") }, "20")).toEqual([]);
     expect(repeatChanges({}, live, "20")).toEqual([]);
   });
 
   it("tells the review it changes every alert, and says what HA still reports when it doesn't take", () => {
-    expect(repeatNote("input_number.alert_repeat_rate")).toBe(
-      "This changes every alert in Home Assistant, not just this zone's. On your helper, input_number.alert_repeat_rate. Every alert follows it straight away.",
+    expect(repeatNote("input_number.alert_repeat_window")).toBe(
+      "This changes every alert in Home Assistant, not just this zone's. On your helper, input_number.alert_repeat_window. Every alert follows it straight away.",
     );
-    expect(repeatRefused("The alert repeat rate isn't linked to a helper.")).toBe("Alert repeat wasn't changed. The alert repeat rate isn't linked to a helper.");
-    expect([repeatStuck(helper), repeatStuck(undefined)]).toEqual(["Alert repeat: Home Assistant still reports 15.", "Alert repeat: Home Assistant still reports nothing."]);
+    expect(repeatRefused("The alert repeat rate isn't linked to a helper.")).toBe("Alert repeat window wasn't changed. The alert repeat rate isn't linked to a helper.");
+    expect([repeatStuck(helper), repeatStuck(undefined)]).toEqual(["Alert repeat window: Home Assistant still reports 15.", "Alert repeat window: Home Assistant still reports nothing."]);
   });
 });
 
@@ -370,11 +370,11 @@ describe("Setup's Alerts card", () => {
     const num = (entity_id: string, name: string, state: string, unit: string | null) => ({ entity_id, name, domain: "input_number", device_class: null, unit, state, category: null, area: null, integration: "input_number", family: "Helper" });
     const catalog: Catalog = {
       devices: [],
-      entities: [num("input_number.alert_repeat_rate", "Alert repeat rate", "15", "min"), { ...num("input_datetime.lights_on", "Lights on", "07:00:00", null), domain: "input_datetime" }, num("input_number.spare", "Spare", "1", null)],
+      entities: [num("input_number.alert_repeat_window", "Alert repeat window", "15", "min"), { ...num("input_datetime.lights_on", "Lights on", "07:00:00", null), domain: "input_datetime" }, num("input_number.spare", "Spare", "1", null)],
       automations: [],
     };
     expect(repeatHelperOptions(catalog)).toEqual([
-      { entity: "input_number.alert_repeat_rate", name: "Alert repeat rate", state: "15", unit: "min" },
+      { entity: "input_number.alert_repeat_window", name: "Alert repeat window", state: "15", unit: "min" },
       { entity: "input_number.spare", name: "Spare", state: "1", unit: null },
     ]);
     expect(repeatHelperOptions(null)).toEqual([]);
@@ -382,10 +382,10 @@ describe("Setup's Alerts card", () => {
   });
 
   it("says what the linked helper holds and where it's changed, or that HA doesn't have it right now", () => {
-    const e = "input_number.alert_repeat_rate";
-    expect(alertsCardText(e, st("15", { unit_of_measurement: "min" }))).toBe("15 min. On your helper, input_number.alert_repeat_rate. Change it on any zone's Automations page, under Alerts.");
+    const e = "input_number.alert_repeat_window";
+    expect(alertsCardText(e, st("15", { unit_of_measurement: "min" }))).toBe("15 min. On your helper, input_number.alert_repeat_window. Change it on any zone's Automations page, under Alerts.");
     for (const s of [undefined, st("unavailable")])
-      expect(alertsCardText(e, s)).toBe("Home Assistant doesn't have it right now. On your helper, input_number.alert_repeat_rate. Change it on any zone's Automations page, under Alerts.");
+      expect(alertsCardText(e, s)).toBe("Home Assistant doesn't have it right now. On your helper, input_number.alert_repeat_window. Change it on any zone's Automations page, under Alerts.");
   });
 });
 

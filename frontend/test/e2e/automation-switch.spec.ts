@@ -34,7 +34,7 @@ test.describe("the automation switch", () => {
   /* Garden's first link in the sample room, an alert that's on. */
   const HIGH = "automation.critical_garden_temperature_high_day";
   const PORCH = "automation.porch_light_on";
-  const REPEAT = "input_number.alert_repeat_rate";
+  const REPEAT = "input_number.alert_repeat_window";
 
   test("switches a zone's linked automation off and on again, and HA then reports it", async ({ page }) => {
     await page.goto(PAGE);

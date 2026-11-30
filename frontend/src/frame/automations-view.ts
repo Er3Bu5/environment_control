@@ -16,6 +16,7 @@ import {
   type GroupView,
   type LinkListView,
   type LinkRow,
+  REPEAT_ABOUT,
   type RepeatCard,
   editInText,
   emptyText,
@@ -98,20 +99,23 @@ export function roRowView(r: AutoRow, mark: AutoIcon, icon: DrawIcon, parent: st
 export function repeatCardView(card: RepeatCard, onType: (typed: string) => void, onLinkOnSetup: () => void) {
   if (card.kind === "unlinked")
     return html`<section class="card" id="alert-repeat">
-      <h3>Alert repeat</h3>
+      <h3>Alert repeat window</h3>
+      <p class="small muted">${REPEAT_ABOUT}</p>
       <p class="small muted">How often an alert may buzz your phone comes from one Home Assistant helper shared by every alert. Link it on Setup to change it here.</p>
       <button class="fixlink" @click=${onLinkOnSetup}>Link it on Setup &rsaquo;</button>
     </section>`;
   if (card.kind === "missing")
     return html`<section class="card" id="alert-repeat">
-      <h3>Alert repeat</h3>
+      <h3>Alert repeat window</h3>
+      <p class="small muted">${REPEAT_ABOUT}</p>
       <p class="small muted">Home Assistant doesn't have ${card.entity} right now, so it can't be changed.</p>
     </section>`;
   /* Text with a number keyboard, as every typed number on the panel is: a number box drops what it can't parse
      without a word, and the problem line says why instead. */
   const whole = !card.limits || Number.isInteger(card.limits.step);
   return html`<section class="card" id="alert-repeat">
-    <h3>Alert repeat</h3>
+    <h3>Alert repeat window</h3>
+    <p class="small muted">${REPEAT_ABOUT}</p>
     <p class="small muted">While an alert stays breached, it buzzes your phone at most once every this many minutes, and 0 buzzes on every update. One helper sets it for every alert in Home Assistant, irrigation and power included.</p>
     <label class="field" for="repeat-in"
       >Minutes between buzzes<input
@@ -143,7 +147,7 @@ export interface AutomationsDialogView {
   from: { name: string; links: AutomationLink[]; starred: boolean; hidden: boolean; row: (link: AutomationLink) => AutoRow } | null;
   onFromToggle: () => void;
   onNotHere: (link: AutomationLink) => void;
-  /* The Alert repeat card, drawn on the Alerts chip only. */
+  /* The Alert repeat window card, drawn on the Alerts chip only. */
   repeat: RepeatCard;
   /* Whether the repeat draft holds a change, which shows Review change in the foot. */
   repeatChanged: boolean;
@@ -347,7 +351,7 @@ export function alertsCard(o: AlertsCardView) {
     </div>
     ${o.entity
       ? html`<div class="task">
-          <div><strong>Alert repeat</strong><p class="small muted">${o.text}</p></div>
+          <div><strong>Alert repeat window</strong><p class="small muted">${REPEAT_ABOUT}</p><p class="small muted">${o.text}</p></div>
           <div class="row">
             <button class="btn" aria-expanded=${o.picking ? "true" : "false"} ?disabled=${o.busy} @click=${o.onPick}>Link another</button>
             <button class="btn" ?disabled=${o.busy} @click=${o.onUnlink}>Unlink</button>

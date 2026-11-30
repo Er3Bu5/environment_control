@@ -241,9 +241,9 @@ if os.path.exists(f"{root}/ha-snap/automations.json"):
         STATES[A["repeat"]["entity"]] = {"state": A["repeat"]["state"], "attributes": A["repeat"]["attributes"]}
         ROOM = {"alertRepeat": A["repeat"]["entity"]}
 # Activity: the logbook, plus band crossings worked out from history, in the shape the backend's activity command returns
-# per zone: device changes and automations switched on or off with their cause, and repeated runs collapsed into one
-# streak. Written without a snapshot to test against, so every logbook key is read with .get: a key that isn't there
-# loses a row or a cause, never the build.
+# per zone: device changes and automations switched on or off with their cause, and each run, which the fake HA collapses
+# into streaks as the backend does. Written without a snapshot to test against, so every logbook key is read with .get:
+# a key that isn't there loses a row or a cause, never the build.
 LOGBOOK = sorted((e for e in H.get("logbook", []) if isinstance(e, dict) and e.get("when")), key=lambda e: parse(e["when"]))
 USERS = json.load(open(f"{root}/ha-snap/users.json")) if os.path.exists(f"{root}/ha-snap/users.json") else {}
 STARTS = [parse(e["when"]) for e in LOGBOOK if e.get("domain") == "homeassistant" and "start" in str(e.get("message") or "").lower()]
@@ -272,7 +272,7 @@ def cause_of(e, before):
 
 entries = {z["id"]: [] for z in zones}
 linked = {z["id"]: {a.get("entity") for a in z.get("automations", []) if isinstance(a, dict)} for z in zones}
-last_state, runs = {}, {z["id"]: {} for z in zones}
+last_state = {}
 for e in LOGBOOK:
     eid, state, when = e.get("entity_id"), e.get("state"), parse(e["when"])
     if eid in LOG and state in ("on", "off", "unavailable"):
@@ -287,14 +287,10 @@ for e in LOGBOOK:
             if state in ("on", "off") and not ran:
                 entries[z].append({"kind": "automation", "when": iso(when), "entity": eid, "name": e.get("name") or eid, "state": state, "cause": cause_of(e, last_state.get(eid))})
             elif ran:
-                trig = trigger_of(e.get("message") or e.get("source"))
-                # A run joins its automation's streak while the trigger is the same, the day is the same and the gap is short.
-                cur = runs[z].get(eid)
-                if cur and cur["trigger"] == trig and when - parse(cur["last"]) <= dt.timedelta(hours=1) and when.astimezone(NZ).date() == parse(cur["first"]).astimezone(NZ).date():
-                    cur["count"] += 1; cur["last"] = cur["when"] = iso(when)
-                else:
-                    runs[z][eid] = {"kind": "run", "when": iso(when), "entity": eid, "name": e.get("name") or eid, "trigger": trig, "count": 1, "first": iso(when), "last": iso(when)}
-                    entries[z].append(runs[z][eid])
+                # Each run as it was: the fake HA collapses them when a day is asked for, at the room's alert repeat time
+                # then, as the backend does. HA's own wording of the trigger tells apart triggers that read alike.
+                entries[z].append({"kind": "run", "when": iso(when), "entity": eid, "name": e.get("name") or eid, "trigger": trigger_of(e.get("message") or e.get("source")),
+                                   "source": str(e.get("source") or e.get("message") or ""), "count": 1, "first": iso(when), "last": iso(when)})
     if eid and state:
         last_state[eid] = state
 

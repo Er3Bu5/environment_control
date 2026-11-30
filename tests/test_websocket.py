@@ -112,7 +112,7 @@ async def test_automation_links_and_the_room_setting_are_stored_and_read_back(
         {"id": "a1", "entity": "automation.critical_garden_humidity_high_day", "group": "alert_day"},
         {"id": "a2", "entity": "automation.failsafe_garden_lights_recovery", "group": "failsafe"},
     ]
-    room = {"alertRepeat": "input_number.alert_repeat_rate"}
+    room = {"alertRepeat": "input_number.alert_repeat_window"}
     zones = copy.deepcopy(sample_unlinked["zones"])
     zones[0]["automations"] = links
     client = await hass_ws_client(hass)

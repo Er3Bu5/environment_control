@@ -1077,6 +1077,34 @@ check("Activity: Earlier stops at the earliest day, and says plainly that histor
 check("Activity: no row is a dehumidifier's mode or a light's brightness: the log can't supply them", ad.rows.length > 30 && ad.rows.every((r) => !/mode|brightness|dimmed|%\s*bright/i.test(r.text + r.by)), ad.rows.filter((r) => /mode|bright/i.test(r.text)));
 check("Activity: times are local and 24 hour", (await ev(`[...document.querySelectorAll("#act-body .act-time")].every(t=>/^([01]\\d|2[0-3]):[0-5]\\d$/.test(t.textContent))`)) === true);
 await shot("activity-dialog-phone");
+// The fake collapses runs as the backend does (#241): one row per automation and trigger, each run within the room's alert
+// repeat time of the one before it, 10 minutes with no number above 0 to go by, and a switch of the automation ends them.
+{
+  const at = (hms) => `2026-11-17T${hms}+13:00`, ALERT = "automation.critical_garden_humidity_low_day";
+  const raw = (hms, name, extra = {}) => ({ kind: "run", when: at(hms), entity: ALERT, name: "Critical Garden Humidity Low Day", trigger: name ? { kind: "state", name } : { kind: "state" }, count: 1, first: at(hms), last: at(hms), ...extra });
+  const collapsed = (entries, setup = "") => onHA(`(async()=>{const h="input_number.alert_repeat_window",was={e:fakeHA.activity.entries.garden,room:fakeHA.config.room,st:fakeHA.states[h].state,ms:fakeHA.knobs.activityMs,n:fakeHA.activityCalls.length};
+    try{fakeHA.activity.entries.garden=${JSON.stringify(entries)};fakeHA.knobs.activityMs=0;${setup};
+      return (await fakeHA.activityPage({type:"environment_control/activity",zone:"garden",day:"2026-11-17"})).entries.filter(e=>e.kind==="run").map(e=>[e.trigger.name||e.trigger.kind,e.count,e.first.slice(11,16),e.last.slice(11,16),...("source" in e?["source"]:[])])}
+    finally{fakeHA.activity.entries.garden=was.e;fakeHA.config.room=was.room;fakeHA.states[h].state=was.st;fakeHA.knobs.activityMs=was.ms;fakeHA.activityCalls.length=was.n}})()`);
+  const turns = Array.from({ length: 10 }, (_, i) => raw(`08:0${i}:00`, i % 2 ? "Right" : "Left"));
+  let got = await collapsed(turns);
+  check("Activity (fake HA): two sensors taking turns over one limit are a row each, side by side", same(got, [["Right", 5, "08:01", "08:09"], ["Left", 5, "08:00", "08:08"]]), got);
+  got = await collapsed([raw("10:00:00", "Left"), raw("10:15:00", "Left"), raw("10:31:00", "Left")]);
+  check("Activity (fake HA): a gap over the room's alert repeat time splits a row, and one up to it doesn't", same(got, [["Left", 1, "10:31", "10:31"], ["Left", 2, "10:00", "10:15"]]), got);
+  const spaced = [raw("10:00:00", "Left"), raw("10:04:00", "Left"), raw("10:10:00", "Left"), raw("10:21:00", "Left")];
+  got = await collapsed(spaced, `fakeHA.states[h].state="5"`);
+  check("Activity (fake HA): the window follows the alert repeat helper", same(got, [["Left", 1, "10:21", "10:21"], ["Left", 1, "10:10", "10:10"], ["Left", 2, "10:00", "10:04"]]), got);
+  for (const [label, setup] of [["unlinked", "delete fakeHA.config.room"], ["with no number", `fakeHA.states[h].state="unavailable"`], ["at 0", `fakeHA.states[h].state="0"`]]) {
+    got = await collapsed(spaced, setup);
+    check(`Activity (fake HA): with the helper ${label} the window is 10 minutes`, same(got, [["Left", 1, "10:21", "10:21"], ["Left", 3, "10:00", "10:10"]]), got);
+  }
+  got = await collapsed([raw("11:00:00", "Left"), { kind: "automation", when: at("11:01:00"), entity: ALERT, name: "Critical Garden Humidity Low Day", state: "on", cause: { type: "person", name: "Sam" } }, raw("11:02:00", "Left")]);
+  check("Activity (fake HA): switching the automation ends its streak", same(got, [["Left", 1, "11:02", "11:02"], ["Left", 1, "11:00", "11:00"]]), got);
+  got = await collapsed([raw("12:00:00", null, { source: "state of a" }), raw("12:01:00", null, { source: "state of b" }), raw("12:02:00", null, { source: "state of a" })]);
+  check("Activity (fake HA): triggers that read alike stay apart by HA's own wording, which never leaves", same(got, [["state", 2, "12:00", "12:02"], ["state", 1, "12:01", "12:01"]]), got);
+  got = await collapsed([raw("05:00:00", "Left", { count: 100, last: at("05:30:00"), when: at("05:30:00") }), raw("05:40:00", "Left")]);
+  check("Activity (fake HA): a seed's streak joins a run within the window as one", same(got, [["Left", 101, "05:00", "05:40"]]), got);
+}
 // Each filter shows only its kind, across every day read
 for (const [k, label] of [["device", "Devices"], ["lights", "Lights"], ["automation", "Automations"], ["climate", "Climate"], ["sensor", "Sensors"]]) {
   await tap(`#modal [data-activity="${k}"]`); ad = await actDlg();
@@ -1172,7 +1200,7 @@ check("Automations: headed Automations: Garden, saying what it's for", ap.h1 ===
 check("Automations: chips for Alerts, Failsafes and Control, each counting what's on, in words to a screen reader, with Alerts picked", same(await autoChipsNow(), { role: "group", chips: [["Alerts", "15/16", "Alerts, 15 of 16 on", "true"], ["Failsafes", "3/3", "Failsafes, 3 of 3 on", "false"], ["Control", "4/4", "Control, 4 of 4 on", "false"]] }), await autoChipsNow());
 const segn = await ev(`(()=>{const n=document.querySelector('#modal [data-autopage="alert"] .segn'),b=n.parentElement,c=getComputedStyle(n);return {small:parseFloat(c.fontSize)<parseFloat(getComputedStyle(b).fontSize),muted:c.color===getComputedStyle(document.querySelector(".muted")).color,seg:b.parentElement.classList.contains("seg")}})()`);
 check("Automations: the chips are the History card's seg chips, the count small and muted", segn.small && segn.muted && segn.seg, segn);
-check("Automations: Alerts holds its about sentence, the Alert repeat card and its groups, and no Link automations", ap.about === (await ev(`AUTO_PAGES.alert.about`)) && ap.repeat && same(ap.groups, ["Day alerts", "Night alerts", "Device alerts"]) && ap.link === 0, ap);
+check("Automations: Alerts holds its about sentence, the Alert repeat window card and its groups, and no Link automations", ap.about === (await ev(`AUTO_PAGES.alert.about`)) && ap.repeat && same(ap.groups, ["Day alerts", "Night alerts", "Device alerts"]) && ap.link === 0, ap);
 check("Automations: an alert named for the day stays where it was put, with the device alerts", (await ev(`document.querySelector('#modal [data-agroup="alert_device"]').textContent`)).includes("Light Controller Overhead Off Day"));
 check("Automations: an alert that's off shows off", (await autoRowOf(VPD_NIGHT)).on === false && (await autoRowOf(VPD_NIGHT)).text.includes("Off."), await autoRowOf(VPD_NIGHT));
 check("Automations: a row says when it last triggered, or that it never has", (await autoRowOf("automation.critical_garden_humidity_high_day")).text.includes("Last triggered ") && (await autoRowOf("automation.critical_garden_temperature_low_day")).text.includes("Never triggered."));
@@ -1207,7 +1235,7 @@ check("Automations: trying again works and clears the warning", ar.on && ar.stat
 await tap(`[data-autorow="${VPD_NIGHT}"] .sw`); await sleep(REPORT);
 await tap('#modal [data-autopage="failsafe"]');
 ap = await autoPage();
-check("Automations: Failsafes holds its about sentence and its group, with no Alert repeat card and no Link automations", ap.about === (await ev(`AUTO_PAGES.failsafe.about`)) && !ap.repeat && same(ap.groups, ["Failsafes"]) && ap.rows === 3 && ap.link === 0 && ap.h1 === "Automations: Garden", ap);
+check("Automations: Failsafes holds its about sentence and its group, with no Alert repeat window card and no Link automations", ap.about === (await ev(`AUTO_PAGES.failsafe.about`)) && !ap.repeat && same(ap.groups, ["Failsafes"]) && ap.rows === 3 && ap.link === 0 && ap.h1 === "Automations: Garden", ap);
 check("Automations: the chip picked is pressed, and keeps focus", same((await autoChipsNow()).chips.map((c) => c[3]), ["false", "true", "false"]) && ap.focus === "failsafe", [await autoChipsNow(), ap.focus]);
 nA = (await haCalls()).length;
 /* The question opens over the dialog, which is left as it was: same chip, same scroll, same switch focused. */
@@ -1327,10 +1355,12 @@ const strayKey = await onHA(`fakeHA.command({type:"environment_control/config/sa
 check("Link: the backend refuses a setup holding anything but zones, devices and room settings", strayKey.includes("something other than zones, devices and room settings"), strayKey);
 check("Remove: a zone's dialog says its automations are unlinked and keep running", (await ev(`removeRows(zoneById("veg")).find(r=>r[0]==="Automations")[1]`)) === "10 unlinked. They keep running in Home Assistant");
 
-// ---------- Alert repeat: one helper for every alert, linked on Setup, changed through a review like any other value
+// ---------- Alert repeat window: one helper for every alert, linked on Setup, changed through a review like any other value
 await openAutosAt("garden", "alert");
 const repeatReviewBtn = () => ev(`(()=>{const b=document.querySelector("#modal [data-ureview]");return b ? {shown:!b.hidden,off:b.disabled,inFoot:!!b.closest("[data-autosdlg] > .dlgfoot")} : null})()`);
 check("Repeat: the Alerts chip shows the room's repeat rate from its helper", (await ev(`document.querySelector("#repeat-in").value`)) === "15");
+const repeatHead = await ev(`(()=>{const h=document.querySelector("#alert-repeat h2");return [h.textContent,h.nextElementSibling.textContent]})()`);
+check("Repeat: the card is called Alert repeat window, with one line on its second use in Activity under it", same(repeatHead, ["Alert repeat window", "How long before an alert buzzes again, and how long a quiet gap ends a row in Activity."]), repeatHead);
 check("Repeat: with nothing typed, the dialog's foot holds only Close", same((await autosDlg()).bar, ["Close"]), (await autosDlg()).bar);
 await ev(`(()=>{const i=document.querySelector("#repeat-in");i.focus();i.value="200";i.dispatchEvent(new Event("input",{bubbles:true}))})()`); await sleep(20);
 let rb = await repeatReviewBtn();
@@ -1355,22 +1385,24 @@ await tap("#modal [data-ureview]");
 check("Repeat: the review opens over the dialog and says it changes every alert, not only this zone's", (await ev(`document.querySelector("#dlg-text").textContent`)).includes("every alert in Home Assistant") && (await ev(`document.querySelector("#review-items").textContent`)).includes("15 min") && (await ev(`document.querySelector("#review-items").textContent`)).includes("30 min") && (await ev(`!!document.querySelector("#modal > .modal.over #review-items")`)) === true, await ev(`document.querySelector("#dlg-text").textContent`));
 nA = (await haCalls()).length;
 await tap("[data-rapply]"); await sleep(REPORT + 300);
-check("Repeat: applied through the host to the helper, and counted once HA reports it", same((await haCalls()).slice(nA).map((c) => c.slice(0, 2)), [["input_number.set_value", "input_number.alert_repeat_rate"]]) && (await onHA(`fakeHA.states["input_number.alert_repeat_rate"].state`)) === "30" && (await ev(`ui.review`)) === null && (await ev(`document.querySelector("#repeat-in").value`)) === "30", (await haCalls()).slice(nA));
+check("Repeat: applied through the host to the helper, and counted once HA reports it", same((await haCalls()).slice(nA).map((c) => c.slice(0, 2)), [["input_number.set_value", "input_number.alert_repeat_window"]]) && (await onHA(`fakeHA.states["input_number.alert_repeat_window"].state`)) === "30" && (await ev(`ui.review`)) === null && (await ev(`document.querySelector("#repeat-in").value`)) === "30", (await haCalls()).slice(nA));
 const repeatRefused = await evp(`Promise.all([ask("setting",{name:"alertRepeat",value:500}),ask("setting",{zone:"garden",name:"alertRepeat",value:5}),ask("setting",{name:"alertRepeat",value:2.5})]).then(rs=>rs.map(r=>r.ok))`);
 check("Repeat: the host refuses a value outside the helper's limits or step, and the repeat rate as a zone setting", same(repeatRefused, [false, false, false]), repeatRefused);
 await tap("[data-uclose]"); await goTab("Setup");
-check("Setup: the Alerts card shows the linked repeat helper", (await ev(`document.querySelector("#room-alerts").textContent`)).includes("input_number.alert_repeat_rate"));
+check("Setup: the Alerts card shows the linked repeat helper", (await ev(`document.querySelector("#room-alerts").textContent`)).includes("input_number.alert_repeat_window"));
+const setupRepeat = await ev(`(()=>{const n=document.querySelector("#room-alerts .task strong");return [n.textContent,n.nextElementSibling.textContent]})()`);
+check("Setup: the linked helper is named Alert repeat window, with the same line under it", same(setupRepeat, ["Alert repeat window", "How long before an alert buzzes again, and how long a quiet gap ends a row in Activity."]), setupRepeat);
 await tap("[data-repeatunlink]"); await sleep(250);
-check("Setup: unlinking saves without asking, and the helper stays in HA", (await onHA(`(JSON.parse(fakeHA.disk).room||{}).alertRepeat ?? null`)) === null && (await onHA(`!!fakeHA.states["input_number.alert_repeat_rate"]`)) && (await hostDialog()).open === false);
+check("Setup: unlinking saves without asking, and the helper stays in HA", (await onHA(`(JSON.parse(fakeHA.disk).room||{}).alertRepeat ?? null`)) === null && (await onHA(`!!fakeHA.states["input_number.alert_repeat_window"]`)) && (await hostDialog()).open === false);
 await openAutosAt("garden", "alert");
 check("Repeat: with nothing linked, the Alerts chip says where to link it", (await ev(`document.querySelector("#alert-repeat").textContent`)).includes("Link it on Setup"));
 await tap('#alert-repeat [data-go="setup"]');
 check("Repeat: and its Link it on Setup closes the dialog and goes there", (await ev(`!ui.autos && document.querySelector("#modal").hidden && ui.screen==="setup"`)) === true); await tap("[data-repeatpick]"); await sleep(300);
-check("Setup: the picker offers number helpers, the repeat one first", (await ev(`document.querySelector("[data-repeatlink]").dataset.repeatlink`)) === "input_number.alert_repeat_rate");
-await tap('[data-repeatlink="input_number.alert_repeat_rate"]'); await sleep(300); dlg = await hostDialog();
+check("Setup: the picker offers number helpers, the repeat one first", (await ev(`document.querySelector("[data-repeatlink]").dataset.repeatlink`)) === "input_number.alert_repeat_window");
+await tap('[data-repeatlink="input_number.alert_repeat_window"]'); await sleep(300); dlg = await hostDialog();
 check("Setup: linking it asks in HA's own dialog, saying every alert follows it", dlg.open && dlg.text.includes("Every alert's repeat rate comes from it."), dlg.text);
 await sleep(1100); await hostClick("allow"); await sleep(300);
-check("Setup: and once allowed it's linked for the room", (await onHA(`JSON.parse(fakeHA.disk).room.alertRepeat`)) === "input_number.alert_repeat_rate");
+check("Setup: and once allowed it's linked for the room", (await onHA(`JSON.parse(fakeHA.disk).room.alertRepeat`)) === "input_number.alert_repeat_window");
 await ev(`ui.screen="zone";ui.zone="garden";ui.autos=null;render()`); await sleep(30);
 for (const [w, h] of [[390, 844], [320, 640]]) {
   await phone(w, h); await reset(); await goTab("Garden"); await sleep(60);
@@ -3361,7 +3393,7 @@ const repGeo = () => ev(`(()=>{const c=document.getElementById("room-alerts");le
 const repOpen = () => ev(`(()=>{const l=document.getElementById("repeat-list"),b=document.querySelector("[data-repeatpick]");return !!l&&!l.hidden&&b.getAttribute("aria-expanded")==="true"})()`);
 const repBefore = await repGeo(); await tap("[data-repeatpick]"); await sleep(200);
 const repAfter = await repGeo(), repBox = await ev(`(()=>{const r=document.getElementById("repeat-list").getBoundingClientRect(),b=document.querySelector("[data-repeatpick]").getBoundingClientRect();return {inView:r.top>=0&&r.bottom<=innerHeight,wide:r.width>=b.width-1,whole:document.getElementById("repeat-list").contains(document.elementFromPoint(r.left+r.width/2,r.bottom-6))}})()`);
-check("Dropdown: the alert repeat picker's list lies over the page: its card and what follows stay put", (await repOpen()) === true && repAfter.h === repBefore.h && repAfter.card === repBefore.card && repAfter.next === repBefore.next, [repBefore, repAfter]);
+check("Dropdown: the alert repeat window picker's list lies over the page: its card and what follows stay put", (await repOpen()) === true && repAfter.h === repBefore.h && repAfter.card === repBefore.card && repAfter.next === repBefore.next, [repBefore, repAfter]);
 check("Dropdown: and it's drawn whole in the window, at least as wide as its button", repBox.inView && repBox.wide && repBox.whole, repBox);
 await key("ArrowDown", 40);
 check("Dropdown: its helpers are reached from the button with the arrows", (await ev(`!!document.activeElement.dataset.repeatlink`)) === true);
