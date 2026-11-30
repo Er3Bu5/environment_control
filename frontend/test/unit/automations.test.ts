@@ -342,12 +342,12 @@ describe("the alert repeat", () => {
   });
 
   it("is one change while the box differs from what the helper reports, and none for the same number written another way", () => {
-    expect(repeatChanges(room, live, "20")).toEqual([{ label: "Alert repeat", before: "15 min", after: "20 min" }]);
-    expect(repeatChanges(room, live, " 20 ")).toEqual([{ label: "Alert repeat", before: "15 min", after: "20 min" }]);
+    expect(repeatChanges(room, live, "20")).toEqual([{ label: "Alert repeat window", before: "15 min", after: "20 min" }]);
+    expect(repeatChanges(room, live, " 20 ")).toEqual([{ label: "Alert repeat window", before: "15 min", after: "20 min" }]);
     expect(repeatChanges(room, live, "15.0")).toEqual([]);
     expect(repeatChanges(room, live, undefined)).toEqual([]);
     expect(repeatChanges(room, live, "")).toHaveLength(1);
-    expect(repeatChanges(room, { "input_number.alert_repeat_window": st("15", {}) }, "20")).toEqual([{ label: "Alert repeat", before: "15", after: "20" }]);
+    expect(repeatChanges(room, { "input_number.alert_repeat_window": st("15", {}) }, "20")).toEqual([{ label: "Alert repeat window", before: "15", after: "20" }]);
   });
 
   it("has nothing to apply while HA doesn't have the helper or none is linked", () => {
@@ -360,8 +360,8 @@ describe("the alert repeat", () => {
     expect(repeatNote("input_number.alert_repeat_window")).toBe(
       "This changes every alert in Home Assistant, not just this zone's. On your helper, input_number.alert_repeat_window. Every alert follows it straight away.",
     );
-    expect(repeatRefused("The alert repeat rate isn't linked to a helper.")).toBe("Alert repeat wasn't changed. The alert repeat rate isn't linked to a helper.");
-    expect([repeatStuck(helper), repeatStuck(undefined)]).toEqual(["Alert repeat: Home Assistant still reports 15.", "Alert repeat: Home Assistant still reports nothing."]);
+    expect(repeatRefused("The alert repeat rate isn't linked to a helper.")).toBe("Alert repeat window wasn't changed. The alert repeat rate isn't linked to a helper.");
+    expect([repeatStuck(helper), repeatStuck(undefined)]).toEqual(["Alert repeat window: Home Assistant still reports 15.", "Alert repeat window: Home Assistant still reports nothing."]);
   });
 });
 

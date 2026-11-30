@@ -3389,7 +3389,7 @@ export class EcApp extends LitElement {
   private roomAlertsCard() {
     const e = this.room?.alertRepeat ?? null;
     const picker = this.catalog
-      ? this.helperChips("Alert repeat helper", "repeat-helper", repeatHelperOptions(this.catalog), e ?? "", REPEAT_LIKELY, (x) => void this.linkRepeat(x), this.repeatBusy)
+      ? this.helperChips("Alert repeat window helper", "repeat-helper", repeatHelperOptions(this.catalog), e ?? "", REPEAT_LIKELY, (x) => void this.linkRepeat(x), this.repeatBusy)
       : this.catalogError
         ? html`<div class="notice"><span>${this.catalogError}</span><button class="btn" @click=${this.askCatalog}>Try again</button></div>`
         : html`<p class="muted small">Reading Home Assistant's helpers.</p>`;

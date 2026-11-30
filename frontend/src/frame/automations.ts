@@ -283,7 +283,7 @@ export function failsafeNotice(off: { name: string }[]): string | null {
     : `${off.length} failsafes are off. While they're off, nothing puts that hardware back.`;
 }
 
-/* The alert repeat: one Home Assistant helper shared by every alert, linked once for the room on Setup and changed on
+/* The alert repeat window: one Home Assistant helper shared by every alert, linked once for the room on Setup and changed on
    any zone's Automations page. */
 export interface RepeatLimits {
   min: number;
@@ -306,7 +306,7 @@ export function repeatProblem(typed: string, L: RepeatLimits | null): string {
   return "";
 }
 
-/* What the Alert repeat card shows: a way to link one, a helper HA doesn't have right now, or the box. */
+/* What the Alert repeat window card shows: a way to link one, a helper HA doesn't have right now, or the box. */
 export type RepeatCard =
   | { kind: "unlinked" }
   | { kind: "missing"; entity: string }
@@ -327,13 +327,15 @@ export function repeatChanges(room: Room | undefined, states: Record<string, HaS
   const t = typed.trim(), n = Number(t), now = numberOf(st);
   if (t === st.state || (t !== "" && Number.isFinite(n) && now !== null && Math.abs(n - now) < 1e-9)) return [];
   const unit = unitOf(st);
-  return [{ label: "Alert repeat", before: `${st.state}${unit}`, after: `${t}${unit}` }];
+  return [{ label: "Alert repeat window", before: `${st.state}${unit}`, after: `${t}${unit}` }];
 }
 export const repeatValue = (typed: string) => Number(typed.trim());
 export const repeatNote = (entity: string) =>
   `This changes every alert in Home Assistant, not just this zone's. On your helper, ${entity}. Every alert follows it straight away.`;
-export const repeatRefused = (error: string) => `Alert repeat wasn't changed. ${error}`;
-export const repeatStuck = (st: HaState | undefined) => `Alert repeat: Home Assistant still reports ${st?.state ?? "nothing"}.`;
+export const repeatRefused = (error: string) => `Alert repeat window wasn't changed. ${error}`;
+export const repeatStuck = (st: HaState | undefined) => `Alert repeat window: Home Assistant still reports ${st?.state ?? "nothing"}.`;
+/* Activity ends a row of repeat runs at a quiet gap of the same length, so the card's name and line say both. */
+export const REPEAT_ABOUT = "How long before an alert buzzes again, and how long a quiet gap ends a row in Activity.";
 
 /* Setup's Alerts card: the room's one helper. Linking, changing and unlinking it save straight away, since none of them
    changes a value anywhere. */
@@ -345,9 +347,9 @@ export function alertsCardText(entity: string, st: HaState | undefined): string 
   return `${usable(st) ? `${st.state}${unitOf(st)}.` : "Home Assistant doesn't have it right now."} On your helper, ${entity}. Change it on any zone's Automations page, under Alerts.`;
 }
 export const SAID = {
-  repeatLinked: "Alert repeat linked.",
-  repeatUnlinked: "Alert repeat unlinked. Your helper stays as it is.",
-  repeatChanged: "Alert repeat changed.",
+  repeatLinked: "Alert repeat window linked.",
+  repeatUnlinked: "Alert repeat window unlinked. Your helper stays as it is.",
+  repeatChanged: "Alert repeat window changed.",
   linksSaved: (zone: string) => `${zone}'s automations saved.`,
 } as const;
 

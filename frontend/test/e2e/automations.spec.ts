@@ -91,7 +91,8 @@ test.describe("a zone's Automations dialog", () => {
     await expect(autos(frame)).toContainText("Home Assistant runs these. Here you switch them on and off.");
     await expect(chip(frame, "Alerts")).toHaveAttribute("aria-pressed", "true");
     await expect(autos(frame)).toContainText("Home Assistant's alerts for this zone. Switched off, an alert stops notifying you until it's switched on again.");
-    await expect(card(frame, "Alert repeat")).toContainText("On your helper, input_number.alert_repeat_window.");
+    await expect(card(frame, "Alert repeat window")).toContainText("On your helper, input_number.alert_repeat_window.");
+    await expect(card(frame, "Alert repeat window").locator("h3 + p")).toHaveText("How long before an alert buzzes again, and how long a quiet gap ends a row in Activity.");
     await expect(repeatBox(frame)).toHaveValue("15");
     for (const [name, count] of [["Day alerts", "7 of 7 on"], ["Night alerts", "4 of 5 on"], ["Device alerts", "4 of 4 on"]]) await expect(card(frame, name).locator(".card-head")).toContainText(count);
     await expect(row(frame, "Critical Garden VPD Low Night")).toContainText("Off. Last triggered");
@@ -142,7 +143,7 @@ test.describe("a zone's Automations dialog", () => {
     await expect(chip(frame, "Failsafes")).toHaveAttribute("aria-pressed", "true");
     await expect(chip(frame, "Alerts")).toHaveAttribute("aria-pressed", "false");
     await expect(autos(frame)).toContainText("Home Assistant's failsafes for this zone. Each puts hardware back when something goes wrong");
-    await expect(card(frame, "Alert repeat")).toHaveCount(0);
+    await expect(card(frame, "Alert repeat window")).toHaveCount(0);
     await expect(app(frame).locator("section.card[data-agroup]")).toHaveCount(1);
     await expect(card(frame, "Failsafes").locator(".card-head")).toContainText("3 of 3 on");
     /* A chip that links nothing says so, in its count and in words, and points to Setup without a link. */
@@ -417,13 +418,13 @@ test.describe("the alert repeat", () => {
     const frame = await openAutos(page);
     await typeRepeat(frame, "20");
     await reviewChange(frame).click();
-    await expect(review(frame).locator(".review-row")).toHaveText(["Alert repeat15 min → 20 min"]);
+    await expect(review(frame).locator(".review-row")).toHaveText(["Alert repeat window15 min → 20 min"]);
     await expect(review(frame)).toContainText("This changes every alert in Home Assistant, not just this zone's. On your helper, input_number.alert_repeat_window. Every alert follows it straight away.");
     await page.evaluate("fakeHA.knobs.reportMs = 1500");
     await review(frame).getByRole("button", { name: "Apply 1 change" }).click();
     await expect(review(frame).getByRole("button", { name: "Applying and verifying..." })).toBeDisabled();
     await expect(review(frame)).toHaveCount(0);
-    await expect(toast(frame)).toHaveText("Alert repeat changed.");
+    await expect(toast(frame)).toHaveText("Alert repeat window changed.");
     expect((await calls(page)).map((c) => [`${c.domain}.${c.service}`, c.data])).toEqual([["input_number.set_value", { entity_id: "input_number.alert_repeat_window", value: 20 }]]);
     await expect(repeatBox(frame)).toHaveValue("20");
     await expect(reviewChange(frame)).toBeHidden();
@@ -437,11 +438,11 @@ test.describe("the alert repeat", () => {
     await typeRepeat(frame, "20");
     await reviewChange(frame).click();
     await review(frame).getByRole("button", { name: "Apply 1 change" }).click();
-    await expect(review(frame).getByRole("alert")).toContainText("Alert repeat: Home Assistant still reports 15.", { timeout: 15_000 });
-    await expect(review(frame).locator(".review-row")).toHaveText(["Alert repeat15 min → 20 min"]);
+    await expect(review(frame).getByRole("alert")).toContainText("Alert repeat window: Home Assistant still reports 15.", { timeout: 15_000 });
+    await expect(review(frame).locator(".review-row")).toHaveText(["Alert repeat window15 min → 20 min"]);
     await review(frame).getByRole("button", { name: "Apply 1 change" }).click();
     await expect(review(frame)).toHaveCount(0);
-    await expect(toast(frame)).toHaveText("Alert repeat changed.");
+    await expect(toast(frame)).toHaveText("Alert repeat window changed.");
   });
 
   test("closing with the draft open asks first, over the dialog, and so does picking another chip", async ({ page }) => {
@@ -482,11 +483,11 @@ test.describe("the alert repeat", () => {
   test("with no helper linked it says to link one on Setup, and takes you there; one Home Assistant doesn't have can't be changed", async ({ page }) => {
     const frame = await openAutos(page);
     await restartWith(page, `c.room = { alertRepeat: "input_number.gone" }`);
-    await expect(card(frame, "Alert repeat")).toContainText("Home Assistant doesn't have input_number.gone right now, so it can't be changed.");
+    await expect(card(frame, "Alert repeat window")).toContainText("Home Assistant doesn't have input_number.gone right now, so it can't be changed.");
     await expect(repeatBox(frame)).toHaveCount(0);
     await restartWith(page, `c.room = {}`);
-    await expect(card(frame, "Alert repeat")).toContainText("How often an alert may buzz your phone comes from one Home Assistant helper shared by every alert. Link it on Setup to change it here.");
-    await card(frame, "Alert repeat").getByRole("button", { name: "Link it on Setup ›" }).click();
+    await expect(card(frame, "Alert repeat window")).toContainText("How often an alert may buzz your phone comes from one Home Assistant helper shared by every alert. Link it on Setup to change it here.");
+    await card(frame, "Alert repeat window").getByRole("button", { name: "Link it on Setup ›" }).click();
     await expect(heading(frame, "Setup")).toBeVisible();
     await expect(app(frame).locator("#room-alerts")).toBeInViewport();
   });
@@ -647,24 +648,26 @@ test.describe("Setup's Alerts card", () => {
     await expect(box.getByRole("heading", { name: "Alerts" })).toBeVisible();
     await expect(app(frame).locator("section.card").filter({ has: frame.getByRole("heading", { level: 2 }) }).locator("h2")).toContainText(["Zones", "Alerts", "Appearance"]);
     await box.getByRole("button", { name: "Link a helper" }).click();
-    const search = box.getByRole("combobox", { name: "Alert repeat helper" });
+    const search = box.getByRole("combobox", { name: "Alert repeat window helper" });
     await search.fill("repeat");
     await box.getByRole("option", { name: /Alert repeat window/ }).click();
     await expect.poll(() => hostDialogOpen(page)).toBe(true);
     expect(await hostDialogText(page)).toContain("Every alert's repeat rate comes from it.");
     await allow(page);
-    await expect(toast(frame)).toHaveText("Alert repeat linked.");
+    await expect(toast(frame)).toHaveText("Alert repeat window linked.");
     await expect(box).toContainText("15 min. On your helper, input_number.alert_repeat_window. Change it on any zone's Automations page, under Alerts.");
+    await expect(box.locator(".task strong")).toHaveText("Alert repeat window");
+    await expect(box.locator(".task strong + p")).toHaveText("How long before an alert buzzes again, and how long a quiet gap ends a row in Activity.");
     expect((await stored(page)).room).toEqual({ alertRepeat: "input_number.alert_repeat_window" });
     await box.getByRole("button", { name: "Link another" }).click();
-    await box.getByRole("combobox", { name: "Alert repeat helper" }).fill("spare vpd");
+    await box.getByRole("combobox", { name: "Alert repeat window helper" }).fill("spare vpd");
     await box.getByRole("option", { name: /Spare VPD threshold/ }).click();
     await allow(page);
     /* The same words as the first link's toast, which can still be showing, so it's the stored setup that's waited for. */
     await expect.poll(async () => (await stored(page)).room).toEqual({ alertRepeat: "input_number.spare_vpd_threshold" });
     await expect(box).toContainText("On your helper, input_number.spare_vpd_threshold.");
     await box.getByRole("button", { name: "Unlink" }).click();
-    await expect(toast(frame)).toHaveText("Alert repeat unlinked. Your helper stays as it is.");
+    await expect(toast(frame)).toHaveText("Alert repeat window unlinked. Your helper stays as it is.");
     expect((await stored(page)).room).toEqual({});
     await expect(box.getByRole("button", { name: "Link a helper" })).toBeVisible();
     expect(await calls(page)).toEqual([]);
