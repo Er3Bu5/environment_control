@@ -11,8 +11,10 @@ sensor's leaf temperature offset on its own board, and the helpers you link a zo
 
 ## Built for security first
 
-- **The UI runs in a sandboxed frame** with its own origin and no network. It can't read your login,
-  HA's page or your browser's storage, and it can't send anything anywhere.
+- **The UI runs in a sandboxed frame** with its own origin. It can't read your login, HA's page or
+  your browser's storage, its content security policy stops it fetching or loading anything, and it
+  reaches the host only over a private channel: if the frame's page is ever replaced, the host stops
+  talking to it and closes the panel.
 - **Only a small host element talks to Home Assistant,** and it accepts a fixed list of messages
   from the UI. It makes two kinds of service call so far, and the UI never names an entity for either. A
   leaf temperature offset: the UI names a sensor and a value, and the host checks the number is in °C on
