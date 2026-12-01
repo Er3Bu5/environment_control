@@ -18,24 +18,32 @@ def _validated_step(release: dict, needle: str) -> dict:
     return next(step for step in release["jobs"]["validated"]["steps"] if needle in str(step.get("run", "")))
 
 
-def _drop_branch_check(release: dict) -> None:
+def _drop_plan(release: dict) -> None:
     release["jobs"]["validated"]["steps"].remove(_validated_step(release, "scripts/release_branch.py"))
 
 
-def _branch_check_on_real_runs_only(release: dict) -> None:
+def _plan_on_real_runs_only(release: dict) -> None:
     _validated_step(release, "scripts/release_branch.py")["if"] = "${{ !inputs.dry_run }}"
 
 
-def _tree_check_skipped_on_patch_branches(release: dict) -> None:
-    _validated_step(release, "tested-tree-")["if"] = "${{ !inputs.dry_run && github.ref == 'refs/heads/main' }}"
+def _tree_check_skipped_on_patches(release: dict) -> None:
+    _validated_step(release, "tested-tree-")["if"] = "${{ !inputs.dry_run && !inputs.patch }}"
 
 
 def _drop_tree_check(release: dict) -> None:
     release["jobs"]["validated"]["steps"].remove(_validated_step(release, "tested-tree-"))
 
 
-def _build_another_commit(release: dict) -> None:
-    release["jobs"]["publish"]["with"]["ref"] = "${{ inputs.ref }}"
+def _tree_check_on_main_while_building_a_patch(release: dict) -> None:
+    _validated_step(release, "tested-tree-")["env"]["SHA"] = "${{ github.sha }}"
+
+
+def _plan_not_handed_on(release: dict) -> None:
+    release["jobs"]["validated"]["outputs"]["sha"] = "${{ github.sha }}"
+
+
+def _build_the_run_commit(release: dict) -> None:
+    release["jobs"]["publish"]["with"]["ref"] = "${{ github.sha }}"
 
 
 def _publish_without_waiting(release: dict) -> None:
@@ -45,11 +53,13 @@ def _publish_without_waiting(release: dict) -> None:
 @pytest.mark.parametrize(
     ("change", "expected"),
     [
-        (_drop_branch_check, "doesn't check on every run that its branch may release that version"),
-        (_branch_check_on_real_runs_only, "doesn't check on every run that its branch may release that version"),
-        (_tree_check_skipped_on_patch_branches, "doesn't check on every real release that Validate passed"),
+        (_drop_plan, "doesn't work out on every run what it may build"),
+        (_plan_on_real_runs_only, "doesn't work out on every run what it may build"),
+        (_tree_check_skipped_on_patches, "doesn't check on every real release that Validate passed"),
         (_drop_tree_check, "doesn't check on every real release that Validate passed"),
-        (_build_another_commit, "builds something other than the commit its validated job checked"),
+        (_tree_check_on_main_while_building_a_patch, "checks that Validate passed on a commit other than the one"),
+        (_plan_not_handed_on, "doesn't hand on the commit it worked out"),
+        (_build_the_run_commit, "builds something other than the commit its validated job checked"),
         (_publish_without_waiting, "publish job doesn't wait for validated"),
     ],
 )
