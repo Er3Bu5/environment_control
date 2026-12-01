@@ -1,6 +1,7 @@
 """check_frontend_safety.py passes the host as it is and refuses each of these lines added to it."""
 
 import importlib.util
+import shutil
 import sys
 from pathlib import Path
 
@@ -45,8 +46,9 @@ REFUSED = {
 
 
 def _run(tmp_path: Path, monkeypatch, host: str) -> int:
+    # The real frame's source too: the check holds the frame to its own channel, so a tree without it fails anyway.
     src = tmp_path / "frontend" / "src"
-    src.mkdir(parents=True)
+    shutil.copytree(ROOT / "frontend" / "src", src)
     (src / "host.js").write_text(host, encoding="utf-8")
     monkeypatch.setattr(sys, "argv", ["check_frontend_safety.py", str(tmp_path)])
     return check.main()
