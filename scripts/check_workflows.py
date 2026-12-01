@@ -8,6 +8,10 @@ calls validate.yml that way, so nothing caught it.
 It also holds the one way a release goes out with no approval to betas of main. publish.yml publishes through the
 release environment, which waits for the owner, unless its caller asks for the beta environment, which has no reviewer.
 Only beta.yml may ask for that, only for main, and publish.yml must refuse anything but a beta version there.
+
+And it holds what a full release has to get past before it asks for that approval: release.yml checks on every run
+which branch may release which version (main, or patch/<version> for a fix to the stable release), checks on every
+real release that Validate passed on the tree, and builds the very commit it checked.
 Usage: python3 scripts/check_workflows.py [repo_root]
 """
 
@@ -64,6 +68,24 @@ def unapproved_publishing(workflows: Path) -> list[str]:
     return out
 
 
+def unchecked_releases(workflows: Path) -> list[str]:
+    """Problems with what release.yml checks before it publishes: the branch and version, and the tested tree."""
+    jobs = yaml.safe_load((workflows / "release.yml").read_text()).get("jobs") or {}
+    publish, steps = jobs.get("publish") or {}, (jobs.get("validated") or {}).get("steps") or []
+    out = []
+    if "validated" not in str(publish.get("needs", "")):
+        out.append("release.yml's publish job doesn't wait for validated, which checks what it may publish")
+    if (publish.get("with") or {}).get("ref") != "${{ github.sha }}":
+        out.append("release.yml builds something other than the commit its validated job checked")
+    branch = [step for step in steps if "scripts/release_branch.py" in str(step.get("run", ""))]
+    if not branch or any("if" in step for step in branch):
+        out.append("release.yml doesn't check on every run that its branch may release that version")
+    tree = [step for step in steps if "tested-tree-" in str(step.get("run", ""))]
+    if not tree or any(" ".join(str(step.get("if", "")).split()) != "${{ !inputs.dry_run }}" for step in tree):
+        out.append("release.yml doesn't check on every real release that Validate passed on the tree it builds")
+    return out
+
+
 def main() -> int:
     root = Path(sys.argv[1] if len(sys.argv) > 1 else ".").resolve()
     workflows = root / ".github" / "workflows"
@@ -87,6 +109,7 @@ def main() -> int:
                             f"{scope}: {need}, which the caller doesn't grant"
                         )
     problems += unapproved_publishing(workflows)
+    problems += unchecked_releases(workflows)
     for p in problems:
         print(f"FAIL {p}")
     print(f"workflows: {'FAIL' if problems else 'PASS'} ({calls} calls checked)")
