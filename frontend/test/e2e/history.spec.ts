@@ -1,6 +1,6 @@
 /* The real built host and frame, mounted on a page that plays Home Assistant with the mock's fake HA. */
 import { type Frame, type Page, expect, test } from "@playwright/test";
-import { PAGE, app, goTo, openNav, panelFrame, segDivider, serviceCalls, tab } from "./helpers";
+import { PAGE, app, goTo, openNav, panelFrame, segDivider, serviceCalls, tab, askHost } from "./helpers";
 
 test.describe("history", () => {
   /* Garden's three boards given readings, as a real setup maps them: the under-canopy board has no VPD of its own. */
@@ -237,16 +237,7 @@ test.describe("history", () => {
     const frame = await garden(page);
     await expect.poll(async () => (await calls(page)).length).toBeGreaterThan(0);
     const before = (await calls(page)).length;
-    const ask = (body: Record<string, unknown>) =>
-      frame.evaluate(
-        (b) =>
-          new Promise<{ ok: boolean; error?: string }>((resolve) => {
-            const req = 7000 + Math.floor(Math.random() * 1000);
-            window.addEventListener("message", (e) => e.data?.type === "result" && e.data.req === req && resolve(e.data));
-            parent.postMessage({ v: 1, type: "history", req, ...b }, "*");
-          }),
-        body,
-      );
+    const ask = (body: Record<string, unknown>) => askHost(frame, { type: "history", req: 7000 + Math.floor(Math.random() * 1000), ...body });
     expect((await ask({ entities: ["switch.heater_mains"], hours: 24, buckets: 288 })).error).toContain("only for the readings of a sensor");
     expect((await ask({ entities: ["number.environment_left_leaf_temperature_offset"], hours: 24, buckets: 288 })).ok).toBe(false);
     expect((await ask({ entities: ["sensor.gl_t"], hours: 720, buckets: 288 })).error).toContain("isn't a range this panel draws");

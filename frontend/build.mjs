@@ -1,6 +1,6 @@
 /* Builds the panel into the integration: host.js copied exactly as written, and frame.js holding the sandboxed frame's
-   whole page. The frame gets a CSP that allows no network and only its own script, by hash, so a script that wasn't
-   built in can't run. Roboto is inlined because the frame can't fetch anything. */
+   whole page. The frame gets a CSP that lets it fetch and load nothing and run only its own script, by hash, so a script
+   that wasn't built in can't run. Roboto is inlined because the frame can't fetch anything. */
 import { build } from "esbuild";
 import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";

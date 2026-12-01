@@ -3,7 +3,7 @@
    without ever going there. The sample room has Nursery linked to Veg, sharing Veg's lights, fans and more, with an
    environment sensor of its own. */
 import { type Frame, type Page, expect, test } from "@playwright/test";
-import { PAGE, app, dialogFoot, goTo, openNav, panelFrame, tab, zoneMenu } from "./helpers";
+import { PAGE, app, dialogFoot, goTo, openNav, panelFrame, tab, zoneMenu, recordSent } from "./helpers";
 
 type Zone = { id: string; name: string; parent?: string; sensors: Record<string, unknown>[]; bands: Record<string, Record<string, (number | null)[]>>; [k: string]: unknown };
 type Stored = { zones: Zone[]; devices: { id: string; zones: string[] }[] };
@@ -38,10 +38,9 @@ async function load(page: Page, opts: { shareSensor?: boolean; heaterOwn?: boole
     fakeHA.config = cfg;
     fakeHA.knobs.restartMs = 50;
     fakeHA.restart();
-    window.sent = [];
-    window.addEventListener("message", (e) => e.data && typeof e.data.type === "string" && window.sent.push(e.data.type));
   })()`);
   const frame = await panelFrame(page);
+  await recordSent(page);
   await openNav(frame);
   await expect(tab(frame, "Nursery")).toBeVisible();
   return frame;
