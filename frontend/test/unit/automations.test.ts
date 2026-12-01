@@ -35,6 +35,7 @@ import {
   offQuestion,
   openLinks,
   ranWords,
+  rebaseLinks,
   removeRow,
   repeatCard,
   repeatChanges,
@@ -595,16 +596,80 @@ describe("saving links", () => {
     expect(linkIdFor(`automation.${"b".repeat(63)}`)).toMatch(new RegExp(`^e-${"b".repeat(45)}-[0-9a-f]{16}$`));
   });
 
+  const draft = (zoneId: string, links: AutomationLink[], change: (d: ReturnType<typeof openLinks>) => void) => {
+    const d = openLinks(readZones([{ id: zoneId, name: zoneId, automations: links }])[0], null);
+    change(d);
+    return d;
+  };
+
   it("applies to the zone as it's stored when saving, and stores no list for a zone that links nothing", () => {
     const c = copyConfig([{ id: "veg", name: "Veg", automations: had, extra: 1 }, { id: "garden", name: "Garden" }], []);
-    applyLinks(c, "veg", { "automation.four": "failsafe", "automation.new": "alert_night" }, {});
+    applyLinks(c, draft("veg", had, (d) => (d.pick = { "automation.four": "failsafe", "automation.new": "alert_night" })));
     expect(c.zones[0]).toEqual({ id: "veg", name: "Veg", extra: 1, automations: [{ id: "a4", entity: "automation.four", group: "failsafe" }, { id: "e-new", entity: "automation.new", group: "alert_night" }] });
-    applyLinks(c, "veg", {}, {});
+    applyLinks(c, draft("veg", readZones(c.zones)[0].automations, (d) => (d.pick = {})));
     expect("automations" in c.zones[0]).toBe(false);
-    applyLinks(c, "garden", { "automation.x": "control" }, {});
+    applyLinks(c, draft("garden", [], (d) => (d.pick = { "automation.x": "control" })));
     expect(c.zones[1].automations).toEqual([{ id: "e-x", entity: "automation.x", group: "control" }]);
-    applyLinks(c, "gone", { "automation.x": "control" }, {});
+    applyLinks(c, draft("gone", [], (d) => (d.pick = { "automation.x": "control" })));
     expect(c.zones).toHaveLength(2);
+  });
+
+  it("applies only the draft's own changes, so a link another window saved meanwhile stays", () => {
+    const d = draft("veg", had, (x) => {
+      delete x.pick["automation.one"];
+      x.pick["automation.new"] = "control";
+      x.names["automation.four"] = "Four";
+    });
+    /* Saved elsewhere since the page opened: one more link, and custom moved to another group. */
+    const elsewhere = [...had.slice(0, 2), { id: "custom", entity: "automation.custom", group: "failsafe" }, { id: "e-porch", entity: "automation.porch", group: "control", name: "Porch" }];
+    const c = copyConfig([{ id: "veg", name: "Veg", automations: elsewhere }], []);
+    applyLinks(c, d);
+    expect(c.zones[0].automations).toEqual([
+      { id: "a4", entity: "automation.four", group: "failsafe", name: "Four" },
+      { id: "custom", entity: "automation.custom", group: "failsafe" },
+      { id: "e-porch", entity: "automation.porch", group: "control", name: "Porch" },
+      { id: "e-new", entity: "automation.new", group: "control" },
+    ]);
+  });
+});
+
+describe("a Link automations draft when the zone's links change elsewhere", () => {
+  const had: AutomationLink[] = [
+    { id: "a1", entity: "automation.one", group: "alert_day" },
+    { id: "a2", entity: "automation.two", group: "failsafe", name: "Two" },
+  ];
+  const zoneWith = (links: AutomationLink[]) => readZones([{ id: "veg", name: "Veg", automations: links }])[0];
+
+  it("takes in what was saved elsewhere and keeps its own changes, so the review lists only those", () => {
+    const d = openLinks(zoneWith(had), "alert");
+    toggleLink(d, "automation.new");
+    setLinkGroup(d, "automation.one", "alert_night");
+    setLinkName(d, "automation.two", "Second");
+    const now = rebaseLinks(d, [...had, { id: "e-porch", entity: "automation.porch", group: "control", name: "Porch" }]);
+    expect(now.was).toEqual({ "automation.one": "alert_day", "automation.two": "failsafe", "automation.porch": "control" });
+    expect(now.pick).toEqual({ "automation.one": "alert_night", "automation.two": "failsafe", "automation.porch": "control", "automation.new": "control" });
+    expect(now.names).toEqual({ "automation.two": "Second", "automation.porch": "Porch" });
+    expect([now.from, now.zoneId]).toEqual(["alert", "veg"]);
+    expect(linkChanges(now, [], {}).map((c) => [c.label, c.before, c.after])).toEqual([
+      ["automation.one", "Day alerts", "Night alerts"],
+      ["automation.new", "Not linked", "Control"],
+      ["Name", "Two", "Second"],
+    ]);
+  });
+
+  it("lets one unlinked elsewhere go, unless the draft changed its group", () => {
+    const d = openLinks(zoneWith(had), null);
+    setLinkGroup(d, "automation.one", "control");
+    setLinkName(d, "automation.two", "Second");
+    const now = rebaseLinks(d, []);
+    expect(now.pick).toEqual({ "automation.one": "control" });
+    expect(linkChanges(now, [], {}).map((c) => [c.label, c.before, c.after])).toEqual([["automation.one", "Not linked", "Control"]]);
+  });
+
+  it("is left as it is while the zone's links are as it last saw them", () => {
+    const d = openLinks(zoneWith(had), null);
+    toggleLink(d, "automation.new");
+    expect(rebaseLinks(d, had.map((a) => ({ ...a })))).toBe(d);
   });
 });
 
@@ -703,7 +768,10 @@ describe("a link's own name", () => {
       { id: "e-new", entity: "automation.new", group: "alert_day", name: "Fresh" },
     ]);
     const c = copyConfig([{ id: "veg", name: "Veg", automations: had }], []);
-    applyLinks(c, "veg", { "automation.failsafe_tent_lights_recovery": "failsafe" }, { "automation.failsafe_tent_lights_recovery": "Tent lights back on" });
+    const d = openLinks(named, null);
+    d.pick = { "automation.failsafe_tent_lights_recovery": "failsafe" };
+    d.names = { "automation.failsafe_tent_lights_recovery": "Tent lights back on" };
+    applyLinks(c, d);
     expect(c.zones[0].automations).toEqual([{ id: "a1", entity: "automation.failsafe_tent_lights_recovery", group: "failsafe", name: "Tent lights back on" }]);
   });
 });

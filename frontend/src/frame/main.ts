@@ -285,6 +285,7 @@ import {
   linkNote,
   offQuestion,
   openLinks,
+  rebaseLinks,
   removeRow,
   repeatCard,
   repeatChanges,
@@ -891,6 +892,13 @@ export class EcApp extends LitElement {
     if (this.linkw) return this.linkChangeList(this.linkw).length;
     if (this.autos) return this.repeatChangeList().length;
     return 0;
+  }
+
+  /* However the setup changed, from a save here or another window's, Link automations' draft is carried onto it. */
+  protected willUpdate(changed: PropertyValues): void {
+    if (!changed.has("stored")) return;
+    const d = this.linkw, z = d && this.zoneById(d.zoneId);
+    if (d && z) this.linkw = rebaseLinks(d, z.automations);
   }
 
   /* The frame can't raise the browser's leave prompt or stop HA's sidebar, so it tells the host whether leaving now would
@@ -2300,7 +2308,7 @@ export class EcApp extends LitElement {
       note: linkNote(d),
       busy: false,
       error: "",
-      apply: () => this.save((c) => applyLinks(c, d.zoneId, d.pick, d.names)),
+      apply: () => this.save((c) => applyLinks(c, d)),
       /* Applying stays here, so what was linked can be read where it was set (#156). */
       after: () => {
         this.toast(SAID.linksSaved(z.name));

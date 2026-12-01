@@ -1415,6 +1415,8 @@ for (const [w, h] of [[390, 844], [320, 640]]) {
 
 /* Follow-ups from the review of the Automations logic (#121). */
 await phone(390, 844); await reset();
+/* Another device's save, as the panel hears it: HA comes back with it stored, under the next revision as a save makes it. */
+const savedElsewhere = (js) => onHA(`(()=>{fakeHA.knobs.restartMs=50;const c=JSON.parse(fakeHA.disk);${js};c.revision++;fakeHA.disk=JSON.stringify(c);fakeHA.restart()})()`).then(() => sleep(600));
 const rowsIn = (sel) => ev(`[...document.querySelectorAll('#modal ${sel} [data-autorow]')].map(r=>r.dataset.autorow.slice(11))`);
 await openAutosAt("garden", "alert");
 check("Automations: a group's rows go by the name each shows, not the order they were linked in", same(await rowsIn('[data-agroup="alert_day"]'), ["critical_garden_humidity_high_day", "critical_garden_humidity_low_day", "critical_garden_lights_low_day", "critical_garden_temperature_high_day", "critical_garden_temperature_low_day", "critical_garden_vpd_high_day", "critical_garden_vpd_low_day"]), await rowsIn('[data-agroup="alert_day"]'));
@@ -1423,6 +1425,16 @@ check("Automations: a name of the panel's own counts as the row's name for its p
 await openAutosAt("nursery", "failsafe");
 check("Automations: a parent's rows in its linked zone go by name too", same(await rowsIn("[data-fromzone]"), ["failsafe_tent_lights_recovery", "failsafe_veg_fans_auto_on"]), await rowsIn("[data-fromzone]"));
 check("Automations: a run a little ahead of the viewer's clock, just past midnight, ran today", (await ev(`ranWords(new Date(new Date(MOCK_CLOCK).setHours(24,0,30,0)).toISOString())`)) === "today at 00:00", await ev(`ranWords(new Date(new Date(MOCK_CLOCK).setHours(24,0,30,0)).toISOString())`));
+await reset(); await goTab("Setup"); await tap('[data-zmenu="nursery"]'); await tap('#zmenu-nursery [data-linkautos="nursery"]'); await sleep(300);
+await tap('[data-lpick="automation.nursery_heat_mat_off"]');
+await savedElsewhere(`c.zones.find(z=>z.id==="nursery").automations.push({id:"e-porch_light_on",entity:"automation.porch_light_on",group:"control"})`);
+check("Link: a link saved elsewhere while the draft is open shows ticked, and the draft keeps only its own change", (await ev(`document.querySelector('[data-lpick="automation.porch_light_on"]').getAttribute("aria-pressed")`)) === "true" && (await ev(`document.querySelector('[data-lpick="automation.nursery_heat_mat_off"]').getAttribute("aria-pressed")`)) === "false" && (await ev(`document.querySelector("#draft-count").textContent`)) === "1", await ev(`[ui.linkw.pick, ui.linkw.was]`));
+await tap("[data-dreview]");
+const elsewhereReview = await ev(`[...document.querySelectorAll("#review-items .review-row")].map(r=>r.textContent)`);
+check("Link: and the review lists only that change", elsewhereReview.length === 1 && elsewhereReview[0].startsWith("Nursery Heat Mat Off"), elsewhereReview);
+await tap("[data-rapply]"); await sleep(400);
+const nurseryNow = (await diskZone("nursery")).automations.map((a) => a.entity);
+check("Link: applying keeps the link saved elsewhere", nurseryNow.includes("automation.porch_light_on") && !nurseryNow.includes("automation.nursery_heat_mat_off"), nurseryNow);
 
 // ---------- Leaf temperature offset
 } if (runs("leaf")) {

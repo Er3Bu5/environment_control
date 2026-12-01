@@ -595,6 +595,24 @@ test.describe("Link automations", () => {
     await expect.poll(async () => (await calls(page)).map((c) => [c.service, c.data])).toEqual([["turn_off", { entity_id: "automation.critical_nursery_vpd_high_day" }]]);
   });
 
+  test("a link saved elsewhere while the draft is open is taken in, so the review lists only this draft's changes and applying keeps it", async ({ page }) => {
+    const frame = await openLinks(page, "Nursery");
+    await pick(frame, "Nursery Heat Mat Off").locator(".pickrow").click();
+    await expect(draftBar(frame)).toContainText("Nursery · Nursery Heat Mat Off · nothing changes");
+    await restartWith(page, `c.zones.find((z) => z.id === "nursery").automations.push({ id: "e-critical_nursery_vpd_high_day", entity: "automation.critical_nursery_vpd_high_day", group: "alert_day" })`);
+    await expect(pick(frame, "Critical Nursery VPD High Day").locator(".pickrow")).toHaveAttribute("aria-pressed", "true");
+    await expect(pick(frame, "Nursery Heat Mat Off").locator(".pickrow")).toHaveAttribute("aria-pressed", "false");
+    await expect(draftBar(frame)).toContainText("Nursery · Nursery Heat Mat Off · nothing changes");
+    await draftBar(frame).getByRole("button", { name: "Review and apply" }).click();
+    await expect(review(frame).locator(".review-row")).toHaveText(["Nursery Heat Mat OffControl → Not linked"]);
+    await review(frame).getByRole("button", { name: "Apply 1 change" }).click();
+    await expect(toast(frame)).toHaveText("Nursery's automations saved.");
+    const now = (await stored(page)).zones.find((z) => z.id === "nursery")!.automations!.map((a) => a.entity);
+    expect(now).toContain("automation.critical_nursery_vpd_high_day");
+    expect(now).not.toContain("automation.nursery_heat_mat_off");
+    await expect(draftBar(frame)).toHaveCount(0);
+  });
+
   test("Home Assistant's own question comes before a newly linked automation is saved, and saying no saves nothing", async ({ page }) => {
     const frame = await openLinks(page);
     await app(frame).getByRole("searchbox", { name: "Search Home Assistant" }).fill("porch");

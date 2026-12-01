@@ -378,9 +378,11 @@ export interface LinkDraft {
   /* The Automations page's chip it was opened from, to go back to; null when opened from Setup. */
   from: AutoChip | null;
 }
+const groupsByEntity = (links: AutomationLink[]): Record<string, AutomationGroup> => Object.fromEntries(links.map((a) => [a.entity, a.group]));
+const namesByEntity = (links: AutomationLink[]): Record<string, string> => Object.fromEntries(links.flatMap((a) => (a.name ? [[a.entity, a.name]] : [])));
+const sameRecord = (a: Record<string, string>, b: Record<string, string>) => Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((k) => a[k] === b[k]);
 export function openLinks(z: Zone, from: AutoChip | null): LinkDraft {
-  const was = Object.fromEntries(z.automations.map((a) => [a.entity, a.group]));
-  const wasNames = Object.fromEntries(z.automations.flatMap((a) => (a.name ? [[a.entity, a.name]] : [])));
+  const was = groupsByEntity(z.automations), wasNames = namesByEntity(z.automations);
   return { zoneId: z.id, was, pick: { ...was }, wasNames, names: { ...wasNames }, q: "", others: false, from };
 }
 /* Ticked again, one the zone had saved goes back to its own group; a new one starts in the group its name suggests. */
@@ -545,11 +547,33 @@ export function linksToSave(had: AutomationLink[], pick: Record<string, Automati
   return [...kept, ...fresh];
 }
 
-/* Applied to the zone as saved at the moment of saving, so ids come from what's stored, not from when the page opened. */
-export function applyLinks(c: RawConfig, zoneId: string, pick: Record<string, AutomationGroup>, names: Record<string, string>): void {
-  const z = c.zones.find((x) => x.id === zoneId);
+/* The draft holds edits to the zone's links as saved. Another window can save the zone's links while it's open, so
+   they're carried onto what's saved now: anything the draft didn't change is taken in as saved, and its own changes
+   stay. Otherwise applying would undo a link made elsewhere, with the review never listing it. */
+export function rebaseLinks(d: LinkDraft, links: AutomationLink[]): LinkDraft {
+  const was = groupsByEntity(links), wasNames = namesByEntity(links);
+  if (sameRecord(was, d.was) && sameRecord(wasNames, d.wasNames)) return d;
+  const pick = { ...was }, names = { ...wasNames };
+  for (const e of new Set([...Object.keys(d.was), ...Object.keys(d.pick)])) {
+    if (d.pick[e] === d.was[e]) continue;
+    if (d.pick[e] === undefined) delete pick[e];
+    else pick[e] = d.pick[e];
+  }
+  for (const e of new Set([...Object.keys(d.wasNames), ...Object.keys(d.names)])) {
+    if (d.names[e] === d.wasNames[e]) continue;
+    if (d.names[e] === undefined) delete names[e];
+    else names[e] = d.names[e];
+  }
+  return { ...d, was, pick, wasNames, names };
+}
+
+/* Applied to the zone as saved at the moment of saving: the draft's changes and nothing else, so ids come from what's
+   stored and a link another window made in the meantime stays. */
+export function applyLinks(c: RawConfig, d: LinkDraft): void {
+  const z = c.zones.find((x) => x.id === d.zoneId);
   if (!z) return;
-  const links = linksToSave(readLinks(z.automations), pick, names);
+  const had = readLinks(z.automations), now = rebaseLinks(d, had);
+  const links = linksToSave(had, now.pick, now.names);
   if (links.length) z.automations = links;
   else delete z.automations;
 }

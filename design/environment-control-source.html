@@ -2357,13 +2357,25 @@ function linkIdFor(entity) {
   for (let i = 0; i < entity.length; i++) h = ((h ^ BigInt(entity.charCodeAt(i))) * 0x100000001b3n) & 0xffffffffffffffffn;
   return `e-${object.slice(0, 45)}-${h.toString(16).padStart(16, "0")}`;
 }
+/* The draft holds edits to the zone's links as saved. Another window can save the zone's links while it's open, so
+   they're carried onto what's saved now: anything the draft didn't change is taken in as saved, and its own changes
+   stay. Otherwise applying would undo a link made elsewhere, with the review never listing it. */
+function rebasedLinks(lw, links) {
+  const was = Object.fromEntries(links.map((a) => [a.entity, a.group])), wasNames = Object.fromEntries(links.filter((a) => a.name).map((a) => [a.entity, a.name]));
+  const pick = { ...was }, names = { ...wasNames };
+  for (const e of new Set([...Object.keys(lw.was), ...Object.keys(lw.pick)])) if (lw.pick[e] !== lw.was[e]) { if (lw.pick[e] === undefined) delete pick[e]; else pick[e] = lw.pick[e]; }
+  for (const e of new Set([...Object.keys(lw.wasNames), ...Object.keys(lw.names)])) if (lw.names[e] !== lw.wasNames[e]) { if (lw.names[e] === undefined) delete names[e]; else names[e] = lw.names[e]; }
+  return { was, pick, wasNames, names };
+}
+/* Applied to the zone as saved at the moment of saving: the draft's changes and nothing else, so a link another window
+   made in the meantime stays. */
 async function saveLinks(lw, done) {
   lw.sending = true;
   draftSync();
   const r = await saveConfig(() => {
-    const z = zoneById(lw.id), had = z.automations || [];
-    z.automations = Object.entries(lw.pick).map(([entity, group]) => {
-      const old = had.find((a) => a.entity === entity), name = (lw.names[entity] || "").trim().slice(0, 100);
+    const z = zoneById(lw.id), had = z.automations || [], now = rebasedLinks(lw, had);
+    z.automations = Object.entries(now.pick).map(([entity, group]) => {
+      const old = had.find((a) => a.entity === entity), name = (now.names[entity] || "").trim().slice(0, 100);
       return { id: old ? old.id : linkIdFor(entity), entity, group, ...(name ? { name } : {}) };
     });
     return z.name;
@@ -2371,7 +2383,6 @@ async function saveLinks(lw, done) {
   lw.sending = false;
   if (!r.ok) { done([`Not saved. ${r.error}`]); return; }
   toast(`${r.value}'s automations saved.`);
-  lw.was = { ...lw.pick };
   if (ui.linkw === lw) render();
   done([]);
 }
@@ -4906,6 +4917,9 @@ function adoptConfig(c) {
   devices.forEach(deviceFromState);
   sensorsFromStates();
   if (ui.zone && !zoneById(ui.zone)) ui.zone = zones.length ? zones[0].id : null;
+  /* However the setup changed, from a save here or another window's, Link automations' draft is carried onto it. */
+  const lz = ui.linkw && zoneById(ui.linkw.id);
+  if (lz) Object.assign(ui.linkw, rebasedLinks(ui.linkw, lz.automations || []));
 }
 function withConfig(c, change) {
   const held = [zones, devices, room];
