@@ -1,22 +1,13 @@
 /* The real built host and frame, mounted on a page that plays Home Assistant with the mock's fake HA. */
 import { type Frame, type Page, expect, test } from "@playwright/test";
-import { PAGE, hostButton, hostDialogOpen, hostDialogText, panelFrame, serviceCalls } from "./helpers";
+import { PAGE, hostButton, hostDialogOpen, hostDialogText, panelFrame, serviceCalls, askHost, holdsPort } from "./helpers";
 
 test.describe("the automation switch", () => {
   type Answer = { ok: boolean; error?: string };
   type Link = { id: string; entity: string; group: string };
   type Stored = { revision: number; zones: { id: string; automations?: Link[] }[]; devices: unknown[]; room?: { alertRepeat?: string } };
   /* The frame's messages, sent raw: the host answers them the same whether the panel's own screen sent them or not. */
-  const send = (frame: Frame, type: string, body: Record<string, unknown>) =>
-    frame.evaluate(
-      ([t, b]) =>
-        new Promise<Answer>((resolve) => {
-          const req = 7000 + Math.floor(Math.random() * 1000);
-          window.addEventListener("message", (e) => e.data?.type === "result" && e.data.req === req && resolve(e.data));
-          parent.postMessage({ v: 1, type: t, req, ...(b as Record<string, unknown>) }, "*");
-        }),
-      [type, body] as const,
-    );
+  const send = (frame: Frame, type: string, body: Record<string, unknown>) => askHost<Answer>(frame, { type, req: 7000 + Math.floor(Math.random() * 1000), ...body });
   const automation = (frame: Frame, body: Record<string, unknown>) => send(frame, "automation", body);
   const calls = (page: Page) => page.evaluate<{ domain: string; service: string; data: Record<string, unknown> }[]>("fakeHA.calls");
   const stored = (page: Page) => page.evaluate<Stored>("JSON.parse(JSON.stringify(fakeHA.config))");
@@ -90,10 +81,11 @@ test.describe("the automation switch", () => {
     type Seen = { keys: string[]; got?: { state: string; attributes: Record<string, unknown> } };
     /* The listener goes in first and is waited for: the page and the frame are driven separately, so a state changed
        straight after asking for it could otherwise arrive before anything is listening. */
+    await holdsPort(frame);
     await frame.evaluate((entity) => {
       const seen: Seen = { keys: [] };
       (window as unknown as { seen: Seen }).seen = seen;
-      window.addEventListener("message", (e) => {
+      (document.querySelector("ec-app") as unknown as { port: MessagePort }).port.addEventListener("message", (e) => {
         if (e.data?.type !== "states") return;
         seen.keys.push(...Object.keys(e.data.states));
         if (e.data.states[entity]) seen.got = e.data.states[entity];
