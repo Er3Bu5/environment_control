@@ -191,14 +191,22 @@ export function roRow(link: AutomationLink, st: HaState | undefined, now: number
   return { ...autoRow(link, st, undefined, now), locked: false, line: null, ro: true };
 }
 
-/* A linked zone shows every one of its parent's automations for the chip, after its own, read only. The parent link is
-   the only way one zone's automations show in another. */
-export function parentLinks(zones: readonly Zone[], z: Zone, chip: AutoChip): AutomationLink[] {
+/* Rows go by the name they show, as Link automations lists them, rather than the order they happen to be stored in. */
+function byName(links: AutomationLink[], states: Record<string, HaState>): AutomationLink[] {
+  return links
+    .map((link) => ({ link, name: linkName(link, states[link.entity]) }))
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) || a.link.entity.localeCompare(b.link.entity))
+    .map((r) => r.link);
+}
+
+/* A linked zone shows every one of its parent's automations for the chip, after its own, read only, group by group as
+   the parent shows them. The parent link is the only way one zone's automations show in another. */
+export function parentLinks(zones: readonly Zone[], z: Zone, chip: AutoChip, states: Record<string, HaState>): AutomationLink[] {
   const p = parentOf(zones, z);
-  return p ? linksOf(p, chip) : [];
+  return p ? groupsOf(chip).flatMap((g) => byName(p.automations.filter((a) => a.group === g), states)) : [];
 }
 /* Whether the parent has any at all, on any chip: then the asterisk line and the show or hide control are there. */
-export const parentHasAutos = (zones: readonly Zone[], z: Zone): boolean => AUTO_CHIPS.some((c) => parentLinks(zones, z, c).length > 0);
+export const parentHasAutos = (zones: readonly Zone[], z: Zone): boolean => !!parentOf(zones, z)?.automations.length;
 export const fromParentText = (parent: string) => `These belong to Zone: ${parent} and run devices this zone shares. Edit in ${parent}.`;
 export const starText = (parent: string) => `Zone: ${parent} has automations in this group that also run here.`;
 export const showFromText = (parent: string) => `Show automations from Zone: ${parent}`;
@@ -262,7 +270,7 @@ export interface GroupView {
 export function groupViews(z: Zone, chip: AutoChip, states: Record<string, HaState>): GroupView[] {
   return groupsOf(chip)
     .map((group) => {
-      const links = z.automations.filter((a) => a.group === group);
+      const links = byName(z.automations.filter((a) => a.group === group), states);
       return { group, title: GROUP[group].title, count: countWords(countOf(links, states)), links };
     })
     .filter((g) => g.links.length);

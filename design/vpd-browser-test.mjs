@@ -1412,6 +1412,16 @@ for (const [w, h] of [[390, 844], [320, 640]]) {
   check(`Setup ${w}px: the page menu's button is on screen`, await ev(`(()=>{const c=document.querySelector(".navmenu .burger").getBoundingClientRect();return c.left>=0&&c.right<=innerWidth&&c.top>=0})()`));
 }
 
+/* Follow-ups from the review of the Automations logic (#121). */
+await phone(390, 844); await reset();
+const rowsIn = (sel) => ev(`[...document.querySelectorAll('#modal ${sel} [data-autorow]')].map(r=>r.dataset.autorow.slice(11))`);
+await openAutosAt("garden", "alert");
+check("Automations: a group's rows go by the name each shows, not the order they were linked in", same(await rowsIn('[data-agroup="alert_day"]'), ["critical_garden_humidity_high_day", "critical_garden_humidity_low_day", "critical_garden_lights_low_day", "critical_garden_temperature_high_day", "critical_garden_temperature_low_day", "critical_garden_vpd_high_day", "critical_garden_vpd_low_day"]), await rowsIn('[data-agroup="alert_day"]'));
+await openAutosAt("garden", "control");
+check("Automations: a name of the panel's own counts as the row's name for its place", same(await rowsIn('[data-agroup="control"]'), ["garden_lights_off", "garden_lights_on", "garden_red_lights_off", "garden_red_lights_on"]), await rowsIn('[data-agroup="control"]'));
+await openAutosAt("nursery", "failsafe");
+check("Automations: a parent's rows in its linked zone go by name too", same(await rowsIn("[data-fromzone]"), ["failsafe_tent_lights_recovery", "failsafe_veg_fans_auto_on"]), await rowsIn("[data-fromzone]"));
+
 // ---------- Leaf temperature offset
 } if (runs("leaf")) {
 await phone(390, 844); await reset();
@@ -3765,8 +3775,11 @@ check("Linked: the backend refuses a zone linked to itself, a second level, a pa
 /* The parent's automations, read only, on each chip. */
 const fromCard = () => ev(`(()=>{const c=document.querySelector("#modal [data-fromzone]");return c && {head:c.querySelector("h3").textContent,hint:c.querySelector("p").textContent,rows:[...c.querySelectorAll("[data-autorow]")].map(r=>r.dataset.autorow),sw:[...c.querySelectorAll(".sw")].map(b=>[b.getAttribute("aria-disabled"),b.title,b.disabled,b.tabIndex>=0,!!b.dataset.auto]),links:c.querySelectorAll("a,[data-go],[data-zone] button:not(.sw)").length,last:c===[...document.querySelectorAll("#modal section.card")].at(-1)}})()`);
 for (const page of ["alert", "failsafe", "control"]) {
+  /* Veg's order is the one its own dialog shows them in. */
+  await openAutosAt("veg", page);
+  const want = await ev(`[...document.querySelectorAll("#modal [data-agroup] [data-autorow]")].map(r=>r.dataset.autorow)`);
   await openAutosAt("nursery", page);
-  const fc = await fromCard(), want = await ev(`autosOf(zoneById("veg"),"${page}").map(a=>a.entity)`);
+  const fc = await fromCard();
   check(`Linked: Nursery's ${page} chip ends with a From Zone: Veg card holding Veg's, in Veg's order, each switch read only`, !!fc && fc.head === "From Zone: Veg" && fc.hint === "These belong to Zone: Veg and run devices this zone shares. Edit in Veg." && same(fc.rows, want) && want.length > 0 && fc.sw.every((x) => same(x, ["true", "Edit in Zone: Veg", false, true, false])) && fc.links === 0 && fc.last, [fc, want]);
   check(`Linked: and no Link automations in the dialog on ${page}, linked zone or not`, (await ev(`!document.querySelector("#modal [data-linkautos]") && !document.querySelector("#main [data-linkautos]")`)) === true);
   await both(`linked-autos-${page}`);

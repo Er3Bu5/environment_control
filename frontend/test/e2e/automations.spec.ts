@@ -292,6 +292,21 @@ test.describe("a zone's Automations dialog", () => {
     expect(await calls(page)).toEqual([]);
   });
 
+  test("rows in a group go by the name each shows, not the order they were linked in", async ({ page }) => {
+    const frame = await openAutos(page);
+    await expect(card(frame, "Day alerts").locator(".dev-name")).toHaveText([
+      "Critical Garden Humidity High Day",
+      "Critical Garden Humidity Low Day",
+      "Critical Garden Lights Low Day",
+      "Critical Garden Temperature High Day",
+      "Critical Garden Temperature Low Day",
+      "Critical Garden VPD High Day",
+      "Critical Garden VPD Low Day",
+    ]);
+    await chip(frame, "Control").click();
+    await expect(card(frame, "Control").locator(".dev-name")).toHaveText(["Garden Lights Off", "Garden Lights On", "Red lights, evening", "Red lights, morning"]);
+  });
+
   test("a tap anywhere on a row's tile is a tap on its switch, which stays the only control Tab reaches", async ({ page }) => {
     const frame = await openAutos(page);
     const name = "Critical Garden Temperature High Day";

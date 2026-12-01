@@ -284,9 +284,9 @@ describe("counts", () => {
     ]);
   });
 
-  it("makes a card only for a group that links anything, and says when a chip links nothing", () => {
+  it("makes a card only for a group that links anything, its rows by name, and says when a chip links nothing", () => {
     expect(groupViews(garden, "alert", states).map((g) => [g.title, g.count, g.links.map((a) => a.id)])).toEqual([
-      ["Day alerts", "1 of 2 on", ["a1", "a2"]],
+      ["Day alerts", "1 of 2 on", ["a2", "a1"]],
       ["Night alerts", "0 of 1 on", ["a3"]],
     ]);
     expect(groupViews(garden, "control", states)).toEqual([]);

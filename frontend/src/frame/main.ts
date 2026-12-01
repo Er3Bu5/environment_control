@@ -3340,7 +3340,7 @@ export class EcApp extends LitElement {
       chip: a.chip,
       chips: chipViews(z, this.states, this.zones),
       from: p
-        ? { name: p.name, links: parentLinks(this.zones, z, a.chip), starred: parentHasAutos(this.zones, z), hidden: !!a.hideFrom, row: (l) => roRow(l, this.states[l.entity], this.now) }
+        ? { name: p.name, links: parentLinks(this.zones, z, a.chip, this.states), starred: parentHasAutos(this.zones, z), hidden: !!a.hideFrom, row: (l) => roRow(l, this.states[l.entity], this.now) }
         : null,
       onFromToggle: () => (this.autos = this.autos && { ...this.autos, hideFrom: !this.autos.hideFrom }),
       /* The one-button dialog Link automations answers with: it never sends, and never takes you to the parent. */
