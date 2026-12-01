@@ -2,7 +2,7 @@
    own copy of the setup, and hands back only the fields it knows, so the frame can neither name an entity to the backend
    nor receive anything the backend adds later. */
 import { type Frame, type Page, expect, test } from "@playwright/test";
-import { PAGE, panelFrame } from "./helpers";
+import { PAGE, panelFrame, askHost } from "./helpers";
 
 type Answer = { ok: boolean; error?: string; code?: string; activity?: Record<string, unknown> };
 const HOUR = 3600;
@@ -26,14 +26,7 @@ let nextReq = 900;
 /* Posts a raw message from the frame, as a frame that had been taken over could, and resolves to the host's answer. */
 function ask(frame: Frame, msg: Record<string, unknown>): Promise<Answer> {
   const req = nextReq++;
-  return frame.evaluate(
-    ({ msg, req }) =>
-      new Promise<Answer>((resolve) => {
-        window.addEventListener("message", (e) => { if (e.data?.type === "result" && e.data.req === req) resolve(e.data); });
-        parent.postMessage({ v: 1, type: "activity", req, ...msg }, "*");
-      }),
-    { msg, req },
-  );
+  return askHost<Answer>(frame, { type: "activity", req, ...msg });
 }
 
 const now = () => Math.floor(Date.now() / 1000);

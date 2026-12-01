@@ -1,6 +1,6 @@
 /* The real built host and frame, mounted on a page that plays Home Assistant with the mock's fake HA. */
 import { type Frame, type Page, expect, test } from "@playwright/test";
-import { PAGE, app, goTo, panelFrame, serviceCalls } from "./helpers";
+import { PAGE, app, goTo, panelFrame, serviceCalls, askHost } from "./helpers";
 
 test.describe("manual controls", () => {
   const controls = (frame: Frame) => app(frame).locator("#controls");
@@ -14,16 +14,7 @@ test.describe("manual controls", () => {
     await expect(controls(frame)).toBeVisible();
     return frame;
   }
-  const device = (frame: Frame, body: Record<string, unknown>) =>
-    frame.evaluate(
-      (b) =>
-        new Promise<{ ok: boolean; error?: string }>((resolve) => {
-          const req = 9000 + Math.floor(Math.random() * 1000);
-          window.addEventListener("message", (e) => e.data?.type === "result" && e.data.req === req && resolve(e.data));
-          parent.postMessage({ v: 1, type: "device", req, ...b }, "*");
-        }),
-      body,
-    );
+  const device = (frame: Frame, body: Record<string, unknown>) => askHost(frame, { type: "device", req: 9000 + Math.floor(Math.random() * 1000), ...body });
 
   test("groups the zone's devices by what they move, names shared hardware, and holds back a device with no role", async ({ page }) => {
     const frame = await openZone(page);
