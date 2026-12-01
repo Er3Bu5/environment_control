@@ -584,11 +584,15 @@ test.describe("Link automations", () => {
     for (const e of ["automation.critical_nursery_temperature_high_day", "automation.failsafe_nursery_heat_mat_auto_off", "automation.nursery_heat_mat_on"]) expect(id(e, now)).toBe(id(e, was));
     expect(now.find((a) => a.entity === "automation.nursery_heat_mat_on")?.group).toBe("failsafe");
     expect(now.find((a) => a.entity === "automation.nursery_heat_mat_off")).toBeUndefined();
-    expect(now.find((a) => a.entity === "automation.critical_nursery_vpd_high_day")).toEqual({ id: "a8", entity: "automation.critical_nursery_vpd_high_day", group: "alert_device" });
+    expect(now.find((a) => a.entity === "automation.critical_nursery_vpd_high_day")).toEqual({ id: "e-critical_nursery_vpd_high_day", entity: "automation.critical_nursery_vpd_high_day", group: "alert_device" });
     await goTo(frame, "Nursery");
     await zoneMenu(frame, "View automations");
     await chip(frame, "Failsafes").click();
     await expect(card(frame, "Failsafes").locator(".card-head")).toContainText("3 of 3 on");
+    /* The new link's id comes from its automation, and the host switches it by that id. */
+    await chip(frame, "Alerts").click();
+    await sw(frame, "Critical Nursery VPD High Day").click();
+    await expect.poll(async () => (await calls(page)).map((c) => [c.service, c.data])).toEqual([["turn_off", { entity_id: "automation.critical_nursery_vpd_high_day" }]]);
   });
 
   test("Home Assistant's own question comes before a newly linked automation is saved, and saying no saves nothing", async ({ page }) => {

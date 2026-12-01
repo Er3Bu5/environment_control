@@ -522,23 +522,26 @@ export function linkNote(d: LinkDraft): string {
   return `Only Environment Control changes, and Home Assistant keeps running every automation as it is.${fresh ? " Home Assistant asks you before a newly linked one can be switched from here." : ""}`;
 }
 
-/* A link that stays keeps its id, so the frame never names a different automation by an id it used before. A new one
-   gets a fresh a<number> past the highest the zone had, never one it had. */
+/* The host switches a zone's link by its id, looked up in the setup it fetched, while a frame can still hold an older
+   setup. So a new link's id comes from its automation: an id freed by an earlier save only ever comes back naming the
+   same automation. Ids stop at 64 characters and an object id can run to 200, so a long one keeps its start and a hash
+   of the whole. The a<number> ids given before never take this form, so a link that kept one can't clash with it. */
+export function linkIdFor(entity: string): string {
+  const object = entity.slice(entity.indexOf(".") + 1);
+  if (object.length <= 62) return `e-${object}`;
+  let h = 0xcbf29ce484222325n;
+  for (let i = 0; i < entity.length; i++) h = ((h ^ BigInt(entity.charCodeAt(i))) * 0x100000001b3n) & 0xffffffffffffffffn;
+  return `e-${object.slice(0, 45)}-${h.toString(16).padStart(16, "0")}`;
+}
+
+/* A link that stays keeps its id, in its saved place; a new one goes after them. */
 export function linksToSave(had: AutomationLink[], pick: Record<string, AutomationGroup>, names: Record<string, string>): AutomationLink[] {
-  const used = new Set(had.map((a) => a.id));
-  let n = had.reduce((m, a) => Math.max(m, /^a\d+$/.test(a.id) ? Number(a.id.slice(1)) : 0), 0);
   /* The backend refuses an empty name, so one left empty is no name at all rather than "". */
   const named = (entity: string) => (names[entity]?.trim() ? { name: names[entity].trim() } : {});
   const kept = had.filter((a) => pick[a.entity] !== undefined).map((a) => ({ id: a.id, entity: a.entity, group: pick[a.entity], ...named(a.entity) }));
   const fresh = Object.keys(pick)
     .filter((e) => !had.some((a) => a.entity === e))
-    .map((entity) => {
-      let id: string;
-      do id = `a${++n}`;
-      while (used.has(id));
-      used.add(id);
-      return { id, entity, group: pick[entity], ...named(entity) };
-    });
+    .map((entity) => ({ id: linkIdFor(entity), entity, group: pick[entity], ...named(entity) }));
   return [...kept, ...fresh];
 }
 

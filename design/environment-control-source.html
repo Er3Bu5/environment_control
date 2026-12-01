@@ -2346,19 +2346,25 @@ function linkDraft(lw) {
     note: "Only Environment Control changes, and Home Assistant keeps running every automation as it is. Home Assistant asks you before a newly linked one can be switched from here.",
     apply: (done) => saveLinks(lw, done), discard: () => { lw.pick = { ...lw.was }; lw.names = { ...lw.wasNames }; render(); }, back: () => guarded(closeLinkAutos) };
 }
+/* The host switches a zone's link by its id, looked up in the setup it fetched, while a frame can still hold an older
+   setup. So a new link's id comes from its automation: an id freed by an earlier save only ever comes back naming the
+   same automation. Ids stop at 64 characters and an object id can run to 200, so a long one keeps its start and a hash
+   of the whole. The a<number> ids given before never take this form, so a link that kept one can't clash with it. */
+function linkIdFor(entity) {
+  const object = entity.slice(entity.indexOf(".") + 1);
+  if (object.length <= 62) return `e-${object}`;
+  let h = 0xcbf29ce484222325n;
+  for (let i = 0; i < entity.length; i++) h = ((h ^ BigInt(entity.charCodeAt(i))) * 0x100000001b3n) & 0xffffffffffffffffn;
+  return `e-${object.slice(0, 45)}-${h.toString(16).padStart(16, "0")}`;
+}
 async function saveLinks(lw, done) {
   lw.sending = true;
   draftSync();
   const r = await saveConfig(() => {
-    const z = zoneById(lw.id), had = z.automations || [], used = new Set(had.map((a) => a.id));
-    let n = had.reduce((m, a) => Math.max(m, Number(String(a.id).replace(/^a/, "")) || 0), 0);
+    const z = zoneById(lw.id), had = z.automations || [];
     z.automations = Object.entries(lw.pick).map(([entity, group]) => {
       const old = had.find((a) => a.entity === entity), name = (lw.names[entity] || "").trim().slice(0, 100);
-      if (old) return { id: old.id, entity, group, ...(name ? { name } : {}) };
-      let id;
-      do id = `a${++n}`; while (used.has(id));
-      used.add(id);
-      return { id, entity, group, ...(name ? { name } : {}) };
+      return { id: old ? old.id : linkIdFor(entity), entity, group, ...(name ? { name } : {}) };
     });
     return z.name;
   });
