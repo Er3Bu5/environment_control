@@ -307,6 +307,19 @@ test.describe("a zone's Automations dialog", () => {
     await expect(card(frame, "Control").locator(".dev-name")).toHaveText(["Garden Lights Off", "Garden Lights On", "Red lights, evening", "Red lights, morning"]);
   });
 
+  test("a Not sent line goes once the automation is unlinked, so linking it again starts clean", async ({ page }) => {
+    const frame = await openAutos(page);
+    await page.evaluate("fakeHA.callService = async () => { throw new Error('Home Assistant is busy') }");
+    await chip(frame, "Control").click();
+    await sw(frame, "Garden Lights On").click();
+    await expect(row(frame, "Garden Lights On").getByRole("status")).toHaveText("Not sent. Home Assistant is busy");
+    await restartWith(page, `const g = c.zones.find((z) => z.id === "garden"); g.automations = g.automations.filter((a) => a.entity !== "automation.garden_lights_on")`);
+    await expect(sw(frame, "Garden Lights On")).toHaveCount(0);
+    await restartWith(page, `c.zones.find((z) => z.id === "garden").automations.push({ id: "e-garden_lights_on", entity: "automation.garden_lights_on", group: "control" })`);
+    await expect(sw(frame, "Garden Lights On")).toHaveCount(1);
+    await expect(row(frame, "Garden Lights On").getByRole("status")).toHaveCount(0);
+  });
+
   test("a tap anywhere on a row's tile is a tap on its switch, which stays the only control Tab reaches", async ({ page }) => {
     const frame = await openAutos(page);
     const name = "Critical Garden Temperature High Day";

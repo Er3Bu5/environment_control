@@ -267,6 +267,7 @@ import {
   autoRow,
   autoSend,
   autoState,
+  autosLinked,
   autosReported,
   chipViews,
   autoName,
@@ -894,11 +895,14 @@ export class EcApp extends LitElement {
     return 0;
   }
 
-  /* However the setup changed, from a save here or another window's, Link automations' draft is carried onto it. */
+  /* However the setup changed, from a save here or another window's, Link automations' draft is carried onto it and a
+     switch's line goes with its link. */
   protected willUpdate(changed: PropertyValues): void {
     if (!changed.has("stored")) return;
     const d = this.linkw, z = d && this.zoneById(d.zoneId);
     if (d && z) this.linkw = rebaseLinks(d, z.automations);
+    const ctl = autosLinked(this.autoCtl, this.zones);
+    if (ctl) this.autoCtl = ctl;
   }
 
   /* The frame can't raise the browser's leave prompt or stop HA's sidebar, so it tells the host whether leaving now would

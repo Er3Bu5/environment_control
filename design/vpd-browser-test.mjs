@@ -1425,6 +1425,15 @@ check("Automations: a name of the panel's own counts as the row's name for its p
 await openAutosAt("nursery", "failsafe");
 check("Automations: a parent's rows in its linked zone go by name too", same(await rowsIn("[data-fromzone]"), ["failsafe_tent_lights_recovery", "failsafe_veg_fans_auto_on"]), await rowsIn("[data-fromzone]"));
 check("Automations: a run a little ahead of the viewer's clock, just past midnight, ran today", (await ev(`ranWords(new Date(new Date(MOCK_CLOCK).setHours(24,0,30,0)).toISOString())`)) === "today at 00:00", await ev(`ranWords(new Date(new Date(MOCK_CLOCK).setHours(24,0,30,0)).toISOString())`));
+await openAutosAt("garden", "control");
+await onHA(`fakeHA.callService = async () => { throw new Error("Home Assistant is busy") }`);
+await tap('[data-autorow="automation.garden_lights_on"] .sw'); await sleep(200);
+check("Automations: a refused switch says Not sent", ((await autoRowOf("automation.garden_lights_on")) || {}).status === "Not sent. Home Assistant is busy", await autoRowOf("automation.garden_lights_on"));
+await onHA(`delete fakeHA.callService`);
+await savedElsewhere(`const g=c.zones.find(z=>z.id==="garden");g.automations=g.automations.filter(a=>a.entity!=="automation.garden_lights_on")`);
+await savedElsewhere(`c.zones.find(z=>z.id==="garden").automations.push({id:"e-garden_lights_on",entity:"automation.garden_lights_on",group:"control"})`);
+await openAutosAt("garden", "control");
+check("Automations: unlinked and linked again, the row doesn't bring back its Not sent", ((await autoRowOf("automation.garden_lights_on")) || {}).status === "", await autoRowOf("automation.garden_lights_on"));
 await reset(); await goTab("Setup"); await tap('[data-zmenu="nursery"]'); await tap('#zmenu-nursery [data-linkautos="nursery"]'); await sleep(300);
 await tap('[data-lpick="automation.nursery_heat_mat_off"]');
 await savedElsewhere(`c.zones.find(z=>z.id==="nursery").automations.push({id:"e-porch_light_on",entity:"automation.porch_light_on",group:"control"})`);

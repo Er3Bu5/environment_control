@@ -156,6 +156,17 @@ export function autosReported(ctl: Record<string, AutoCtl>, states: Record<strin
   return next;
 }
 
+/* A switch's line belongs to the link it was tapped on, so it goes once no zone links the automation: unlinked and
+   linked again, the row doesn't bring back a Not sent from before. */
+export function autosLinked(ctl: Record<string, AutoCtl>, zones: readonly Zone[]): Record<string, AutoCtl> | null {
+  const linked = new Set(zones.flatMap((z) => z.automations.map((a) => a.entity)));
+  const gone = Object.keys(ctl).filter((e) => !linked.has(e));
+  if (!gone.length) return null;
+  const next = { ...ctl };
+  for (const e of gone) delete next[e];
+  return next;
+}
+
 export interface AutoLine {
   text: string;
   tone: "" | "crit";

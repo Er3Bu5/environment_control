@@ -15,6 +15,7 @@ import {
   autoRow,
   autoSend,
   autoState,
+  autosLinked,
   autosReported,
   chipViews,
   countOf,
@@ -257,6 +258,16 @@ describe("a switch after a tap", () => {
     expect(autosReported(ctl, { "automation.a": st("off") }, ["automation.a"])).toBeNull();
     expect(autosReported(ctl, now, ["automation.a"])).toEqual({ "automation.b": autoSend(true) });
     expect(Object.keys(ctl)).toEqual(["automation.a", "automation.b"]);
+  });
+});
+
+describe("a switch's line once its link goes", () => {
+  it("goes with the last zone that links the automation, so linking it again starts clean", () => {
+    const ctl = { "automation.tent_lights_on": { status: "error" as const, error: "Busy" }, "automation.gone": { status: "sending" as const, want: "on" as const } };
+    expect(autosLinked(ctl, zones)).toEqual({ "automation.tent_lights_on": { status: "error", error: "Busy" } });
+    const kept = { "automation.tent_lights_on": ctl["automation.tent_lights_on"] };
+    expect(autosLinked(kept, zones)).toBeNull();
+    expect(autosLinked(kept, [])).toEqual({});
   });
 });
 

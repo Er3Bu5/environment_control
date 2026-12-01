@@ -4917,9 +4917,12 @@ function adoptConfig(c) {
   devices.forEach(deviceFromState);
   sensorsFromStates();
   if (ui.zone && !zoneById(ui.zone)) ui.zone = zones.length ? zones[0].id : null;
-  /* However the setup changed, from a save here or another window's, Link automations' draft is carried onto it. */
+  /* However the setup changed, from a save here or another window's, Link automations' draft is carried onto it, and a
+     switch's line goes once no zone links its automation, so linking it again doesn't bring back a Not sent. */
   const lz = ui.linkw && zoneById(ui.linkw.id);
   if (lz) Object.assign(ui.linkw, rebasedLinks(ui.linkw, lz.automations || []));
+  const linked = new Set(zones.flatMap((z) => (z.automations || []).map((a) => a.entity)));
+  for (const e of Object.keys(autoCtl)) if (!linked.has(e)) { clearTimeout(autoCtl[e].timer); delete autoCtl[e]; }
 }
 function withConfig(c, change) {
   const held = [zones, devices, room];
