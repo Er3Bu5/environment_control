@@ -83,13 +83,22 @@ for (const [e, st] of Object.entries(fakeHA.states)) {
   CATALOG.entities.push({ entity_id: e, name: a.friendly_name || e, domain, device_class: null, unit: a.unit_of_measurement || null, state: st.state, category: null, area: null, integration: domain, family: "Helper",
     ...(domain === "input_number" ? { min: a.min, max: a.max, step: a.step } : { has_date: a.has_date, has_time: a.has_time }) });
 }
-/* HA's entity registry says which device each entity is on. A sensor's id is its device id, and each board's offset
-   number sits on that board, so the host's same-device check has the registry it reads in HA. The catalog's environment
-   board holds an offset too, for zones set up from scratch. */
-for (const z of fakeHA.config.zones) for (const s of z.sensors || []) if (s.leafEntity) fakeHA.registry.entities[s.leafEntity] = { ...fakeHA.registry.entities[s.leafEntity], device_id: s.id };
-for (const d of CATALOG.devices) for (const e of d.entities) if (e.domain === "number") {
-  fakeHA.registry.entities[e.entity_id] = { entity_id: e.entity_id, platform: "esphome", area_id: null, device_id: d.id };
-  fakeHA.states[e.entity_id] = { entity_id: e.entity_id, state: e.state, attributes: { friendly_name: e.name, min: e.min, max: e.max, step: e.step, unit_of_measurement: e.unit }, context: { user_id: null, parent_id: null }, last_updated: new Date().toISOString() };
+/* HA's entity registry says which device each entity is on, and its device registry names each device. A sensor's id is
+   its device id, and each board's offset number sits on that board, so the host's same-device check has the registry it
+   reads in HA. The catalog's environment board holds an offset too, for zones set up from scratch, on the device its
+   readings are on. */
+for (const z of fakeHA.config.zones) for (const s of z.sensors || []) if (s.leafEntity) {
+  fakeHA.registry.entities[s.leafEntity] = { ...fakeHA.registry.entities[s.leafEntity], device_id: s.id };
+  fakeHA.registry.devices[s.id] = { id: s.id, name: s.name, area_id: null };
+}
+for (const d of CATALOG.devices) {
+  fakeHA.registry.devices[d.id] = { id: d.id, name: d.name, area_id: null };
+  for (const e of d.entities) {
+    if (e.domain === "sensor") fakeHA.registry.entities[e.entity_id] = { entity_id: e.entity_id, platform: d.integration, area_id: null, device_id: d.id };
+    if (e.domain !== "number") continue;
+    fakeHA.registry.entities[e.entity_id] = { entity_id: e.entity_id, platform: "esphome", area_id: null, device_id: d.id };
+    fakeHA.states[e.entity_id] = { entity_id: e.entity_id, state: e.state, attributes: { friendly_name: e.name, min: e.min, max: e.max, step: e.step, unit_of_measurement: e.unit }, context: { user_id: null, parent_id: null }, last_updated: new Date().toISOString() };
+  }
 }
 /* The backend's history, made up: each reading holds its live value with a little spread, its first row at the start
    of the range. A test can replace historyFor to draw something exact, or set historyDown. */
