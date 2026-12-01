@@ -3,6 +3,8 @@ name: Release
 # Run by hand from the Actions tab, on the web or the GitHub app. A dry run builds the zip and keeps it as a workflow
 # artifact; a real run attests it and publishes a GitHub release, which is what Home Assistant's Marketplace
 # offers as an update. Betas normally come from the Beta workflow after each merge, so this is mostly for full releases.
+# Run on main, or on a patch/<version> branch for a fix to the stable release while main holds work that isn't ready:
+# the README's "Fixing a released version" has the steps.
 on:
   workflow_dispatch:
     inputs:
@@ -27,8 +29,8 @@ concurrency:
 
 jobs:
   # The suites already ran on this content in its pull request, and Validate's last job recorded it by its git tree
-  # hash. A real release checks that record rather than running them again; the release environment accepts main
-  # only, so the commit is one that arrived through a pull request.
+  # hash. A real release checks that record rather than running them again. The release environment accepts main and
+  # patch/* only, and both take changes only through a pull request, so the commit is one that arrived through one.
   validated:
     name: Validated
     runs-on: ubuntu-24.04
@@ -36,6 +38,25 @@ jobs:
       actions: read
       contents: read
     steps:
+      # The tags and their history, to tell whether a patch branch starts from the stable release's tag.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check this branch may release this version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ inputs.version }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          rules=""
+          if [[ "$GITHUB_REF" == refs/heads/patch/* ]]; then
+            rules=$(gh api "repos/$GH_REPO/rules/branches/${GITHUB_REF#refs/heads/}" --jq '[.[].type] | join(",")')
+          fi
+          python3 scripts/release_branch.py "$VERSION" "$GITHUB_REF" "$GITHUB_SHA" "$DRY_RUN" "$rules" > "$RUNNER_TEMP/branch" \
+            || { echo "::error::$(cat "$RUNNER_TEMP/branch")"; exit 1; }
+          cat "$RUNNER_TEMP/branch" >> "$GITHUB_STEP_SUMMARY"
       - name: Check this content passed Validate
         if: ${{ !inputs.dry_run }}
         env:
@@ -48,7 +69,7 @@ jobs:
           # Only a run on this repository's own branches counts: a fork's pull request runs a workflow it can edit.
           found=$(gh api "repos/$GH_REPO/actions/artifacts?name=tested-tree-$tree&per_page=100" \
             --jq "[.artifacts[] | select(.expired | not) | select(.workflow_run.head_repository_id == $REPO_ID)] | length")
-          [ "$found" -gt 0 ] || { echo "::error::Validate hasn't passed on this content (tree $tree). Run Validate on main by hand, then Release again."; exit 1; }
+          [ "$found" -gt 0 ] || { echo "::error::Validate hasn't passed on this content (tree $tree). Run Validate by hand on this branch, then Release again."; exit 1; }
 
   publish:
     name: Build and publish
