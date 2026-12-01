@@ -41,6 +41,7 @@ import {
   repeatCard,
   repeatChanges,
   repeatHelperOptions,
+  repeatKept,
   repeatLimits,
   repeatNote,
   repeatProblem,
@@ -367,6 +368,18 @@ describe("the alert repeat", () => {
     expect(repeatChanges(room, live, undefined)).toEqual([]);
     expect(repeatChanges(room, live, "")).toHaveLength(1);
     expect(repeatChanges(room, { "input_number.alert_repeat_window": st("15", {}) }, "20")).toEqual([{ label: "Alert repeat window", before: "15", after: "20" }]);
+  });
+
+  it("lets go of a box typed to the helper's own value once the helper moves, so it isn't later a change", () => {
+    const moved = { "input_number.alert_repeat_window": st("30", helper.attributes) };
+    expect(repeatKept(room, live, moved, "15")).toBeUndefined();
+    expect(repeatKept(room, live, moved, "15.0")).toBeUndefined();
+    expect(repeatKept(room, live, moved, "20")).toBe("20");
+    expect(repeatKept(room, live, { ...live }, "15")).toBe("15");
+    expect(repeatKept(room, live, moved, undefined)).toBeUndefined();
+    /* Nothing to measure it against while HA didn't have the helper, so what was typed stays. */
+    expect(repeatKept(room, {}, moved, "15")).toBe("15");
+    expect(repeatKept({}, live, moved, "15")).toBe("15");
   });
 
   it("has nothing to apply while HA doesn't have the helper or none is linked", () => {

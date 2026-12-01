@@ -291,6 +291,7 @@ import {
   repeatCard,
   repeatChanges,
   repeatHelperOptions,
+  repeatKept,
   repeatNote,
   repeatRefused,
   repeatStuck,
@@ -683,6 +684,8 @@ export class EcApp extends LitElement {
       }
       const helpers = m.type === "init" ? null : limitEntities(this.stored?.zones ?? []);
       const helperMoved = !helpers || Object.keys(m.states).some((e) => helpers.has(e) && numberOf(this.states[e]) !== numberOf(next[e]));
+      const repeat = this.autos ? repeatKept(this.room, this.states, next, this.autos.repeat) : undefined;
+      if (this.autos && repeat !== this.autos.repeat) this.autos = { ...this.autos, repeat };
       [this.states, this.now] = [next, Date.now()];
       if (helperMoved) this.keepLimitsInOrder();
     }

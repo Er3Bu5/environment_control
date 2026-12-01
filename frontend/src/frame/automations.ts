@@ -349,6 +349,13 @@ export function repeatChanges(room: Room | undefined, states: Record<string, HaS
   const unit = unitOf(st);
   return [{ label: "Alert repeat window", before: `${st.state}${unit}`, after: `${t}${unit}` }];
 }
+/* A box typed to the helper's own value is no change, and stays none when the helper then moves: it follows the helper
+   again, rather than holding the old value up as a change nobody made. */
+export function repeatKept(room: Room | undefined, before: Record<string, HaState>, after: Record<string, HaState>, typed: string | undefined): string | undefined {
+  const entity = room?.alertRepeat, was = entity ? before[entity] : undefined;
+  if (typed === undefined || !usable(was) || after[entity!]?.state === was.state) return typed;
+  return repeatChanges(room, before, typed).length ? typed : undefined;
+}
 export const repeatValue = (typed: string) => Number(typed.trim());
 export const repeatNote = (entity: string) =>
   `This changes every alert in Home Assistant, not just this zone's. On your helper, ${entity}. Every alert follows it straight away.`;

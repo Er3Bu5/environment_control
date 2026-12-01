@@ -1444,6 +1444,16 @@ check("Link: and the review lists only that change", elsewhereReview.length === 
 await tap("[data-rapply]"); await sleep(400);
 const nurseryNow = (await diskZone("nursery")).automations.map((a) => a.entity);
 check("Link: applying keeps the link saved elsewhere", nurseryNow.includes("automation.porch_light_on") && !nurseryNow.includes("automation.nursery_heat_mat_off"), nurseryNow);
+await reset(); await openAutosAt("garden", "alert");
+const helperNow = Number(await ev(`haStates[room.alertRepeat].state`));
+const typeRepeatBox = (v) => ev(`(()=>{const i=document.querySelector("#repeat-in");i.value="${v}";i.dispatchEvent(new Event("input",{bubbles:true}))})()`).then(() => sleep(20));
+const repeatNow = () => ev(`({box:document.querySelector("#repeat-in").value,draft:ui.autos.repeat===undefined?null:ui.autos.repeat,review:!document.querySelector("[data-ureview]").hidden})`);
+await typeRepeatBox(helperNow + 5); await typeRepeatBox(helperNow);
+await onHA(`fakeHA.setState(fakeHA.config.room.alertRepeat,"${helperNow + 15}",{})`); await sleep(120);
+check("Repeat: a box typed back to the helper's value follows the helper when it moves, with nothing to review", same(await repeatNow(), { box: String(helperNow + 15), draft: null, review: false }), await repeatNow());
+await typeRepeatBox(helperNow + 20);
+await onHA(`fakeHA.setState(fakeHA.config.room.alertRepeat,"${helperNow + 30}",{})`); await sleep(120);
+check("Repeat: one that differs stays the draft when the helper moves", same(await repeatNow(), { box: String(helperNow + 20), draft: String(helperNow + 20), review: true }), await repeatNow());
 
 // ---------- Leaf temperature offset
 } if (runs("leaf")) {

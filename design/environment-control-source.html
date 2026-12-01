@@ -1634,7 +1634,9 @@ function untilState(check, ms) {
   });
 }
 function statesChanged(states) {
+  const helper = room.alertRepeat, helperWas = helper && haStates[helper];
   Object.assign(haStates, states);
+  repeatFollows(helperWas);
   sensorsFromStates();
   for (const w of [...stateWaiters]) if (w.check()) { clearTimeout(w.timer); stateWaiters.delete(w); w.resolve(true); }
   for (const d of devices) {
@@ -2242,6 +2244,14 @@ function repeatCard() {
   const a = st.attributes || {}, v = ui.autos.repeat === undefined ? st.state : ui.autos.repeat, bad = repeatProblem(v, a);
   return `<section class="card" id="alert-repeat"><h2>Alert repeat window</h2><p class="small muted">${REPEAT_ABOUT}</p><p class="small muted">While an alert stays breached, it buzzes your phone at most once every this many minutes, and 0 buzzes on every update. One helper sets it for every alert in Home Assistant, irrigation and power included.</p>
     <label class="field" for="repeat-in">Minutes between buzzes<input id="repeat-in" type="number" inputmode="numeric" min="${esc(a.min)}" max="${esc(a.max)}" step="${esc(a.step)}" value="${esc(v)}" aria-invalid="${!!bad}" aria-describedby="repeat-bad"></label><p class="small crit-text" id="repeat-bad"${bad ? "" : " hidden"}>${esc(bad)}</p><p class="small muted">On your helper, ${esc(e)}.</p></section>`;
+}
+/* The box follows the helper while it holds no change. One typed to the helper's own value is no change, so when the
+   helper moves it follows too, rather than holding the old value up as a change nobody made. */
+function repeatFollows(was) {
+  const au = ui.autos, e = room.alertRepeat, now = e && haStates[e], box = $("#repeat-in");
+  if (!au || !was || !now || now.state === was.state) return;
+  if (au.repeat !== undefined && String(au.repeat).trim() !== "" && Number(au.repeat) === Number(was.state)) { au.repeat = undefined; draftSync(); }
+  if (au.repeat === undefined && box) box.value = now.state;
 }
 function repeatDraft(au) {
   const e = room.alertRepeat, st = e && haStates[e];

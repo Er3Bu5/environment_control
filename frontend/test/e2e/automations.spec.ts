@@ -442,6 +442,22 @@ test.describe("the alert repeat", () => {
     await expect.poll(() => leaveAsks(page)).toBe(false);
   });
 
+  test("a box typed back to the helper's value follows the helper when it moves, leaving nothing to review", async ({ page }) => {
+    const frame = await openAutos(page);
+    await typeRepeat(frame, "20");
+    await typeRepeat(frame, "15");
+    await expect(reviewChange(frame)).toBeHidden();
+    await setState(page, "input_number.alert_repeat_window", "30");
+    await expect(repeatBox(frame)).toHaveValue("30");
+    await expect(reviewChange(frame)).toBeHidden();
+    await expect.poll(() => leaveAsks(page)).toBe(false);
+    /* One that differs is still the person's draft when the helper moves. */
+    await typeRepeat(frame, "45");
+    await setState(page, "input_number.alert_repeat_window", "60");
+    await expect(repeatBox(frame)).toHaveValue("45");
+    await expect(reviewChange(frame)).toBeVisible();
+  });
+
   test("its review says it changes every alert, and applying waits for the helper to report the value", async ({ page }) => {
     const frame = await openAutos(page);
     await typeRepeat(frame, "20");
