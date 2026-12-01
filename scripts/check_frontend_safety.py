@@ -7,6 +7,9 @@
   subscriptions, the raw socket) and the browser's network calls appear nowhere in it.
 - The host writes no HTML from strings: its dialogs live in HA's own page, which has no CSP and holds the login.
 - The host accepts exactly the frame messages listed below, so each new path into the host is added on purpose.
+- The host posts to the frame's window once, the init that hands over their channel, and everything else on that
+  channel; it watches the frame's loads, so a page that replaces the built one is stopped. The frame says only its ready
+  on the host's window, and everything else on the channel.
 - The frame's source has no network, no eval and no service calls; the built frame carries the no-network CSP.
 Usage: python3 scripts/check_frontend_safety.py [repo_root]
 """
@@ -98,6 +101,9 @@ FRAME_BANNED = {
     "localStorage": r"\blocalStorage\b",
     "document.cookie": r"\bdocument\.cookie\b",
     "window.open": r"\bwindow\.open\s*\(",
+    "a navigation of its own page": r"\blocation\s*=(?!=)|\blocation\.(href|assign|replace)\b",
+    "http-equiv": r"http-equiv",
+    "RTCPeerConnection": r"\bRTCPeerConnection\b",
 }
 CSP = "default-src 'none'; script-src 'sha256-"
 
@@ -141,11 +147,20 @@ def main() -> int:
     accepts = set(re.findall(r'm\.type === "([a-z_]+)"', host))
     if accepts != HOST_ACCEPTS:
         problems.append(f"host.js: accepts frame messages {sorted(accepts)}, the allowlist is {sorted(HOST_ACCEPTS)}")
+    posts = re.findall(r"([\w.]+)\.postMessage\((.*)\);", host)
+    hands_over = len(posts) == 2 and re.search(r',\s*"\*",\s*\[\s*\w+\.port2\s*\]$', posts[1][1])
+    if [p[0] for p in posts] != ["this.port", "this.frame.contentWindow"] or not hands_over:
+        problems.append(
+            "host.js: posts to the frame's window once, init with the channel's other end, and otherwise on the channel"
+        )
+    if not re.search(r'this\.frame\.addEventListener\(\s*"load"', host):
+        problems.append("host.js: the host must watch the frame's loads, to stop a page that replaced the built one")
     sites = len(re.findall(r"\bcallService\b", host))
     if sites != HOST_CALL_SERVICE_SITES:
         problems.append(f"host.js: {sites} callService sites, the write table allows {HOST_CALL_SERVICE_SITES}")
     problems += [f"host.js: {p}" for p in host_reaches_ha(host)]
 
+    window_posts = []
     for f in sorted(src.rglob("*")):
         if f.suffix not in (".js", ".ts", ".mjs") or f.name == "host.js" or f.name.endswith(".d.ts"):
             continue
@@ -153,6 +168,12 @@ def main() -> int:
         for name, rx in FRAME_BANNED.items():
             if re.search(rx, text):
                 problems.append(f"{f.relative_to(root)}: the frame must not use {name}")
+        for receiver, args in re.findall(r"([\w.]+)\.postMessage\((.*)\);", text):
+            if receiver != "this.port":
+                window_posts.append((f.relative_to(root), receiver, args))
+    said = [(receiver, args.startswith('{ v: 1, type: "ready" }')) for _, receiver, args in window_posts]
+    if said != [("parent", True)]:
+        problems.append(f"frame: says only its ready on the host's window, the rest on the channel: {window_posts}")
 
     shipped = list(src.rglob("*.js")) + list(src.rglob("*.ts"))
     built = root / "custom_components" / "environment_control" / "frontend"
