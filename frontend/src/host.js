@@ -6,7 +6,8 @@
    Anything the frame sends that isn't on the allowlist is dropped.
 
    It saves Setup to the integration's own storage through the backend, and asks you first, in a dialog it draws itself,
-   before a save makes any device controllable, links a helper or links an automation. It is the only code that calls a
+   before a save makes any device controllable, links a helper, links an automation or links a number as a sensor's leaf
+   offset. It is the only code that calls a
    service, and only for its fixed write table: a mapped device on or off, its brightness, mode or target humidity; a
    sensor's leaf temperature offset; a zone's linked helper, or the room's; a zone's linked automation on or off. Each
    is checked here against the setup this element fetched itself and
@@ -138,6 +139,10 @@ const SETTINGS = ["day", "night", "morning", "daylight", "evening", "light.dayMi
 const linkAt = (z, name) => name.split(".").reduce((o, key) => (o && typeof o === "object" ? o[key] : undefined), z.helpers || {});
 /** @param {any} z */
 const helperLinks = (z) => SETTINGS.map((n) => linkAt(z, n)).filter((e) => typeof e === "string" && HELPER.test(e));
+/* The numbers the setup links as sensors' leaf temperature offsets, where in use: each is what a calibration writes. */
+/** @param {any} config @returns {string[]} */
+const offsetLinks = (config) => ((config && config.zones) || []).flatMap((/** @type {any} */ z) => (z && Array.isArray(z.sensors) ? z.sensors : []))
+  .filter((/** @type {any} */ x) => x && typeof x.leafEntity === "string" && !x.leafUnused).map((/** @type {any} */ x) => x.leafEntity);
 /* HA's own theme colours, read from this element where HA's theme lands, each the first of its names that holds a plain
    colour. Anything else, such as a url() or a value carrying a semicolon, is left behind and the frame keeps its own. */
 /** @type {Record<string, string[]>} */
@@ -184,7 +189,7 @@ const DIALOG_CSS = `dialog{max-width:min(560px,calc(100vw - 32px));max-height:ca
   button.leave{color:#D32F2F;border-color:#D32F2F}dialog.dark button.leave{color:#EF9A9A;border-color:#EF9A9A}button:disabled{opacity:.45;cursor:default}`;
 
 /* Something a save would let the panel move, switch or set, which a person is asked about first. */
-/** @typedef {{entity: string, zones: string[], helper?: boolean, automation?: boolean, failsafe?: boolean, room?: boolean}} Asked */
+/** @typedef {{entity: string, zones: string[], helper?: boolean, automation?: boolean, failsafe?: boolean, room?: boolean, offset?: boolean}} Asked */
 
 class EnvironmentControlPanel extends HTMLElement {
   constructor() {
@@ -686,9 +691,10 @@ class EnvironmentControlPanel extends HTMLElement {
     this.forward();
   }
   /* The calibration write: a sensor's leaf temperature offset, on its own board. The frame names a sensor and a value,
-     never an entity. The entity is the one the stored setup links that sensor to, which the backend only accepts as a °C
-     number on the sensor's own device; that is checked again here against HA's registry, since a link stored by an
-     earlier release wasn't checked when it was saved. The value has to sit inside the entity's own limits and step. A
+     never an entity. The entity is the one the stored setup links that sensor to, which a person allowed here and the
+     backend only accepts as a °C number on the device the sensor's readings are on. That it's in °C and on the sensor's
+     device is checked again here against HA's registry, since a link stored by an earlier release wasn't checked when
+     it was saved. The value has to sit inside the entity's own limits and step. A
      yes here means HA accepted the call, not that the board took it: the frame waits for the board to report it. */
   /** @param {any} m */
   async calibrate(m) {
@@ -717,8 +723,9 @@ class EnvironmentControlPanel extends HTMLElement {
     }
     this.reply(m.req, true);
   }
-  /* Entities this save would make controllable, helpers it would link, or automations it would let the panel switch,
-     that aren't now. Removing one, or changing only its role or group, adds nothing. */
+  /* Entities this save would make controllable, helpers it would link, automations it would let the panel switch, or
+     numbers it would let a calibration write, that aren't now. Removing one, or changing only its role or group, adds
+     nothing. */
   /** @param {any} config @returns {string | Asked[]} */
   newlyControlled(config) {
     if (!Array.isArray(config.devices) || !Array.isArray(config.zones)) return "That isn't a setup this panel can save.";
@@ -741,6 +748,19 @@ class EnvironmentControlPanel extends HTMLElement {
       const had = out.find((x) => x.entity === a.entity);
       if (had) { if (!had.zones.includes(z.id)) had.zones.push(z.id); continue; }
       out.push({ entity: a.entity, zones: [z.id], automation: true, failsafe: a.group === "failsafe" });
+    }
+    /* A sensor's offset link decides which number a calibration writes, and the setup names the sensor, so the number is
+       asked about by its own name and device the first time any sensor links it. */
+    const offsets = new Set(offsetLinks(this.config));
+    for (const z of config.zones) for (const x of z && typeof z === "object" && Array.isArray(z.sensors) ? z.sensors : []) {
+      if (!x || typeof x.leafEntity !== "string" || x.leafUnused) continue;
+      const e = x.leafEntity;
+      if (!NUMBER.test(e)) return "That isn't a leaf temperature offset this panel can set.";
+      if (offsets.has(e)) continue;
+      if (!this._hass.states[e]) return `Home Assistant has no ${e}.`;
+      const had = out.find((o) => o.entity === e);
+      if (had) { if (!had.zones.includes(z.id)) had.zones.push(z.id); continue; }
+      out.push({ entity: e, zones: [z.id], offset: true });
     }
     const stored = roomHelper(this.config), linked = new Set([...this.config.zones.flatMap(helperLinks), ...(stored ? [stored] : [])]);
     for (const z of config.zones) for (const e of z && typeof z === "object" ? helperLinks(z) : []) {
@@ -768,13 +788,17 @@ class EnvironmentControlPanel extends HTMLElement {
     /** @type {string[]} */
     const zones = item.zones.map((id) => (config.zones.find((/** @type {any} */ z) => z && z.id === id) || {}).name).filter((n) => typeof n === "string");
     const domain = item.entity.split(".")[0], a = st.attributes || {};
-    const can = item.room ? "Its value can be changed. Every alert's repeat rate comes from it." : item.helper ? "Its value can be changed."
+    /* An offset is named with the device HA has its number on, so a number on any other device shows for what it is. */
+    const device = item.offset ? (this._hass.devices || {})[reg.device_id] : null, deviceName = device && (device.name_by_user || device.name);
+    const range = Number.isFinite(a.min) && Number.isFinite(a.max) ? `Its value can be set between ${a.min} and ${a.max}${a.unit_of_measurement ? ` ${a.unit_of_measurement}` : ""}.` : "Its value can be set.";
+    const can = item.offset ? `A leaf temperature offset. ${range}` : item.room ? "Its value can be changed. Every alert's repeat rate comes from it." : item.helper ? "Its value can be changed."
       : item.automation ? "Can be switched on and off. While it's off, Home Assistant doesn't run it." : domain === "light" && !(a.supported_color_modes || []).some((/** @type {string} */ c) => c !== "onoff") ? CAN.switch : CAN[domain];
     /* Zone names are the user's own and can be a single letter, so each is named as an area or zone, and every line ends in
        a full stop, so a short name never reads as text cut off. */
     /* An automation rarely has an area, so none is flagged for that. One linked as a failsafe is said to be one, since
        switching it off stops it protecting hardware. That group is the panel's word; the entity and its name are HA's. */
-    const flag = item.automation ? (item.failsafe ? "Linked as a failsafe. Once allowed, the panel can switch it off." : "") : item.helper ? "" : !area ? "Has no area in Home Assistant." : zones.some((z) => z.toLowerCase() === area.toLowerCase()) ? "" : `In the ${area} area in Home Assistant, not in the ${zones.join(" or ")} area${zones.length > 1 ? "s" : ""}.`;
+    const flag = item.offset ? (deviceName ? `On the ${deviceName} device in Home Assistant.` : device ? "On a device with no name in Home Assistant." : "Isn't on a device in Home Assistant.")
+      : item.automation ? (item.failsafe ? "Linked as a failsafe. Once allowed, the panel can switch it off." : "") : item.helper ? "" : !area ? "Has no area in Home Assistant." : zones.some((z) => z.toLowerCase() === area.toLowerCase()) ? "" : `In the ${area} area in Home Assistant, not in the ${zones.join(" or ")} area${zones.length > 1 ? "s" : ""}.`;
     const facts = [reg.platform, area].filter(Boolean).map(String).join(", ");
     return { name: String(a.friendly_name || item.entity), facts: facts ? `${facts}.` : "", can, flag, zones };
   }
@@ -797,21 +821,22 @@ class EnvironmentControlPanel extends HTMLElement {
         if (r.flag) li.append(make("strong", r.flag));
         return li;
       };
-      /* Devices move hardware, and an automation switched off stops doing its job, so both are always listed. Helpers
-         fold away under a count. */
-      const devices = rows.filter((r) => !r.it.helper && !r.it.automation), autos = rows.filter((r) => r.it.automation), helpers = rows.filter((r) => r.it.helper), list = make("ul");
+      /* Devices move hardware, an automation switched off stops doing its job, and an offset is written to whatever
+         number it names, so all three are always listed. Helpers fold away under a count. */
+      const devices = rows.filter((r) => !r.it.helper && !r.it.automation && !r.it.offset), autos = rows.filter((r) => r.it.automation), offsets = rows.filter((r) => r.it.offset), helpers = rows.filter((r) => r.it.helper), list = make("ul");
       devices.forEach((r) => list.append(item(r)));
       autos.forEach((r) => list.append(item(r)));
+      offsets.forEach((r) => list.append(item(r)));
       const fold = make("details"), hlist = make("ul");
       fold.append(make("summary", `${helpers.length} helper${helpers.length > 1 ? "s" : ""}: values can be changed.`), hlist);
       helpers.forEach((r) => hlist.append(item(r)));
       /** @param {number} n @param {string} word */
       const count = (n, word) => (n ? `${n} ${word}${n > 1 ? "s" : ""}` : "");
-      const parts = [count(devices.length, "device"), count(autos.length, "automation"), count(helpers.length, "helper")].filter(Boolean);
+      const parts = [count(devices.length, "device"), count(autos.length, "automation"), count(offsets.length, "leaf offset"), count(helpers.length, "helper")].filter(Boolean);
       const cancel = make("button", "Cancel"), allow = /** @type {HTMLButtonElement} */ (make("button", `Allow ${parts.length > 2 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : parts.join(" and ")}`, "allow"));
       cancel.dataset.host = "cancel"; allow.dataset.host = "allow";
       const row = make("div", undefined, "row"); row.append(cancel, allow);
-      dlg.append(style, title, sub, ...(devices.length || autos.length ? [list] : []), ...(helpers.length ? [fold] : []), row);
+      dlg.append(style, title, sub, ...(devices.length || autos.length || offsets.length ? [list] : []), ...(helpers.length ? [fold] : []), row);
       /** @type {ReturnType<typeof setTimeout> | undefined} */
       let timer;
       const arm = () => { allow.disabled = true; clearTimeout(timer); timer = setTimeout(() => { allow.disabled = false; }, ARM_MS); };

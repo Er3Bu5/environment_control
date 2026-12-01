@@ -1,6 +1,6 @@
 /* The real built host and frame, mounted on a page that plays Home Assistant with the mock's fake HA. */
 import { type Frame, type Page, expect, test } from "@playwright/test";
-import { PAGE, app, goTo, leaveAsks, panelFrame, serviceCalls, zoneHeading } from "./helpers";
+import { PAGE, app, goTo, hostButton, hostDialogOpen, hostDialogText, leaveAsks, panelFrame, serviceCalls, zoneHeading } from "./helpers";
 
 test.describe("the calibration write", () => {
   const LEFT = "number.environment_left_leaf_temperature_offset";
@@ -237,6 +237,12 @@ test.describe("sensor calibration", () => {
     await bar(frame).getByRole("button", { name: "Review and apply" }).click();
     await expect(dialog(frame)).toContainText("Not said yet → On the board, Leaf offset");
     await dialog(frame).getByRole("button", { name: "Apply 1 change" }).click();
+    /* The link decides which number a calibration writes, so the host asks first. */
+    await expect.poll(() => hostDialogOpen(page)).toBe(true);
+    expect(await hostDialogText(page)).toContain("number.environment_board_leaf_offset");
+    await page.waitForTimeout(1100);
+    const allow = await hostButton(page, "allow");
+    await page.mouse.click(allow!.x, allow!.y);
     await expect(dialog(frame)).toHaveCount(0);
     expect(await serviceCalls(page)).toBe(0);
     const tent = (await stored(page)).zones.find((z) => z.name === "Flower tent") as { setup: Record<string, string>; sensors: { leafEntity?: string }[] };
