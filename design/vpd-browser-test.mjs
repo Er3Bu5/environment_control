@@ -1421,6 +1421,7 @@ await openAutosAt("garden", "control");
 check("Automations: a name of the panel's own counts as the row's name for its place", same(await rowsIn('[data-agroup="control"]'), ["garden_lights_off", "garden_lights_on", "garden_red_lights_off", "garden_red_lights_on"]), await rowsIn('[data-agroup="control"]'));
 await openAutosAt("nursery", "failsafe");
 check("Automations: a parent's rows in its linked zone go by name too", same(await rowsIn("[data-fromzone]"), ["failsafe_tent_lights_recovery", "failsafe_veg_fans_auto_on"]), await rowsIn("[data-fromzone]"));
+check("Automations: a run a little ahead of the viewer's clock, just past midnight, ran today", (await ev(`ranWords(new Date(new Date(MOCK_CLOCK).setHours(24,0,30,0)).toISOString())`)) === "today at 00:00", await ev(`ranWords(new Date(new Date(MOCK_CLOCK).setHours(24,0,30,0)).toISOString())`));
 
 // ---------- Leaf temperature offset
 } if (runs("leaf")) {

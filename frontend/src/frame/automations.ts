@@ -82,7 +82,8 @@ export function ranWords(iso: string, now: number): string {
   const t = Date.parse(iso);
   if (!Number.isFinite(t)) return "";
   const d = new Date(t), at = `${two(d.getHours())}:${two(d.getMinutes())}`;
-  const days = Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(t).setHours(0, 0, 0, 0)) / 864e5);
+  /* HA's clock can run a little ahead of the viewer's, so a run still to come by this clock ran today, not on a date. */
+  const days = Math.max(0, Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(t).setHours(0, 0, 0, 0)) / 864e5));
   if (days === 0) return `today at ${at}`;
   if (days === 1) return `yesterday at ${at}`;
   const year = d.getFullYear() === new Date(now).getFullYear() ? "" : ` ${d.getFullYear()}`;

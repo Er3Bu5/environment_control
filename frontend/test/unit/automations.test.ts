@@ -152,6 +152,12 @@ describe("when an automation last ran", () => {
     expect(ranWords("soon", now)).toBe("");
   });
 
+  it("calls a run a little ahead of the viewer's clock today, even just past midnight or the new year", () => {
+    expect(ranWords("2026-11-18T00:00:20+13:00", Date.parse("2026-11-17T23:59:50+13:00"))).toBe("today at 00:00");
+    expect(ranWords("2027-01-01T00:00:05+13:00", Date.parse("2026-12-31T23:59:58+13:00"))).toBe("today at 00:00");
+    expect(ranWords("2026-11-17T13:31:00+13:00", now)).toBe("today at 13:31");
+  });
+
   it("still calls the day before a daylight saving change yesterday", () => {
     expect(ranWords("2026-09-27T01:00:00+12:00", Date.parse("2026-09-28T01:00:00+13:00"))).toBe("yesterday at 01:00");
     expect(ranWords("2026-04-05T01:00:00+13:00", Date.parse("2026-04-06T01:00:00+12:00"))).toBe("yesterday at 01:00");
