@@ -84,6 +84,33 @@ python3 scripts/check_marketplace.py && .venv/bin/python scripts/check_workflows
 
 The design mock and its browser suite live in [`design/`](design/README.md).
 
+### Fixing a released version
+
+When the stable release needs a fix while `main` holds work that isn't ready, the fix goes out as the next patch from
+a short-lived branch made from the stable release's tag. In these steps the stable release is 1.0.0 and the fix is
+1.0.1.
+
+1. Make the branch from the tag, named after the version it will release:
+   `git fetch origin --tags && git branch patch/1.0.1 v1.0.0 && git push origin patch/1.0.1`.
+2. Put the fix on a branch of its own made from it (`git switch -c fix/<what> origin/patch/1.0.1`), with nothing but
+   the fix, and open a pull request whose base is `patch/1.0.1`. Validate runs on it as on any pull request and
+   records the tree it passed on. Merge it with a merge commit once the checks pass.
+3. Run Release from the Actions tab with **Use workflow from** set to `patch/1.0.1` and the version `1.0.1`, as a dry
+   run first. Before it asks for approval in the `release` environment, it checks that 1.0.1 is the next patch after
+   the newest full release and is the version the branch is named after, that the branch starts from that release's
+   tag, that the branch is protected the way `main` is, and that Validate passed on its tree.
+4. Make the same fix on `dev`: `git switch -c fix/<what>-dev origin/dev`, `git cherry-pick -x <the fix's commit>`,
+   and a pull request into `dev` as usual. It reaches `main` and the betas the usual way. Nothing checks that it did,
+   so a full release from `main` without it would undo the fix.
+5. Delete `patch/1.0.1` once 1.0.1 is out; its tag keeps the commit. The next fix starts from `v1.0.1` as
+   `patch/1.0.2`.
+
+The Beta workflow never builds a `patch/` branch. It numbers the next beta of `main` after the new release (1.0.2b1)
+and makes it at its next scheduled run; until then a beta install is offered 1.0.1 too, without `main`'s newer work.
+
+This needs two settings, made once: the `release` environment accepts `patch/*` as well as `main`, and a ruleset holds
+`patch/*` to what `main`'s does (pull requests only, the five checks, no force pushes) without restricting deletion.
+
 ## License
 
 Copyright (C) 2026 Er3Bu5. Licensed under the [GNU Affero General Public License v3.0 only](LICENSE).
