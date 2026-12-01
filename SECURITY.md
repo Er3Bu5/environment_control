@@ -45,17 +45,19 @@ Please give the fix a chance to ship before you publish the details.
 
 The security model:
 
-- The panel's UI runs in a sandboxed frame with its own origin and no network. It can't read your login, Home
-  Assistant's page or your browser's storage, and can't send anything anywhere.
+- The panel's UI runs in a sandboxed frame with its own origin. It can't read your login, Home Assistant's page or
+  your browser's storage, and its content security policy stops it fetching or loading anything. It reaches the host
+  only over a private channel. A browser gives a page no way to rule out every outbound channel, so the limit of
+  what a compromised frame could leak is what it is shown: the setup and the states of mapped entities.
 - Only a small host element talks to Home Assistant. It treats everything from the frame as untrusted, accepts a
   fixed list of messages and checks every write itself.
 - The backend checks every command again, serves admins only, and never calls a service, sets a state or reaches
   the network.
 - Releases are built by CI from a tagged commit and carry a build attestation.
 
-A way around any of these is in scope: for example the frame reaching the network or your login, the frame getting
-the host to write something outside its list or limits, a non-admin using the panel or its commands, or an entity's
-name or state running as script in the panel.
+A way around any of these is in scope: for example the frame reaching your login, Home Assistant's page, or
+anything it isn't shown, the frame getting the host to write something outside its list or limits, a non-admin
+using the panel or its commands, or an entity's name or state running as script in the panel.
 
 Out of scope: a Home Assistant admin doing what an admin can already do in Home Assistant, problems in your own
 automations, and problems in Home Assistant itself, the Marketplace, HACS or ESPHome, which belong with those
