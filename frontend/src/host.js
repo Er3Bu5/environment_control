@@ -1,9 +1,10 @@
 // @ts-check
 /* The panel element Home Assistant mounts, and the only code that holds your login. The whole UI runs in a sandboxed
-   frame with its own origin and no network, and this element is its only way out: it hands the frame the stored setup,
-   the states of mapped entities with allowlisted attributes, HA's theme colours, each checked to be a plain colour, and,
-   when Setup asks, the backend's catalog of what HA has, which carries no identifiers, addresses or serials.
-   Anything the frame sends that isn't on the allowlist is dropped.
+   frame with its own origin, whose policy lets it fetch and load nothing, and this element is its only way to Home
+   Assistant. It talks only to the page it built, over a channel that page alone holds, and removes the frame if that
+   page is replaced. It hands the frame the stored setup, the states of mapped entities with allowlisted attributes, HA's
+   theme colours, each checked to be a plain colour, and, when Setup asks, the backend's catalog of what HA has, which
+   carries no identifiers, addresses or serials. Anything the frame sends that isn't on the allowlist is dropped.
 
    It saves Setup to the integration's own storage through the backend, and asks you first, in a dialog it draws itself,
    before a save makes any device controllable, links a helper or links an automation. It is the only code that calls a
@@ -129,6 +130,7 @@ const MAX_CONFIG_BYTES = 512 * 1024;
 const CONFLICT = "Setup was saved from somewhere else since this was opened. Reopen the panel to see it.";
 /* Allow stays off this long after the dialog appears or comes back into view, so a tap aimed at something else can't land on it. */
 const ARM_MS = 1000;
+const STOPPED = "Environment Control stopped the panel because its page was replaced after it opened. Reload to open it again.";
 /** @type {Record<string, string>} */
 const CAN = { switch: "Can be switched on and off.", fan: "Can be switched on and off.", light: "Can be switched on and off and dimmed.", humidifier: "Can be switched on and off, and its mode and target humidity set." };
 /* The settings a zone can link to a helper. */
@@ -198,7 +200,14 @@ class EnvironmentControlPanel extends HTMLElement {
     this.config = null;
     /** @type {HTMLIFrameElement | null} */
     this.frame = null;
+    /** @type {MessagePort | null} */
+    this.port = null;
     this.ready = false;
+    this.stopped = false;
+    /* A sandboxed page can always load another page into its own frame, and no sandbox flag or policy prevents it. The
+       page that replaced it has none of the built page's policy, so the first load is the only one this element serves. */
+    this.loads = 0;
+    this.onLoad = () => { if (++this.loads > 1) this.stop(); };
     this.draftOpen = false;
     this.passing = false;
     /** @type {string | null} */
@@ -226,6 +235,7 @@ class EnvironmentControlPanel extends HTMLElement {
       if (this.ready) this.post({ type: "back" });
     };
     this.onMessage = this.onMessage.bind(this);
+    this.onPort = this.onPort.bind(this);
     /* The frame has no allow-modals, so it can't ask before the page closes. It says whether a draft is open, and this
        raises the browser's own leave prompt instead. The worst a compromised frame can do with that is ask needlessly. */
     /** @param {BeforeUnloadEvent} e */
@@ -337,6 +347,7 @@ class EnvironmentControlPanel extends HTMLElement {
   get narrow() { return this._narrow; }
   disconnectedCallback() {
     window.removeEventListener("message", this.onMessage);
+    if (this.port) { this.port.close(); this.port = null; }
     window.removeEventListener("beforeunload", this.onUnload);
     window.removeEventListener("popstate", this.onPop);
     window.removeEventListener("click", this.onClick, true);
@@ -371,6 +382,7 @@ class EnvironmentControlPanel extends HTMLElement {
     window.addEventListener("click", this.onClick, true);
     if (navigation()) navigation().addEventListener("navigate", this.onNavigate);
     this.shadow.append(style, this.frame);
+    this.frame.addEventListener("load", this.onLoad);
   }
 
   mapped() {
@@ -437,17 +449,43 @@ class EnvironmentControlPanel extends HTMLElement {
     return t;
   }
   /** @param {Record<string, unknown>} msg */
-  post(msg) { if (this.frame && this.frame.contentWindow) this.frame.contentWindow.postMessage({ v: 1, ...msg }, "*"); }
+  post(msg) { if (this.port) this.port.postMessage({ v: 1, ...msg }); }
 
   init() {
+    if (!this.frame || !this.frame.contentWindow) return;
+    const channel = new MessageChannel();
+    this.port = channel.port1;
+    this.port.onmessage = this.onPort;
     /** @type {Record<string, unknown>} */
     const states = {};
     for (const e of this.mapped()) { states[e] = this.pick(this._hass.states[e], e); this.forwarded[e] = JSON.stringify(states[e]); }
-    this.post({ type: "init", ...this.stored(), states, theme: this.sendTheme(true), narrow: this._narrow });
+    /* The only message sent to the frame's window. Whatever page is in the frame when it lands, nothing more reaches any
+       page but the one holding the channel's other end. */
+    this.frame.contentWindow.postMessage({ v: 1, type: "init", ...this.stored(), states, theme: this.sendTheme(true), narrow: this._narrow }, "*", [channel.port2]);
     this.ready = true;
+  }
+  /* The frame now holds a page this element didn't build, so nothing more goes to it or comes from it. A dialog it asked
+     for closes unanswered, so a request it made can't go through. */
+  stop() {
+    if (this.stopped) return;
+    this.stopped = true;
+    this.ready = false;
+    this.draftOpen = false;
+    if (this.port) { this.port.close(); this.port = null; }
+    window.removeEventListener("message", this.onMessage);
+    for (const d of this.shadow.querySelectorAll("dialog")) d.dispatchEvent(new Event("cancel", { cancelable: true }));
+    if (this.frame) this.frame.removeEventListener("load", this.onLoad);
+    this.frame = null;
+    this.shadow.textContent = "";
+    const note = make("p", STOPPED), reload = make("button", "Reload");
+    note.setAttribute("role", "alert");
+    reload.dataset.host = "reload";
+    reload.addEventListener("click", () => location.reload());
+    this.shadow.append(make("style", ":host{display:block;padding:24px 16px;font:15px/1.45 Roboto,system-ui,sans-serif}p{margin:0 0 12px}button{font:inherit;font-size:14px;min-height:40px;padding:0 16px;border-radius:20px;border:1px solid rgba(128,128,128,.5);background:none;color:inherit;cursor:pointer}"), note, reload);
   }
   stored() { return { revision: this.config.revision, zones: this.config.zones, devices: this.config.devices, room: this.config.room || {} }; }
   async reload() {
+    if (this.stopped) return;
     if (!this.frame) { this.start(); return; }
     try { this.config = await this._hass.connection.sendMessagePromise({ type: "environment_control/config" }); } catch { return; }
     if (this.ready) { this.post({ type: "config", ...this.stored() }); this.forward(); }
@@ -464,14 +502,22 @@ class EnvironmentControlPanel extends HTMLElement {
     this.sendTheme();
   }
 
+  /* The frame's window is heard for one thing, the built page's ready. Once the channel is handed over, the built page
+     says everything on it, so a message on the window comes from a page that took its place, or from the built page
+     misbehaving, and either way the frame is stopped. */
   /** @param {MessageEvent} e */
   onMessage(e) {
     if (!this.frame || e.source !== this.frame.contentWindow) return;
     const m = e.data;
     if (!m || typeof m !== "object" || m.v !== 1 || typeof m.type !== "string") return;
-    /* A frame that has just loaded holds no draft. */
-    if (m.type === "ready") { this.draftOpen = false; this.init(); }
-    else if (m.type === "draft") { if (typeof m.open === "boolean") this.draftOpen = m.open; }
+    if (this.port) this.stop();
+    else if (m.type === "ready") this.init();
+  }
+  /** @param {MessageEvent} e */
+  onPort(e) {
+    const m = e.data;
+    if (!m || typeof m !== "object" || m.v !== 1 || typeof m.type !== "string") return;
+    if (m.type === "draft") { if (typeof m.open === "boolean") this.draftOpen = m.open; }
     else if (m.type === "nav") { if (typeof m.back === "boolean") this.armBack(m.back); }
     else if (m.type === "appearance") this.setAppearance(m);
     else if (m.type === "catalog") this.catalog(m);

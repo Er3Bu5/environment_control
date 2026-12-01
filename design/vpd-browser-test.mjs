@@ -577,7 +577,7 @@ check("Controls: the host refuses an unknown device, a value out of range, a mod
 await evp(`ask("device",{id:"heater",action:"turn_on",entity_id:"switch.plug_7",service:"switch.turn_off"})`);
 check("Controls: an entity or service named by the frame is ignored", same((await haCalls()).at(-1), ["switch.turn_on", "switch.heater_mains", null]), (await haCalls()).at(-1));
 await sleep(REPORT);
-await evp(`(parent.postMessage({v:1,type:"call_service",domain:"switch",service:"turn_on",service_data:{entity_id:"switch.plug_7"}},"*"),new Promise(r=>setTimeout(r,200)))`);
+await evp(`(bridge.port.postMessage({v:1,type:"call_service",domain:"switch",service:"turn_on",service_data:{entity_id:"switch.plug_7"}}),new Promise(r=>setTimeout(r,200)))`);
 check("Controls: a message type the host doesn't know is dropped", (await haCalls()).at(-1)[1] === "switch.heater_mains" && (await onHA(`fakeHA.states["switch.plug_7"].state`)) === "off");
 await tap('[data-devrow="heater"] .sw'); await sleep(REPORT);
 
@@ -1027,7 +1027,7 @@ check("Zone menu: closing Targets hands focus back to the menu's button", (await
 check("Activity: the zone page has no Activity card", (await ev(`[...document.querySelectorAll("#main h2")].some(h=>h.textContent==="Activity") || !!document.querySelector("#main .act, #main [data-activity]")`)) === false);
 /* The fake's entries are fixed NZ times, so the dialog is read in NZ time wherever the suite runs. */
 await send("Emulation.setTimezoneOverride", { timezoneId: "Pacific/Auckland" });
-await onHA(`fakeHA.knobs.activityMs=400;fakeHA.activityCalls=[];window.actAsked=[];if(!window.actHooked){window.actHooked=true;addEventListener("message",(e)=>{if(e.data&&e.data.type==="activity")window.actAsked.push(e.data)})}`);
+await onHA(`fakeHA.knobs.activityMs=400;fakeHA.activityCalls=[];window.actAsked=[];if(!window.actHooked){window.actHooked=true;const P=customElements.get("environment-control-panel").prototype,f=P.activity;P.activity=function(m){window.actAsked.push(m);return f.call(this,m)}}`);
 }
 const openAct = async (zone = "garden") => { await tap(MORE); await tap(`#zmenu--more [data-viewactivity="${zone}"]`); };
 const actIdle = async () => { for (let n = 0; n < 40 && (await ev(`!!document.querySelector("#act-body .act-loading")`)); n++) await sleep(100); };
@@ -2980,7 +2980,7 @@ await phone(390, 844); await ev(`ui.range=24;ui.metric="vpd";render();document.q
    28.5 to 28 at 09:30, its day Low 23 to 24 at 11:00, its day target was gone from 10:00 to 15:30 yesterday, and Low and
    High are known only from 31 Oct 08:00. The chart's now is 14:20, chart minutes count from today's midnight. */
 {
-await onHA(`fakeHA.historyCalls=[];window.histAsked=[];if(!window.histHooked){window.histHooked=true;addEventListener("message",(e)=>{if(e.data&&e.data.type==="history")window.histAsked.push(e.data)})}`);
+await onHA(`fakeHA.historyCalls=[];window.histAsked=[];if(!window.histHooked){window.histHooked=true;const P=customElements.get("environment-control-panel").prototype,f=P.history;P.history=function(m){window.histAsked.push(m);return f.call(this,m)}}`);
 await ev(`window.forgetLimits&&forgetLimits();ui.metric="temperature";ui.range=24;render()`); await sleep(250);
 /* The band's or line's outline as points, the first subpath's top edge for a band (to the plot's right end), every subpath for a line. */
 const edge = (band, all) => ev(`(()=>{const p=document.querySelector('#chart path[data-band="${band}"]');if(!p)return null;const c=chartNow,right=c.L+c.PW,subs=[];let x=0,y=0,cur=null;
@@ -4288,7 +4288,7 @@ await openDetails();
 check("Leaving: a letter typed into a zone's name makes closing the page ask first", (await leaveAsks()) === true);
 await cClick('[data-wiz="back"]'); await sleep(40); await cClick("[data-gdiscard]"); await sleep(60);
 check("Leaving: once that's discarded, it doesn't ask", (await leaveAsks()) === false && (await ev(`ui.wiz`)) === null);
-await evp(`parent.postMessage({v:1,type:"draft",open:"yes"},"*")`); await sleep(40);
+await evp(`bridge.port.postMessage({v:1,type:"draft",open:"yes"})`); await sleep(40);
 check("Leaving: a draft message that isn't true or false is dropped", (await leaveAsks()) === false);
 await openDetails(); await onHA(`reopenPanel()`); await refindFrame();
 check("Leaving: a reopened panel holds no draft, so it doesn't ask", (await leaveAsks()) === false);
@@ -4324,6 +4324,42 @@ await sideClick("/lovelace");
 check("Leaving: with nothing unsaved, the sidebar changes page without asking", (await haRoute()) === "/lovelace" && (await hostDialog()).open === false);
 await sideClick("/environment-control"); await refindFrame();
 
+}
+if (runs("channel")) {
+// ---------- The host talks to the page it built, over a channel only that page holds. A frame that loads another page, or
+// anything said on the frame's window once the channel is handed over, stops the panel.
+const childFrames = async () => ((await rawSend("Page.getFrameTree")).result.frameTree.childFrames || []).length;
+const hostText = async () => {
+  const doc = await rawSend("DOM.getDocument", { depth: -1, pierce: true }), out = [];
+  const walk = (n, inside) => {
+    if (n.nodeName === "IFRAME" || n.nodeName === "STYLE") return;
+    if (inside && n.nodeType === 3 && n.nodeValue.trim()) out.push(n.nodeValue.trim());
+    for (const c of n.children || []) walk(c, inside);
+    for (const c of n.shadowRoots || []) walk(c, inside || n.nodeName === "ENVIRONMENT-CONTROL-PANEL");
+  };
+  walk(doc.result.root, false);
+  return out.join(" ");
+};
+const STOPPED = "Environment Control stopped the panel because its page was replaced after it opened. Reload to open it again. Reload";
+const stoppedNow = async () => { for (let n = 0; n < 30 && (await childFrames()) > 0; n++) await sleep(100); return { frames: await childFrames(), text: await hostText() }; };
+const reopen = async () => { await onHA(`reopenPanel()`); await refindFrame(); };
+/* A request the host carries out for the built page: it writes the zone's linked night time. */
+const SETTING = `{v:1,type:"setting",req:1,zone:"garden",name:"night",value:"19:30"}`;
+let before = (await haCalls()).length;
+await evp(`(setTimeout(()=>{location.href="data:text/html,"+encodeURIComponent('<script>parent.postMessage({v:1,type:"ready"},"*");parent.postMessage(${SETTING},"*")<'+'/script>')},0),1)`);
+let seen = await stoppedNow();
+check("Channel: a page loaded in the frame in place of the built one gets nothing done for it, and the panel stops with a note", seen.frames === 0 && seen.text === STOPPED && (await haCalls()).length === before, seen);
+await reopen();
+const heard = await evp(`new Promise((resolve)=>{const heard=[];addEventListener("message",(e)=>heard.push("window "+(e.data&&e.data.type)));bridge.port.addEventListener("message",(e)=>heard.push("channel "+(e.data&&e.data.type)));parent.postMessage({v:1,type:"ready"},"*");setTimeout(()=>resolve(heard),400)})`).catch(() => []);
+seen = await stoppedNow();
+check("Channel: the built page saying ready again gets no second init, and the panel stops", heard.length === 0 && seen.frames === 0 && seen.text === STOPPED, { heard, seen });
+await reopen();
+before = (await haCalls()).length;
+await evp(`(parent.postMessage(${SETTING},"*"),1)`);
+seen = await stoppedNow(); await sleep(300);
+check("Channel: a request on the frame's window once the channel is handed over isn't carried out, and the panel stops", seen.frames === 0 && seen.text === STOPPED && (await haCalls()).length === before, seen);
+await reopen();
+check("Channel: a reopened panel talks to its new page over a new channel", (await evp(`ask("appearance",{value:"ha"}).then((r)=>r.ok)`)) === true);
 }
 check("no script errors", exceptions.length === 0, exceptions);
 
