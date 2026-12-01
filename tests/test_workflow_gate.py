@@ -1,0 +1,111 @@
+"""check_workflows.py passes the workflows as they are and refuses each of these changes to them."""
+
+import importlib.util
+import shutil
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+_spec = importlib.util.spec_from_file_location("check_workflows", ROOT / "scripts" / "check_workflows.py")
+assert _spec and _spec.loader
+check = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(check)
+CHECKOUT = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+
+
+def edit(name, change):
+    def apply(workflows: Path) -> None:
+        spec = yaml.safe_load((workflows / name).read_text())
+        change(spec)
+        (workflows / name).write_text(yaml.safe_dump(spec, sort_keys=False))
+
+    return apply
+
+
+def add(name, spec):
+    return lambda workflows: (workflows / name).write_text(yaml.safe_dump(spec, sort_keys=False))
+
+
+def trigger(event):
+    return lambda spec: spec[True].update({event: None})
+
+
+def first_checkout(uses):
+    def change(spec):
+        step = next(s for job in spec["jobs"].values() for s in job.get("steps", []) if s.get("uses") == CHECKOUT)
+        step["uses"] = uses
+
+    return change
+
+
+def job(name, key, value):
+    return lambda spec: spec["jobs"][name].update({key: value})
+
+
+def grant(name, scope, level):
+    return lambda spec: spec["jobs"][name]["permissions"].update({scope: level})
+
+
+def setup_node_cache(spec):
+    next(s for s in spec["jobs"]["build"]["steps"] if "setup-node" in s.get("uses", ""))["with"]["cache"] = "npm"
+
+
+RELEASE_ON_PUSH = {
+    "on": {"push": {"branches": ["dev"]}},
+    "permissions": {},
+    "jobs": {
+        "preview": {
+            "runs-on": "ubuntu-24.04",
+            "permissions": {"contents": "write"},
+            "steps": [{"run": "gh release create v9.9.9"}],
+        }
+    },
+}
+READ_ONLY_CHECK = {
+    "on": "pull_request",
+    "permissions": {},
+    "jobs": {"lint": {"runs-on": "ubuntu-24.04", "permissions": {"contents": "read"}, "steps": [{"run": "true"}]}},
+}
+REFUSED = {
+    "a new workflow that releases on a push to dev": add("preview.yml", RELEASE_ON_PUSH),
+    "a new read-only workflow with a .yaml name": add("lint.yaml", READ_ONLY_CHECK),
+    "pull_request_target added to Validate": edit("validate.yml", trigger("pull_request_target")),
+    "push added to Validate": edit("validate.yml", trigger("push")),
+    "push added to Release": edit("release.yml", trigger("push")),
+    "workflow_run added to Beta": edit("beta.yml", trigger("workflow_run")),
+    "write-all for every job in Validate": edit("validate.yml", lambda spec: spec.update(permissions="write-all")),
+    "write-all on a Validate job": edit("validate.yml", job("backend", "permissions", "write-all")),
+    "a write permission on a Validate job": edit("validate.yml", grant("backend", "contents", "write")),
+    "a write permission for Beta's plan job": edit("beta.yml", grant("plan", "actions", "write")),
+    "a write permission for Release's checks": edit("release.yml", grant("validated", "contents", "write")),
+    "a grant for every job in Release": edit(
+        "release.yml", lambda spec: spec.update(permissions={"contents": "write"})
+    ),
+    "an action pinned to a tag": edit("validate.yml", first_checkout("actions/checkout@v7")),
+    "an action from another owner on a branch": edit("validate.yml", first_checkout("someone/checkout@main")),
+    "a local action": edit("validate.yml", first_checkout("./.github/actions/setup")),
+    "a docker action": edit("validate.yml", first_checkout("docker://alpine:3")),
+    "a negated main-only guard": edit("beta.yml", job("plan", "if", "${{ github.ref != 'refs/heads/main' || true }}")),
+    "the release build restoring an npm cache": edit("publish.yml", setup_node_cache),
+}
+
+
+def _run(tmp_path: Path, monkeypatch, change=None) -> int:
+    workflows = tmp_path / ".github" / "workflows"
+    shutil.copytree(ROOT / ".github" / "workflows", workflows)
+    if change:
+        change(workflows)
+    monkeypatch.setattr(sys, "argv", ["check_workflows.py", str(tmp_path)])
+    return check.main()
+
+
+def test_the_workflows_pass(tmp_path, monkeypatch):
+    assert _run(tmp_path, monkeypatch) == 0
+
+
+@pytest.mark.parametrize("change", REFUSED.values(), ids=REFUSED.keys())
+def test_refused(tmp_path, monkeypatch, change):
+    assert _run(tmp_path, monkeypatch, change) == 1
