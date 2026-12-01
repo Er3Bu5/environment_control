@@ -1,6 +1,6 @@
 /* The real built host and frame, mounted on a page that plays Home Assistant with the mock's fake HA. */
 import { type Frame, type Page, expect, test } from "@playwright/test";
-import { PAGE, app, dialogFoot, goTo, hostDialogOpen, leaveAsks, openNav, panelFrame, serviceCalls, tab, zoneMenu } from "./helpers";
+import { PAGE, app, dialogFoot, goTo, hostDialogOpen, leaveAsks, openNav, panelFrame, serviceCalls, tab, zoneMenu, askHost } from "./helpers";
 
 test.describe("zones", () => {
   const stored = (page: Page) => page.evaluate<{ revision: number; zones: { id: string; name: string; description?: string; setup?: Record<string, string> }[]; devices: { id: string; zones: string[] }[] }>("JSON.parse(JSON.stringify(fakeHA.config))");
@@ -228,15 +228,8 @@ test.describe("zones", () => {
     await page.goto(PAGE);
     const frame = await panelFrame(page);
     const before = await stored(page);
-    const answer = frame.evaluate(
-      (config) =>
-        new Promise<{ ok: boolean; error?: string }>((resolve) => {
-          window.addEventListener("message", (e) => e.data?.type === "result" && e.data.req === 777 && resolve(e.data));
-          const devices = config.devices.map((d: { id: string; zones: string[] }) => (d.id === "spare-plug" ? { ...d, zones: ["garden"] } : d));
-          parent.postMessage({ v: 1, type: "save", req: 777, base: config.revision, config: { zones: config.zones, devices } }, "*");
-        }),
-      before,
-    );
+    const devices = before.devices.map((d: { id: string; zones: string[] }) => (d.id === "spare-plug" ? { ...d, zones: ["garden"] } : d));
+    const answer = askHost(frame, { type: "save", req: 777, base: before.revision, config: { zones: before.zones, devices } });
     await expect.poll(() => hostDialogOpen(page)).toBe(true);
     await page.keyboard.press("Escape");
     expect(await answer).toEqual(expect.objectContaining({ ok: false, error: "Not allowed, so nothing was saved." }));

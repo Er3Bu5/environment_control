@@ -11,6 +11,43 @@ export async function panelFrame(page: Page): Promise<Frame> {
   await frame.waitForSelector("ec-app");
   return frame;
 }
+/* The frame's end of the channel the host hands over with init, which the panel's page keeps. A test that speaks for the
+   frame, or listens as it does, goes through it: after init the host says nothing on the frame's window, and stops the
+   panel if anything speaks to it there. */
+export const holdsPort = (frame: Frame) => frame.waitForFunction(() => !!(document.querySelector("ec-app") as unknown as { port?: MessagePort | null }).port);
+export async function tellHost(frame: Frame, msg: Record<string, unknown>): Promise<void> {
+  await holdsPort(frame);
+  await frame.evaluate((m) => (document.querySelector("ec-app") as unknown as { port: MessagePort }).port.postMessage({ v: 1, ...m }), msg);
+}
+/* Resolves to the host's answer to a request, by its number. */
+export async function askHost<T = { ok: boolean; error?: string }>(frame: Frame, msg: Record<string, unknown> & { req: number }): Promise<T> {
+  await holdsPort(frame);
+  return frame.evaluate(
+    (m) =>
+      new Promise<T>((resolve) => {
+        const port = (document.querySelector("ec-app") as unknown as { port: MessagePort }).port;
+        const heard = (e: MessageEvent) => {
+          if (e.data?.type !== "result" || e.data.req !== m.req) return;
+          port.removeEventListener("message", heard);
+          resolve(e.data);
+        };
+        port.addEventListener("message", heard);
+        port.postMessage({ v: 1, ...m });
+      }),
+    msg,
+  );
+}
+/* Every message type the frame sends the host, recorded on HA's page as window.sent from the host's end of the channel. */
+export async function recordSent(page: Page): Promise<void> {
+  const panelPort = () => page.evaluate(() => !!(document.querySelector("environment-control-panel") as unknown as { port?: MessagePort | null }).port);
+  await expect.poll(panelPort).toBe(true);
+  await page.evaluate(() => {
+    const w = window as unknown as { sent: string[] };
+    w.sent = [];
+    const port = (document.querySelector("environment-control-panel") as unknown as { port: MessagePort }).port;
+    port.addEventListener("message", (e) => { if (e.data && typeof e.data.type === "string") w.sent.push(e.data.type); });
+  });
+}
 export const frameText = (frame: Frame) => frame.evaluate(() => document.querySelector("ec-app")?.shadowRoot?.textContent ?? "");
 export const app = (frame: Frame) => frame.locator("ec-app");
 /* A zone's page heading: its name, then its state dot's words, which a screen reader hears after the name (#191). */
@@ -37,14 +74,14 @@ export const leaveAsks = (page: Page) =>
     window.dispatchEvent(e);
     return e.defaultPrevented;
   });
-/* A button in the host's open dialog, by its data-host name: its centre on the page, or null when there's none. The
-   dialog is in the host's closed shadow root, so only DevTools can find it. */
-export async function hostButton(page: Page, name: string): Promise<{ x: number; y: number } | null> {
+/* A button in the host's open dialog, or with anywhere anywhere the host drew it, by its data-host name: its centre on
+   the page, or null when there's none. The host draws in its closed shadow root, so only DevTools can find it. */
+export async function hostButton(page: Page, name: string, anywhere = false): Promise<{ x: number; y: number } | null> {
   const cdp = await page.context().newCDPSession(page);
   const { root } = await cdp.send("DOM.getDocument", { depth: -1, pierce: true });
   let button: number | null = null;
   const walk = (n: { nodeId: number; nodeName: string; attributes?: string[]; children?: unknown[]; shadowRoots?: unknown[] }, inDialog: boolean) => {
-    const attrs = n.attributes || [], open = inDialog || (n.nodeName === "DIALOG" && attrs.includes("open"));
+    const attrs = n.attributes || [], open = anywhere || inDialog || (n.nodeName === "DIALOG" && attrs.includes("open"));
     if (open && n.nodeName === "BUTTON" && attrs[attrs.indexOf("data-host") + 1] === name && attrs.includes("data-host")) button = n.nodeId;
     if (n.nodeName === "IFRAME") return;
     for (const c of [...(n.children || []), ...(n.shadowRoots || [])]) walk(c as typeof n, open);
@@ -103,6 +140,22 @@ export const segDivider = (row: Locator) =>
     const drawn = line.content !== "none" && line.content !== "normal" && line.display !== "none" && parseFloat(line.width) > 0 && x >= box.left;
     return { sameLine: Math.abs(a.top - b.top) < 2, shown: drawn, between: drawn && x > a.right && x + parseFloat(line.width) < b.left };
   });
+/* Everything the host shows on HA's page, outside the frame, as text. */
+export async function hostText(page: Page): Promise<string> {
+  const cdp = await page.context().newCDPSession(page);
+  const { root } = await cdp.send("DOM.getDocument", { depth: -1, pierce: true });
+  type N = { nodeName: string; nodeType: number; nodeValue?: string; children?: N[]; shadowRoots?: N[] };
+  const out: string[] = [];
+  const walk = (n: N, inside: boolean) => {
+    if (n.nodeName === "IFRAME" || n.nodeName === "STYLE") return;
+    if (inside && n.nodeType === 3 && n.nodeValue?.trim()) out.push(n.nodeValue.trim());
+    for (const c of n.children || []) walk(c, inside);
+    for (const c of n.shadowRoots || []) walk(c, inside || n.nodeName === "ENVIRONMENT-CONTROL-PANEL");
+  };
+  walk(root as N, false);
+  await cdp.detach();
+  return out.join(" ");
+}
 export async function hostDialogOpen(page: Page): Promise<boolean> {
   const cdp = await page.context().newCDPSession(page);
   const { root } = await cdp.send("DOM.getDocument", { depth: -1, pierce: true });
