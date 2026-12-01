@@ -89,10 +89,9 @@ jobs:
     if: ${{ inputs.publish }}
     runs-on: ubuntu-24.04
     # release needs your approval in GitHub before it runs, and every full release goes through it. beta has no
-    # reviewer, so a beta of what's on main goes out with no click: merging to main is its approval. beta accepts main
-    # only; release accepts main and patch/*, the short-lived branch of a fix to the stable release. Environments with
-    # required reviewers exist only on public repos on the free plan, so a private repo can't publish at all: see the
-    # first steps.
+    # reviewer, so a beta of what's on main goes out with no click: merging to main is its approval. Both accept main
+    # only. Environments with required reviewers exist only on public repos on the free plan, so a private repo can't
+    # publish at all: see the first steps.
     environment: ${{ inputs.environment }}
     permissions:
       contents: write
