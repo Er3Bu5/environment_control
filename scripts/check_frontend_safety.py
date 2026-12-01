@@ -5,6 +5,7 @@
   write table below allows (calibration, settings, devices, automations), and sendMessagePromise, only with the
   integration's own message types, each as often as listed. HA's other ways in (callWS, callApi, sendMessage,
   subscriptions, the raw socket) and the browser's network calls appear nowhere in it.
+- The host writes no HTML from strings: its dialogs live in HA's own page, which has no CSP and holds the login.
 - The host accepts exactly the frame messages listed below, so each new path into the host is added on purpose.
 - The frame's source has no network, no eval and no service calls; the built frame carries the no-network CSP.
 Usage: python3 scripts/check_frontend_safety.py [repo_root]
@@ -40,7 +41,8 @@ CONNECTION_MEMBERS = {"addEventListener", "removeEventListener", "sendMessagePro
 HASS_HELD = re.compile(
     r"(?P<h>this\._hass)\s*=(?!=)|!(?P<n>this\._hass)\b|(?P<a>this\._hass)\s*&&|return (?P<r>this\._hass);"
 )
-# Ways into Home Assistant, the network or new code that the host doesn't use, refused under any object's name.
+# Ways into Home Assistant, the network or new code that the host doesn't use, refused under any object's name, and the
+# string-to-HTML sinks, which in HA's page would run script with the admin's login.
 HOST_BANNED = {
     "callWS": r"\bcallWS\b",
     "callApi": r"\bcallApi(Raw)?\b",
@@ -58,6 +60,13 @@ HOST_BANNED = {
     "eval": r"\beval\s*\(",
     "new Function": r"\bnew\s+Function\s*\(",
     "import()": r"\bimport\s*\(",
+    "innerHTML": r"\binnerHTML\b",
+    "outerHTML": r"\bouterHTML\b",
+    "insertAdjacentHTML": r"\binsertAdjacentHTML\b",
+    "document.write": r"\bdocument\.write(ln)?\b",
+    "DOMParser": r"\bDOMParser\b",
+    "createContextualFragment": r"\bcreateContextualFragment\b",
+    "setHTMLUnsafe": r"\b(set|parse)HTMLUnsafe\b",
 }
 # The messages the host acts on from the frame. Each is a way into the code that holds the login, so adding one is a
 # deliberate change here, made with its tests.

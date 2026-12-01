@@ -35,6 +35,12 @@ REFUSED = {
     "a fetch": 'fetch("/api/states");',
     "a websocket opened by the host": "new WebSocket(address);",
     "code imported at run time": "import(address);",
+    "innerHTML": "dialog.innerHTML = name;",
+    "outerHTML": "dialog.outerHTML = name;",
+    "insertAdjacentHTML": 'dialog.insertAdjacentHTML("beforeend", name);',
+    "document.write": "document.write(name);",
+    "DOMParser": 'new DOMParser().parseFromString(name, "text/html");',
+    "createContextualFragment": "document.createRange().createContextualFragment(name);",
 }
 
 
