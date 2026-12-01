@@ -722,11 +722,13 @@ class EnvironmentControlPanel extends HTMLElement {
   /** @param {any} config @returns {string | Asked[]} */
   newlyControlled(config) {
     if (!Array.isArray(config.devices) || !Array.isArray(config.zones)) return "That isn't a setup this panel can save.";
-    const now = this.mapped();
+    /* Only a stored device spares an entity the question. A zone's lights are read, never switched, so one a zone already
+       follows is asked about the first time it's mapped as a device. */
+    const controlled = new Set((this.config.devices || []).filter((/** @type {any} */ d) => d && typeof d.entity === "string" && Array.isArray(d.zones) && d.zones.length).map((/** @type {any} */ d) => d.entity));
     /** @type {Asked[]} */
     const out = [];
     for (const d of config.devices) {
-      if (!d || typeof d.entity !== "string" || !Array.isArray(d.zones) || !d.zones.length || now.has(d.entity) || out.some((x) => x.entity === d.entity)) continue;
+      if (!d || typeof d.entity !== "string" || !Array.isArray(d.zones) || !d.zones.length || controlled.has(d.entity) || out.some((x) => x.entity === d.entity)) continue;
       if (!ENTITY.test(d.entity)) return "That isn't something this panel can control.";
       if (!this._hass.states[d.entity]) return `Home Assistant has no ${d.entity}.`;
       out.push({ entity: d.entity, zones: d.zones });

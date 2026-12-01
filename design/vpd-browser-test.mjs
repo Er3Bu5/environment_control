@@ -948,6 +948,15 @@ check("Confirm: the dialog names the real entity, not the name the frame gave it
 check("Confirm: and flags that it's in another area", dlg.text.includes("In the Reservoir area in Home Assistant, not in the Garden area.") && dlg.text.includes("for the Garden zone."), dlg.text);
 await key("Escape", 27); await sleep(150);
 check("Confirm: Escape is a no", (await sneaky) === false && (await hostDialog()).open === false && (await onHA(`JSON.parse(fakeHA.disk).devices.some(d=>d.entity==="switch.reservoir_pump")`)) === false);
+/* A zone's lights are only read, so one it already follows is no device yet: mapping it as one still asks. */
+const follows = await evp(`saveConfig(()=>{const z=zoneById("garden");z.lights=[...(z.lights||[]),"switch.reservoir_pump"]}).then(r=>r.ok)`); await sleep(100);
+check("Confirm: following a switch for day and night asks nothing", follows === true && (await hostDialog()).open === false);
+const followed = evp(`saveConfig(()=>{devices.push({id:"pump",name:"Pump",type:"Heater",icon:"thermo",ctl:"switch",zones:["garden"],entity:"switch.reservoir_pump"})}).then(r=>r.ok)`);
+await sleep(300); dlg = await hostDialog();
+check("Confirm: a switch a zone follows, mapped later as a device, is asked about the first time", dlg.open && dlg.text.includes("switch.reservoir_pump") && dlg.text.includes("Reservoir Pump"), dlg.text);
+await key("Escape", 27); await sleep(150);
+check("Confirm: and Escape leaves it followed but not a device", (await followed) === false && (await onHA(`JSON.parse(fakeHA.disk).devices.some(d=>d.entity==="switch.reservoir_pump")`)) === false && (await onHA(`JSON.parse(fakeHA.disk).zones.find(z=>z.id==="garden").lights.includes("switch.reservoir_pump")`)) === true);
+await evp(`saveConfig(()=>{const z=zoneById("garden");z.lights=z.lights.filter(e=>e!=="switch.reservoir_pump")})`); await sleep(100);
 /* As Target, where its value keeps Veg's limits in order: as Min it would sit above the stored Low, which a save refuses. */
 const linking = evp(`saveConfig(()=>{const z=zoneById("veg");z.helpers.bands.day.vpd.target="input_number.spare_vpd_threshold"}).then(r=>r.ok)`);
 await sleep(300); dlg = await hostDialog();
