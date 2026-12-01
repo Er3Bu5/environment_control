@@ -95,10 +95,11 @@ a short-lived branch made from the stable release's tag. In these steps the stab
 2. Put the fix on a branch of its own made from it (`git switch -c fix/<what> origin/patch/1.0.1`), with nothing but
    the fix, and open a pull request whose base is `patch/1.0.1`. Validate runs on it as on any pull request and
    records the tree it passed on. Merge it with a merge commit once the checks pass.
-3. Run Release from the Actions tab with **Use workflow from** set to `patch/1.0.1` and the version `1.0.1`, as a dry
-   run first. Before it asks for approval in the `release` environment, it checks that 1.0.1 is the next patch after
-   the newest full release and is the version the branch is named after, that the branch starts from that release's
-   tag, that the branch is protected the way `main` is, and that Validate passed on its tree.
+3. Run Release from the Actions tab on `main`, as always, with the version `1.0.1` and **patch** ticked, as a dry run
+   first. It builds the head of `patch/1.0.1` instead of `main`, once it has checked that 1.0.1 is the next patch
+   after the newest full release, that the branch starts from that release's tag, that the branch takes changes only
+   through pull requests, as `main` does, and that Validate passed on its tree. The run's summary lists what the fix
+   adds to 1.0.0. Then it waits for approval in the `release` environment as usual.
 4. Make the same fix on `dev`: `git switch -c fix/<what>-dev origin/dev`, `git cherry-pick -x <the fix's commit>`,
    and a pull request into `dev` as usual. It reaches `main` and the betas the usual way. Nothing checks that it did,
    so a full release from `main` without it would undo the fix.
@@ -108,8 +109,8 @@ a short-lived branch made from the stable release's tag. In these steps the stab
 The Beta workflow never builds a `patch/` branch. It numbers the next beta of `main` after the new release (1.0.2b1)
 and makes it at its next scheduled run; until then a beta install is offered 1.0.1 too, without `main`'s newer work.
 
-This needs two settings, made once: the `release` environment accepts `patch/*` as well as `main`, and a ruleset holds
-`patch/*` to what `main`'s does (pull requests only, the five checks, no force pushes) without restricting deletion.
+This needs one setting, made once: a ruleset that holds `patch/*` to what `main`'s does (pull requests only, the five
+checks, no force pushes) without restricting deletion. The `release` environment still accepts `main` only.
 
 ## License
 
