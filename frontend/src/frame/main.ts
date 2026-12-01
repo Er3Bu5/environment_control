@@ -1,7 +1,8 @@
-/* The UI, inside the host's sandboxed frame. It has its own origin and no network, so all it can do is draw and send the
-   host one of the few messages the host accepts. Screens follow the design mock, rebuilt here: Overview, a tab per zone,
-   Devices and Setup, where zones are added, named, followed through their setup and removed. Editing only ever changes a
-   draft; nothing is saved until it has been reviewed and applied, and leaving with a draft open asks first. */
+/* The UI, inside the host's sandboxed frame. It has its own origin and a policy that lets it fetch and load nothing, so
+   all it can do is draw and send the host, over the channel the host hands it, one of the few messages the host accepts.
+   Screens follow the design mock, rebuilt here: Overview, a tab per zone, Devices and Setup, where zones are added,
+   named, followed through their setup and removed. Editing only ever changes a draft; nothing is saved until it has been
+   reviewed and applied, and leaving with a draft open asks first. */
 import { LitElement, type PropertyValues, html, nothing, svg, type TemplateResult } from "lit";
 import { live } from "lit/directives/live.js";
 import { repeat } from "lit/directives/repeat.js";
@@ -557,6 +558,11 @@ export class EcApp extends LitElement {
   private dialTimers: Record<string, number> = {};
   private nextReq = 1;
   private waiting = new Map<number, (r: Result) => void>();
+  /* The host's channel, handed over with init. Only this page holds it, so it's the only way anything reaches the host
+     once the panel is open: a page that took this one's place in the frame never has it. What's said before it arrives
+     waits for it. */
+  private port: MessagePort | null = null;
+  private unsent: Record<string, unknown>[] = [];
   private draftHeld = false;
   private modalOpener: Element | null = null;
   private autosOpener: Element | null = null;
@@ -623,7 +629,8 @@ export class EcApp extends LitElement {
     window.addEventListener("resize", this.onResize);
     /* Staleness and "reported ago" move with time even when nothing new arrives. */
     this.clock = setInterval(() => (this.now = Date.now()), 15_000);
-    parent.postMessage({ v: 1, type: "ready" }, "*");
+    /* The one thing said to the host's window: everything after goes over the channel init brings. */
+    if (!this.port) parent.postMessage({ v: 1, type: "ready" }, "*");
   }
 
   disconnectedCallback(): void {
@@ -658,18 +665,35 @@ export class EcApp extends LitElement {
     return this.zones.find((z) => z.id === id);
   }
 
-  /* The frame's only way out. The host answers each request by number. */
+  /* The frame's only way to the host. */
+  private tell(msg: Record<string, unknown>): void {
+    if (this.port) this.port.postMessage({ v: 1, ...msg });
+    else this.unsent.push(msg);
+  }
+
+  /* The host answers each request by number. */
   private ask(type: string, body: Record<string, unknown> = {}): Promise<Result> {
     const req = this.nextReq++;
     return new Promise((resolve) => {
       this.waiting.set(req, resolve);
-      parent.postMessage({ v: 1, type, req, ...body }, "*");
+      this.tell({ type, req, ...body });
     });
   }
 
+  /* The window is heard once, for init and the channel it carries; the host says everything after over the channel. */
   private onMessage = (e: MessageEvent): void => {
-    if (e.source !== parent) return;
-    const m = readHostMessage(e.data);
+    if (e.source !== parent || this.port) return;
+    const port = e.ports[0], m = readHostMessage(e.data);
+    if (!port || m?.type !== "init") return;
+    window.removeEventListener("message", this.onMessage);
+    this.port = port;
+    port.onmessage = (p: MessageEvent) => this.onHost(p.data);
+    this.onHost(e.data);
+    for (const msg of this.unsent.splice(0)) this.tell(msg);
+  };
+
+  private onHost = (data: unknown): void => {
+    const m = readHostMessage(data);
     if (!m) return;
     if (m.type === "init" || m.type === "config") this.stored = { revision: m.revision, zones: familyOrder(m.zones), devices: m.devices, ...(m.room ? { room: m.room } : {}) };
     if (m.type === "init" || m.type === "states") {
@@ -926,7 +950,7 @@ export class EcApp extends LitElement {
     this.classList.toggle("typing", this.typing);
     if (held !== this.draftHeld) {
       this.draftHeld = held;
-      parent.postMessage({ v: 1, type: "draft", open: held }, "*");
+      this.tell({ type: "draft", open: held });
     }
     if (this.canGoBack !== this.backSaid) this.sayBack();
     const focus = (sel: string) => (this.shadowRoot?.querySelector(sel) as HTMLElement | null)?.focus({ preventScroll: true });
@@ -1614,7 +1638,7 @@ export class EcApp extends LitElement {
 
   private sayBack(): void {
     this.backSaid = this.canGoBack;
-    parent.postMessage({ v: 1, type: "nav", back: this.backSaid }, "*");
+    this.tell({ type: "nav", back: this.backSaid });
   }
 
   private leafExit = (): void => {
@@ -2348,7 +2372,7 @@ export class EcApp extends LitElement {
         <hr />
         ${item("Devices", "devices")}${item("Setup", "setup")}
         ${this.narrow
-          ? html`<hr /><button role="menuitem" aria-label="Open Home Assistant's sidebar" @click=${() => { this.menu = null; parent.postMessage({ v: 1, type: "sidebar" }, "*"); }}>Home Assistant</button>`
+          ? html`<hr /><button role="menuitem" aria-label="Open Home Assistant's sidebar" @click=${() => { this.menu = null; this.tell({ type: "sidebar" }); }}>Home Assistant</button>`
           : nothing}
       </div>
     </nav>`;
