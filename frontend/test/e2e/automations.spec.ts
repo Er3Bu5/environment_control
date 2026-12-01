@@ -292,6 +292,46 @@ test.describe("a zone's Automations dialog", () => {
     expect(await calls(page)).toEqual([]);
   });
 
+  test("a double tap on a failsafe switch asks once and sends nothing, and one being switched on is sent once", async ({ page }) => {
+    const frame = await openAutos(page);
+    await chip(frame, "Failsafes").click();
+    const name = "Failsafe Garden Lights Recovery";
+    await sw(frame, name).dblclick();
+    await expect(guard(frame)).toHaveCount(1);
+    await expect(guard(frame).getByRole("heading", { name: `Switch off ${name}?`, exact: true })).toBeVisible();
+    await page.waitForTimeout(300);
+    expect(await calls(page)).toEqual([]);
+    await guard(frame).getByRole("button", { name: "Keep it on" }).click();
+    await expect(guard(frame)).toHaveCount(0);
+    await expect(sw(frame, name)).toHaveAttribute("aria-checked", "true");
+    await setState(page, "automation.failsafe_garden_lights_recovery", "off");
+    await expect(sw(frame, name)).toHaveAttribute("aria-checked", "false");
+    await sw(frame, name).dblclick();
+    await expect(sw(frame, name)).toHaveAttribute("aria-checked", "true");
+    await expect(guard(frame)).toHaveCount(0);
+    expect((await calls(page)).map((c) => [c.service, c.data])).toEqual([["turn_on", { entity_id: "automation.failsafe_garden_lights_recovery" }]]);
+  });
+
+  test("a second switch tapped while the failsafe question is open does nothing, and the question stays about the first", async ({ page }) => {
+    const frame = await openAutos(page);
+    await chip(frame, "Failsafes").click();
+    const first = "Failsafe Garden Lights Recovery", second = "Failsafe Garden Red Lights Recovery";
+    const at = (await sw(frame, second).boundingBox())!;
+    await sw(frame, first).click();
+    await expect(guard(frame).getByRole("heading", { name: `Switch off ${first}?`, exact: true })).toBeFocused();
+    await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+    /* Nor can the keyboard reach it: Tab stays in the question. */
+    for (let i = 0; i < 4; i++) await page.keyboard.press("Tab");
+    await expect(sw(frame, second)).not.toBeFocused();
+    await expect(guard(frame)).toHaveCount(1);
+    await expect(guard(frame).getByRole("heading", { name: `Switch off ${first}?`, exact: true })).toBeVisible();
+    expect(await calls(page)).toEqual([]);
+    await guard(frame).getByRole("button", { name: "Switch off" }).click();
+    await expect(sw(frame, first)).toHaveAttribute("aria-checked", "false");
+    expect((await calls(page)).map((c) => [c.service, c.data])).toEqual([["turn_off", { entity_id: "automation.failsafe_garden_lights_recovery" }]]);
+    await expect(sw(frame, second)).toHaveAttribute("aria-checked", "true");
+  });
+
   test("rows in a group go by the name each shows, not the order they were linked in", async ({ page }) => {
     const frame = await openAutos(page);
     await expect(card(frame, "Day alerts").locator(".dev-name")).toHaveText([
