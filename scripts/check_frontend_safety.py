@@ -1,7 +1,11 @@
 """The browser side keeps its sandbox: what the frame can do, and what only the host may do.
 
 - The host's frame is sandboxed with allow-scripts and nothing else, and allow-same-origin appears nowhere shipped.
-- callService appears only in the host, as often as the write table below allows (calibration, settings, devices).
+- The host reaches Home Assistant only through what it is listed to take from hass: callService, as often as the
+  write table below allows (calibration, settings, devices, automations), and sendMessagePromise, only with the
+  integration's own message types, each as often as listed. HA's other ways in (callWS, callApi, sendMessage,
+  subscriptions, the raw socket) and the browser's network calls appear nowhere in it.
+- The host writes no HTML from strings: its dialogs live in HA's own page, which has no CSP and holds the login.
 - The host accepts exactly the frame messages listed below, so each new path into the host is added on purpose.
 - The host posts to the frame's window once, the init that hands over their channel, and everything else on that
   channel; it watches the frame's loads, so a page that replaces the built one is stopped. The frame says only its ready
@@ -23,6 +27,50 @@ from pathlib import Path
 # automation switches add the automation write, automation.turn_on or turn_off on an automation a zone links. The
 # room's alert repeat rate goes through the setting write, so it adds none.
 HOST_CALL_SERVICE_SITES = 4
+# The websocket messages the host sends, as a count of sites each. All are the integration's own commands: config,
+# catalog, history and activity read, and config/save writes the setup to the integration's own storage. A message
+# whose type isn't written in place, or any other type (call_service, a subscription), fails.
+HOST_WS_SENDS = {
+    "environment_control/config": 2,
+    "environment_control/config/save": 1,
+    "environment_control/catalog": 1,
+    "environment_control/history": 1,
+    "environment_control/activity": 1,
+}
+# What the host takes from hass and from its connection; anything else off either fails, and so does hass held anywhere
+# but this._hass.
+HASS_MEMBERS = {"areas", "callService", "connection", "devices", "entities", "panels", "states", "themes", "user"}
+CONNECTION_MEMBERS = {"addEventListener", "removeEventListener", "sendMessagePromise"}
+HASS_HELD = re.compile(
+    r"(?P<h>this\._hass)\s*=(?!=)|!(?P<n>this\._hass)\b|(?P<a>this\._hass)\s*&&|return (?P<r>this\._hass);"
+)
+# Ways into Home Assistant, the network or new code that the host doesn't use, refused under any object's name, and the
+# string-to-HTML sinks, which in HA's page would run script with the admin's login.
+HOST_BANNED = {
+    "callWS": r"\bcallWS\b",
+    "callApi": r"\bcallApi(Raw)?\b",
+    "fetchWithAuth": r"\bfetchWithAuth\b",
+    "sendMessage": r"\bsendMessage\b",
+    "subscribeMessage": r"\bsubscribeMessage\b",
+    "subscribeEvents": r"\bsubscribeEvents\b",
+    "the raw socket": r"\.socket\b",
+    "hass.auth": r"\.auth\b",
+    "fetch": r"\bfetch\s*\(",
+    "XMLHttpRequest": r"\bXMLHttpRequest\b",
+    "WebSocket": r"\bWebSocket\s*\(",
+    "EventSource": r"\bEventSource\s*\(",
+    "sendBeacon": r"\bsendBeacon\b",
+    "eval": r"\beval\s*\(",
+    "new Function": r"\bnew\s+Function\s*\(",
+    "import()": r"\bimport\s*\(",
+    "innerHTML": r"\binnerHTML\b",
+    "outerHTML": r"\bouterHTML\b",
+    "insertAdjacentHTML": r"\binsertAdjacentHTML\b",
+    "document.write": r"\bdocument\.write(ln)?\b",
+    "DOMParser": r"\bDOMParser\b",
+    "createContextualFragment": r"\bcreateContextualFragment\b",
+    "setHTMLUnsafe": r"\b(set|parse)HTMLUnsafe\b",
+}
 # The messages the host acts on from the frame. Each is a way into the code that holds the login, so adding one is a
 # deliberate change here, made with its tests.
 HOST_ACCEPTS = {
@@ -60,6 +108,29 @@ FRAME_BANNED = {
 CSP = "default-src 'none'; script-src 'sha256-"
 
 
+def host_reaches_ha(host: str) -> list[str]:
+    """Problems with how the host reaches Home Assistant, past its callService count."""
+    out = []
+    sends = [found for _, found in re.findall(r"\bsendMessagePromise\b(\s*\(\s*\{\s*type:\s*\"([^\"]+)\")?", host)]
+    if "" in sends:
+        out.append("sends a websocket message whose type isn't written in place, first, as a literal")
+    for kind in sorted(set(sends) - {""} | set(HOST_WS_SENDS)):
+        if sends.count(kind) != HOST_WS_SENDS.get(kind, 0):
+            out.append(f"sends {kind} from {sends.count(kind)} sites, the list allows {HOST_WS_SENDS.get(kind, 0)}")
+    for member in sorted(set(re.findall(r"\b_hass\s*\??\.\s*([A-Za-z_$][\w$]*)", host)) - HASS_MEMBERS):
+        out.append(f"takes {member} from hass, which isn't among what it may take")
+    for member in sorted(set(re.findall(r"\.connection\s*\??\.\s*([A-Za-z_$][\w$]*)", host)) - CONNECTION_MEMBERS):
+        out.append(f"takes {member} from hass's connection, which isn't among what it may take")
+    held = {m.start(m.lastgroup) for m in HASS_HELD.finditer(host)}
+    for m in re.finditer(r"(this\.)?\b_hass\b(?!\s*\??\.)", host):
+        if m.start() not in held:
+            out.append(
+                f"holds hass as {host[m.start() : m.end() + 12]!r}, outside this._hass, where it can't be checked"
+            )
+    out += [f"uses {name}" for name, rx in HOST_BANNED.items() if re.search(rx, host)]
+    return out
+
+
 def main() -> int:
     root = Path(sys.argv[1] if len(sys.argv) > 1 else ".").resolve()
     src = root / "frontend" / "src"
@@ -87,6 +158,7 @@ def main() -> int:
     sites = len(re.findall(r"\bcallService\b", host))
     if sites != HOST_CALL_SERVICE_SITES:
         problems.append(f"host.js: {sites} callService sites, the write table allows {HOST_CALL_SERVICE_SITES}")
+    problems += [f"host.js: {p}" for p in host_reaches_ha(host)]
 
     window_posts = []
     for f in sorted(src.rglob("*")):
