@@ -1,13 +1,36 @@
 # Environment Control
 
-A Home Assistant panel for grow-room climate and lights: live readings against your targets, the
-placement of every sensor and device in each zone, and, in later releases, the controls, thresholds
-and schedules that today live across several dashboards.
+A Home Assistant panel for grow-room climate and lights: live readings against your limits, the
+placement of every sensor and device in each zone, and the controls, limits, day and night times and
+automations that otherwise live across several dashboards.
 
-**Status: early development, in betas.** Zones are set up in the panel: their sensors and devices, layout and
-placement, leaf temperature offsets, and their day and night times and limits, with live readings and history
-judged against them. It changes two things in Home Assistant so far, each only after you review and apply: a
-sensor's leaf temperature offset on its own board, and the helpers you link a zone's times and limits to.
+**Status: in betas.** What the panel does:
+
+- **Zones,** set up in the panel: their sensors and devices, a map of the space with each one placed on
+  it, and each sensor's leaf temperature offset. A zone can be linked to a parent zone it shares hardware
+  with, such as one tent split in two, and then takes the parent's settings for that hardware, read only.
+- **Overview:** each zone's combined readings against its limits, whether it's day or night, and a state
+  dot beside its name that says Ideal, Outside ideal zone, Critical, No data or No targets yet, in words
+  as well as colour.
+- **Targets and limits,** day and night: Min, Low, Target, High and Max for temperature, humidity and
+  VPD, a light floor by day and ceiling by night, when lights go on and off (or the light switches the
+  zone follows), and red light windows. Any of them but Low and High can sit on one of your own helpers,
+  so your alerts and the panel read the same number.
+- **History** of each zone's readings, up to a week back, drawn against its limits as they were at the
+  time rather than as they are now.
+- **Activity:** a zone's day as Home Assistant recorded it: devices switching and what switched them,
+  linked automations running, sensors dropping out, and readings leaving the ideal zone or going critical.
+- **Manual controls** for a zone's climate hardware and lights: on and off, brightness for a light that
+  dims, and mode and target humidity for a humidifier or dehumidifier. A control shows what Home Assistant
+  reports, not what was asked for, and says so when a device doesn't confirm.
+- **Automations:** link the Home Assistant automations behind a zone's alerts, failsafes and schedules,
+  and switch them on or off. Home Assistant keeps running them, and the panel never changes what one
+  does. The alert repeat window, a number helper of yours that sets how long every alert waits before
+  notifying again, can be changed here too, and Activity uses it to fold an alert's repeated runs into
+  one row.
+
+The panel switches nothing on its own: your Home Assistant automations keep doing that. Running climate
+control, failsafes, irrigation and power from the panel is for later milestones.
 
 ## Built for security first
 
@@ -19,16 +42,38 @@ sensor's leaf temperature offset on its own board, and the helpers you link a zo
   with their names, areas and states, and each zone's history and activity. It can't change anything
   in Home Assistant beyond the host's checked writes.
 - **Only a small host element talks to Home Assistant,** and it accepts a fixed list of messages
-  from the UI. It makes two kinds of service call so far, and the UI never names an entity for either. A
-  leaf temperature offset: the UI names a sensor and a value, and the host checks the number is in °C on
-  that sensor's own device and inside its own limits. A zone's time or limit: the UI names the zone and
-  the setting, and the host writes the helper that zone links to it, a link you approved in a dialog the
-  host draws itself, inside the helper's own limits.
+  from the UI. It makes four kinds of service call, and the UI never names an entity or a service for
+  any of them: it names a device, a sensor, or a zone and one of its settings or automation links, and
+  the host finds the entity in the setup it fetched itself and checks the request against what Home
+  Assistant reports.
+  - **A device:** on or off, brightness on a light that dims, a mode from a humidifier's own list, or a
+    target humidity inside its own limits and step. Only for a `switch`, `light`, `fan` or `humidifier`
+    entity mapped to a zone, once you've said what it is in Device identification.
+  - **A leaf temperature offset:** a `number` in °C on that sensor's own device, inside its own limits
+    and step.
+  - **A zone's time or limit,** or the alert repeat window: the helper the setup links it to, inside the
+    helper's own limits and step. Lights on and off go to a time-only date and time helper, everything
+    else to a number helper.
+  - **A zone's linked automation:** on or off, and nothing else.
+- **The host asks before the panel can control anything new,** in a dialog it draws itself, outside the
+  frame, from Home Assistant's own records. A save that maps a new device to a zone, links a helper or
+  links an automation lists each one with its name, integration, area and what the panel will be able to
+  do with it. It flags a device with no area or in an area not named like its zone, and an automation
+  linked as a failsafe. Allow stays disabled for a second after the dialog appears or comes back into view, so a tap
+  meant for something else can't land on it, and Cancel saves nothing. A leaf temperature offset isn't in
+  that dialog: the backend accepts one only as a `number` in °C on the sensor's own device.
+- **Inside the panel,** a new offset, time, limit or alert repeat window is reviewed before it's
+  written, as is a change to a zone's setup. Manual controls and automation switches act on the tap, as
+  Home Assistant's own toggles do, except that switching off a failsafe asks first.
 - **The backend can't move hardware or reach the network:** no service calls, no state writes, no
-  external packages, checked on every change.
+  external packages, checked on every change. It keeps the panel's setup, and a log of changes to
+  limits, in Home Assistant's storage, and reads Home Assistant's registries, recorded history and
+  logbook to answer the panel. The list of devices it gives Setup carries names, areas and entity ids,
+  never MAC addresses, serial numbers or configuration URLs.
 - **Admins only,** for the panel and for every command it uses.
-- **Releases are built by CI from a tagged commit** and carry a build attestation. Home Assistant
-  installs that zip, never the default branch.
+- **Releases are built by CI** from the commit they're tagged on, only once the tests have passed on
+  that exact content, and carry a build attestation. The Marketplace installs the release's zip (see
+  [Releases](#releases)).
 
 ## What you need
 
@@ -47,12 +92,18 @@ humidity sensor, a light sensor and optionally a pressure sensor. Each sensor ne
   a second), so a stalled read shows as unknown instead of holding its last value forever.
 
 The board also works out VPD and keeps the leaf temperature offset the panel sets, as a `number` in
-°C on the same device. [docs/sensors.md](docs/sensors.md) has a complete ESPHome example to copy.
+°C on the same device. Neither is required: without a VPD sensor the panel works out VPD from
+temperature, humidity and the offset, and an offset can be kept in Environment Control instead.
+[docs/sensors.md](docs/sensors.md) has a complete ESPHome example to copy.
 
 Sensors that report only when their value changes (most Zigbee and Bluetooth sensors, and cloud
 sensors) aren't supported as zone sensors for now: they show as stale whenever their value holds
-steady. Devices (plugs, lights, dehumidifiers) aren't
-affected.
+steady. Devices (plugs, lights, dehumidifiers) aren't affected.
+
+**Devices** are mapped through their `switch`, `light`, `fan` or `humidifier` entity; a `climate`
+entity can't be mapped. **Helpers** for times and limits are your own `input_number` helpers and
+time-only `input_datetime` helpers; the panel never creates one. History and Activity need Home
+Assistant's recorder, and Activity its logbook too, both on by default.
 
 ## Install
 
@@ -60,15 +111,27 @@ From Home Assistant's Marketplace (2026.11 and later), which needs a GitHub conn
 repository added by link:
 
 1. Go to Settings, Marketplace, select **Add from link**, and enter `Er3Bu5/environment_control`.
-2. While every release is a beta, open the three-dot menu on its page and select **Include pre-releases**.
-   Otherwise the Marketplace offers the latest commit, which doesn't contain the built panel.
+2. For betas (see [Releases](#releases)), open the three-dot menu on its page and select **Include
+   pre-releases**. Until the first full release is published every release is a beta, so select it:
+   otherwise the Marketplace offers the latest commit, which doesn't contain the built panel.
 3. Select **Install**. The Marketplace downloads the release zip and opens the setup step.
 
 The panel appears in the sidebar for admins. Updates are offered in the Marketplace and need a
-restart, which a repair notice offers to do.
+restart, which a repair notice offers to do. A panel left open through an update asks you to reload it.
 
 Requires Home Assistant 2026.10 or later. Zone sensors must report on a fixed timer (see [What you need](#what-you-need)). On 2026.10, which predates the Marketplace, add the
 repository to HACS as a custom repository of type Integration instead.
+
+### Releases
+
+Both kinds are GitHub releases the Marketplace offers, built only from content the full test suite
+has passed on:
+
+- **Full releases** are the stable channel, and what the Marketplace offers unless you include
+  pre-releases. Each is started by hand and published only once the maintainer approves it.
+- **Betas** are pre-releases of `main`, built on a schedule four times a day, or when the maintainer
+  starts one, if something that ships has changed since the newest release. Merging into `main` is a
+  beta's approval, so it's published with no further step.
 
 ## Development
 
@@ -76,6 +139,7 @@ repository to HACS as a custom repository of type Integration instead.
 # Backend: Python 3.14
 python -m venv .venv && .venv/bin/pip install -r requirements_test.txt
 .venv/bin/python -m pytest -q && .venv/bin/ruff check custom_components tests scripts
+.venv/bin/ruff format --check custom_components tests scripts
 
 # Frontend
 cd frontend && npm ci --ignore-scripts
