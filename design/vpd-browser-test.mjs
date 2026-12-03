@@ -1810,11 +1810,41 @@ await ev(`(()=>{const e=document.querySelector('[data-lsrc="v-env"][value="kept"
 check("Calibration: kept here starts from the board's last value", (await ev(`document.querySelector("#lin-v-env").value`)) === "1.0");
 await tap("#lin-v-env"); await type("2"); await key("Enter", 13); await leafSave(60);
 check("Calibration: and saving it writes nothing to the board", (await sends()).length === 0 && (await ev(`zones[1].sensors[0].leafLive`)) === -1 && (await saved("v-env")) === -2 && (await ev(`zones[1].sensors[0].leafUnused`)) === true, await sends());
-await ev(`zones[1].sensors[0].leafUnused=false;zones[1].sensors[0].leaf=undefined;render()`);
+/* Back on the board as the sample room was first stored, put straight into storage and read back by the host, so the
+   frame, the host and storage agree: put back in the frame alone, the next save would link it anew, which HA asks about. */
+await onHA(`(()=>{const s=fakeHA.config.zones.find(z=>z.id==="veg").sensors.find(x=>x.id==="v-env");s.leafUnused=false;delete s.leaf;fakeHA.config.revision+=1;fakeHA.disk=JSON.stringify(fakeHA.config);for(const fn of fakeHA.readyListeners)fn()})()`); await sleep(150);
 await ev(`zones[1].sensors[0].t=null;zones[1].sensors[0].h=null`); await openL("veg");
 check("Leaf: a dead sensor shows no data, never a number", await ev(`(()=>{const t=document.querySelector("#main").textContent;return t.includes("No data from this sensor")&&!t.includes("NaN")&&t.includes("VPD --")})()`), await ev(`document.querySelector("#l-zone").textContent`));
 await ev(`zones[1].sensors[0].t=20.4;zones[1].sensors[0].h=72.1;ui.leafw=null;render()`);
 await ev(`ui.vpdw=null;ui.td=null;ui.sched=null;ui.screen="setup";render()`);
+
+// A new offset link is asked about by HA, named with the device its number is on, and held to its sensor's readings' device
+await onHA(`(()=>{const n="number.spare_board_leaf_offset",r="sensor.spare_board_air_temp";
+  fakeHA.states[n]={entity_id:n,state:"-1.0",attributes:{friendly_name:"Spare board leaf offset",min:-5,max:2,step:0.1,unit_of_measurement:"°C"},context:{user_id:null,parent_id:null}};
+  fakeHA.states[r]={entity_id:r,state:"22.0",attributes:{friendly_name:"Spare board air temp",unit_of_measurement:"°C"},context:{user_id:null,parent_id:null}};
+  for(const e of [n,r])fakeHA.registry.entities[e]={entity_id:e,platform:"esphome",area_id:null,device_id:"x-board"};
+  fakeHA.registry.devices["x-board"]={id:"x-board",name:"Spare board",area_id:null};fakeHA.publish()})()`);
+const spareBoard = `{id:"x-board",name:"Spare board",short:"Spare",kind:"env",pos:null,level:"in",t:22,h:60,link:"Ethernet",entities:{temperature:"sensor.spare_board_air_temp"},leafEntity:"number.spare_board_leaf_offset",leafLive:-1}`;
+const linkSpare = () => evp(`saveConfig(()=>{zoneById("garden").sensors.push(${spareBoard})}).then(r=>r.ok)`);
+const spareStored = () => onHA(`JSON.parse(fakeHA.disk).zones.find(z=>z.id==="garden").sensors.some(s=>s.id==="x-board")`);
+let offsetLink = linkSpare(); await sleep(300); let offsetDlg = await hostDialog();
+check("Offset link: a new one waits for HA's own dialog, naming the number, what it can be set to and its device", offsetDlg.open && offsetDlg.text.includes("number.spare_board_leaf_offset") && offsetDlg.lines.includes("Spare board leaf offset. esphome.") && offsetDlg.lines.includes("A leaf temperature offset. Its value can be set between -5 and 2 °C.") && offsetDlg.lines.includes("On the Spare board device in Home Assistant.") && offsetDlg.text.includes("Allow 1 leaf offset"), offsetDlg.lines);
+check("Offset link: every sentence in it ends in a full stop", offsetDlg.open && offsetDlg.lines.every((l) => l.endsWith(".")), offsetDlg.lines);
+await key("Escape", 27); await sleep(150);
+check("Offset link: Escape stores nothing", (await offsetLink) === false && (await spareStored()) === false);
+offsetLink = linkSpare(); await sleep(1300); if ((await hostDialog()).open) await hostClick("allow"); await sleep(150);
+check("Offset link: allowed, it's stored, as its number is on the device its sensor's readings are on", (await offsetLink) === true && (await spareStored()) === true);
+/* Each refused by the backend without HA asking: the number is one a person has already allowed. */
+const offsetRefusal = async (change) => { const r = await evp(`saveConfig(()=>{${change}}).then(r=>[r.ok,r.error])`); return [...r, (await hostDialog()).open]; };
+const under = `zoneById("garden").sensors.find(s=>s.id==="g-under")`;
+const noReadings = await offsetRefusal(`${under}.leafEntity="number.spare_board_leaf_offset"`);
+check("Offset link: a sensor with no readings can't hold one, in the backend's words", same(noReadings, [false, "number.spare_board_leaf_offset can't hold the offset of a sensor with no readings. Map its readings in Device identification first", false]), noReadings);
+const elsewhere = await offsetRefusal(`Object.assign(${under},{leafEntity:"number.spare_board_leaf_offset",entities:{temperature:"sensor.spare_board_air_temp"}})`);
+check("Offset link: nor can a sensor whose own device isn't the one its number is on", same(elsewhere, [false, "number.spare_board_leaf_offset isn't on the same device as that sensor's readings", false]), elsewhere);
+const twice = await offsetRefusal(`const z=zoneById("garden");z.sensors.push({...z.sensors.find(s=>s.id==="g-left")})`);
+check("Offset link: one sensor listed twice in a zone is refused, saying what to do", same(twice, [false, "Environment left is in Zone: Garden twice. Take it out of Garden in Device identification, then add it back.", false]), twice);
+await evp(`saveConfig(()=>{const z=zoneById("garden");z.sensors=z.sensors.filter(s=>s.id!=="x-board")})`); await sleep(100);
+check("Offset link: taking the sensor out asks nothing", (await hostDialog()).open === false && (await spareStored()) === false);
 
 for (const [w, h, name, kb] of [[800, 1000, "foldable", KEYBOARD.portrait], [390, 844, "phone", KEYBOARD.portrait], [320, 640, "small phone", KEYBOARD.portrait], [844, 390, "landscape", KEYBOARD.landscape]]) {
   await phone(w, h); await openL(); await sleep(60);
@@ -4218,7 +4248,11 @@ for (let i = 0; i < 2; i++) await cClick('[data-mstep="next"]');
 await ev(`ui.mapw.step=2;ui.mapw.q="air conditioner";render()`); await sleep(40);
 check("Remove: search finds a freed device too", (await mainText()).includes("Air conditioner"), (await mainText()).slice(0, 200));
 await ev(`ui.mapw.step=3;ui.mapw.q="";render()`); await sleep(40);
-await cClick('[data-mstep="next"]'); await cClick("[data-rapply]"); await sleep(120);
+await cClick('[data-mstep="next"]'); await cClick("[data-rapply]"); await sleep(300);
+/* Its offset number went with Garden, so a calibration could write it again only once a person says so. */
+const freedAsk = await hostDialog();
+check("Remove: mapped again, a freed sensor's offset is asked about again by HA", freedAsk.open && freedAsk.text.includes("number.environment_left_leaf_temperature_offset") && freedAsk.lines.includes("On the Environment left device in Home Assistant."), freedAsk.lines);
+await sleep(1100); if ((await hostDialog()).open) await hostClick("allow"); await sleep(150);
 check("Remove: a freed sensor can be mapped to another zone", (await ev(`(()=>{const s=zoneById("veg").sensors.find(x=>x.id==="g-left");return !!s && s.pos===null})()`)) === true, await ev(`zoneById("veg").sensors.map(x=>x.id)`));
 await ev(`ui.review=null;ui.guard=null;renderModal();ui.mapw=null;ui.wiz=null;render()`);
 

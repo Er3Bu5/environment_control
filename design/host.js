@@ -35,6 +35,9 @@
     ...["day", "night"].flatMap((p) => ["temperature", "humidity", "vpd"].flatMap((k) => ["min", "target", "max"].map((slot) => `bands.${p}.${k}.${slot}`)))];
   const linkAt = (z, name) => name.split(".").reduce((o, key) => (o && typeof o === "object" ? o[key] : undefined), z.helpers || {});
   const helperLinks = (z) => SETTINGS.map((n) => linkAt(z, n)).filter((e) => typeof e === "string" && HELPER.test(e));
+  /* The numbers the setup links as sensors' leaf temperature offsets, where in use: each is what a calibration writes. */
+  const offsetLinks = (config) => ((config && config.zones) || []).flatMap((z) => (z && Array.isArray(z.sensors) ? z.sensors : []))
+    .filter((x) => x && typeof x.leafEntity === "string" && !x.leafUnused).map((x) => x.leafEntity);
   /* HA's own theme colours, read from this element where HA's theme lands, each the first of its names that holds a plain
      colour. Anything else, such as a url() or a value carrying a semicolon, is left behind and the frame keeps its own. */
   const HA_COLORS = { primary: ["--primary-color"], bg: ["--primary-background-color"], card: ["--ha-card-background", "--card-background-color"],
@@ -480,6 +483,19 @@
         if (had) { had.zones.push(z.id); continue; }
         out.push({ entity: a.entity, zones: [z.id], automation: true, failsafe: a.group === "failsafe" });
       }
+      /* A sensor's offset link decides which number a calibration writes, and the setup names the sensor, so the number is
+         asked about by its own name and device the first time any sensor links it. */
+      const offsets = new Set(offsetLinks(this.config));
+      for (const z of config.zones) for (const x of z && typeof z === "object" && Array.isArray(z.sensors) ? z.sensors : []) {
+        if (!x || typeof x.leafEntity !== "string" || x.leafUnused) continue;
+        const e = x.leafEntity;
+        if (!/^number\.[a-z0-9_]{1,200}$/.test(e)) return "That isn't a leaf temperature offset this panel can set.";
+        if (offsets.has(e)) continue;
+        if (!this._hass.states[e]) return `Home Assistant has no ${e}.`;
+        const had = out.find((o) => o.entity === e);
+        if (had) { if (!had.zones.includes(z.id)) had.zones.push(z.id); continue; }
+        out.push({ entity: e, zones: [z.id], offset: true });
+      }
       const linked = new Set([...this.config.zones.flatMap(helperLinks), ...(roomHelper(this.config) ? [roomHelper(this.config)] : [])]);
       for (const z of config.zones) for (const e of z && typeof z === "object" ? helperLinks(z) : []) {
         if (linked.has(e) || out.some((x) => x.entity === e)) continue;
@@ -500,11 +516,15 @@
       const area = reg.area_id && areas[reg.area_id] ? areas[reg.area_id].name : null;
       const zones = item.zones.map((id) => (config.zones.find((z) => z && z.id === id) || {}).name).filter((n) => typeof n === "string");
       const domain = item.entity.split(".")[0], a = st.attributes || {};
-      const can = item.room ? "Its value can be changed. Every alert's repeat rate comes from it." : item.helper ? "Its value can be changed." : item.automation ? "Can be switched on and off. While it's off, Home Assistant doesn't run it." : domain === "light" && !(a.supported_color_modes || []).some((c) => c !== "onoff") ? CAN.switch : CAN[domain];
+      /* An offset is named with the device HA has its number on, so a number on any other device shows for what it is. */
+      const device = item.offset ? (this._hass.devices || {})[reg.device_id] : null, deviceName = device && (device.name_by_user || device.name);
+      const range = Number.isFinite(a.min) && Number.isFinite(a.max) ? `Its value can be set between ${a.min} and ${a.max}${a.unit_of_measurement ? ` ${a.unit_of_measurement}` : ""}.` : "Its value can be set.";
+      const can = item.offset ? `A leaf temperature offset. ${range}` : item.room ? "Its value can be changed. Every alert's repeat rate comes from it." : item.helper ? "Its value can be changed." : item.automation ? "Can be switched on and off. While it's off, Home Assistant doesn't run it." : domain === "light" && !(a.supported_color_modes || []).some((c) => c !== "onoff") ? CAN.switch : CAN[domain];
       /* Zone names are the user's own and can be a single letter, so each is named as an area or zone, and every line ends in
          a full stop, so a short name never reads as text cut off. */
       /* Automations rarely have an area, so only a failsafe is flagged, because switching one off stops it protecting hardware. */
-      const flag = item.automation ? (item.failsafe ? "Linked as a failsafe. Once allowed, the panel can switch it off." : "") : item.helper ? "" : !area ? "Has no area in Home Assistant." : zones.some((z) => z.toLowerCase() === area.toLowerCase()) ? "" : `In the ${area} area in Home Assistant, not in the ${zones.join(" or ")} area${zones.length > 1 ? "s" : ""}.`;
+      const flag = item.offset ? (deviceName ? `On the ${deviceName} device in Home Assistant.` : device ? "On a device with no name in Home Assistant." : "Isn't on a device in Home Assistant.")
+        : item.automation ? (item.failsafe ? "Linked as a failsafe. Once allowed, the panel can switch it off." : "") : item.helper ? "" : !area ? "Has no area in Home Assistant." : zones.some((z) => z.toLowerCase() === area.toLowerCase()) ? "" : `In the ${area} area in Home Assistant, not in the ${zones.join(" or ")} area${zones.length > 1 ? "s" : ""}.`;
       const facts = [reg.platform, area].filter(Boolean).map(String).join(", ");
       return { name: String(a.friendly_name || item.entity), facts: facts ? `${facts}.` : "", can, flag, zones };
     }
@@ -526,19 +546,21 @@
           return li;
         };
         /* Devices move hardware, so they're always listed. Helpers fold away under a count. */
-        const devices = rows.filter((r) => !r.it.helper && !r.it.automation), autos = rows.filter((r) => r.it.automation), helpers = rows.filter((r) => r.it.helper), list = make("ul");
+        const devices = rows.filter((r) => !r.it.helper && !r.it.automation && !r.it.offset), autos = rows.filter((r) => r.it.automation), offsets = rows.filter((r) => r.it.offset), helpers = rows.filter((r) => r.it.helper), list = make("ul");
         devices.forEach((r) => list.append(item(r)));
         /* Automations are listed too, never folded: a failsafe switched off is a safety decision. */
         autos.forEach((r) => list.append(item(r)));
+        /* And offsets, since one is written to whatever number it names. */
+        offsets.forEach((r) => list.append(item(r)));
         const fold = make("details"), hlist = make("ul");
         fold.append(make("summary", `${helpers.length} helper${helpers.length > 1 ? "s" : ""}: values can be changed.`), hlist);
         helpers.forEach((r) => hlist.append(item(r)));
         const count = (n, word) => (n ? `${n} ${word}${n > 1 ? "s" : ""}` : "");
-        const parts = [count(devices.length, "device"), count(autos.length, "automation"), count(helpers.length, "helper")].filter(Boolean);
+        const parts = [count(devices.length, "device"), count(autos.length, "automation"), count(offsets.length, "leaf offset"), count(helpers.length, "helper")].filter(Boolean);
         const cancel = make("button", "Cancel"), allow = make("button", `Allow ${parts.length > 2 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : parts.join(" and ")}`, "allow");
         cancel.dataset.host = "cancel"; allow.dataset.host = "allow";
         const row = make("div", undefined, "row"); row.append(cancel, allow);
-        dlg.append(style, title, sub, ...(devices.length || autos.length ? [list] : []), ...(helpers.length ? [fold] : []), row);
+        dlg.append(style, title, sub, ...(devices.length || autos.length || offsets.length ? [list] : []), ...(helpers.length ? [fold] : []), row);
         let timer;
         const arm = () => { allow.disabled = true; clearTimeout(timer); timer = setTimeout(() => { allow.disabled = false; }, ARM_MS); };
         const seen = () => { if (document.visibilityState === "visible") arm(); };

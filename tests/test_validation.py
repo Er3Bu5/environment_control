@@ -633,6 +633,14 @@ LINK_CASES = {
         lambda c: _zone(c, "garden").update(name="  "),
         "garden has a name that isn't short text",
     ),
+    "one sensor listed twice in a zone": (
+        lambda c: _zone(c, "garden")["sensors"].append(_sensor(c, "garden", "g-left")),
+        "Environment left is in Zone: Garden twice. Take it out of Garden in Device identification, then add it back.",
+    ),
+    "one sensor listed twice in a linked zone that shares it": (
+        lambda c: _zone(c, "nursery")["sensors"].extend([_sensor(c, "veg", "v-env"), _sensor(c, "veg", "v-env")]),
+        "Veg environment is in Zone: Nursery twice. Take it out of Nursery in Device identification, then add it back.",
+    ),
 }
 
 
