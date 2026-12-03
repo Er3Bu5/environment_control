@@ -15,6 +15,7 @@ import {
   autoRow,
   autoSend,
   autoState,
+  autosLinked,
   autosReported,
   chipViews,
   countOf,
@@ -25,6 +26,7 @@ import {
   groupViews,
   groupsOf,
   linkChanges,
+  linkIdFor,
   linkIssue,
   linkList,
   linkName,
@@ -34,10 +36,12 @@ import {
   offQuestion,
   openLinks,
   ranWords,
+  rebaseLinks,
   removeRow,
   repeatCard,
   repeatChanges,
   repeatHelperOptions,
+  repeatKept,
   repeatLimits,
   repeatNote,
   repeatProblem,
@@ -152,6 +156,12 @@ describe("when an automation last ran", () => {
     expect(ranWords("soon", now)).toBe("");
   });
 
+  it("calls a run a little ahead of the viewer's clock today, even just past midnight or the new year", () => {
+    expect(ranWords("2026-11-18T00:00:20+13:00", Date.parse("2026-11-17T23:59:50+13:00"))).toBe("today at 00:00");
+    expect(ranWords("2027-01-01T00:00:05+13:00", Date.parse("2026-12-31T23:59:58+13:00"))).toBe("today at 00:00");
+    expect(ranWords("2026-11-17T13:31:00+13:00", now)).toBe("today at 13:31");
+  });
+
   it("still calls the day before a daylight saving change yesterday", () => {
     expect(ranWords("2026-09-27T01:00:00+12:00", Date.parse("2026-09-28T01:00:00+13:00"))).toBe("yesterday at 01:00");
     expect(ranWords("2026-04-05T01:00:00+13:00", Date.parse("2026-04-06T01:00:00+12:00"))).toBe("yesterday at 01:00");
@@ -252,6 +262,16 @@ describe("a switch after a tap", () => {
   });
 });
 
+describe("a switch's line once its link goes", () => {
+  it("goes with the last zone that links the automation, so linking it again starts clean", () => {
+    const ctl = { "automation.tent_lights_on": { status: "error" as const, error: "Busy" }, "automation.gone": { status: "sending" as const, want: "on" as const } };
+    expect(autosLinked(ctl, zones)).toEqual({ "automation.tent_lights_on": { status: "error", error: "Busy" } });
+    const kept = { "automation.tent_lights_on": ctl["automation.tent_lights_on"] };
+    expect(autosLinked(kept, zones)).toBeNull();
+    expect(autosLinked(kept, [])).toEqual({});
+  });
+});
+
 describe("switching a failsafe off", () => {
   it("asks first, saying nothing will put the hardware back", () => {
     expect(offQuestion(veg.automations[0], states["automation.failsafe_tent_lights_recovery"])).toEqual({
@@ -284,9 +304,9 @@ describe("counts", () => {
     ]);
   });
 
-  it("makes a card only for a group that links anything, and says when a chip links nothing", () => {
+  it("makes a card only for a group that links anything, its rows by name, and says when a chip links nothing", () => {
     expect(groupViews(garden, "alert", states).map((g) => [g.title, g.count, g.links.map((a) => a.id)])).toEqual([
-      ["Day alerts", "1 of 2 on", ["a1", "a2"]],
+      ["Day alerts", "1 of 2 on", ["a2", "a1"]],
       ["Night alerts", "0 of 1 on", ["a3"]],
     ]);
     expect(groupViews(garden, "control", states)).toEqual([]);
@@ -348,6 +368,18 @@ describe("the alert repeat", () => {
     expect(repeatChanges(room, live, undefined)).toEqual([]);
     expect(repeatChanges(room, live, "")).toHaveLength(1);
     expect(repeatChanges(room, { "input_number.alert_repeat_window": st("15", {}) }, "20")).toEqual([{ label: "Alert repeat window", before: "15", after: "20" }]);
+  });
+
+  it("lets go of a box typed to the helper's own value once the helper moves, so it isn't later a change", () => {
+    const moved = { "input_number.alert_repeat_window": st("30", helper.attributes) };
+    expect(repeatKept(room, live, moved, "15")).toBeUndefined();
+    expect(repeatKept(room, live, moved, "15.0")).toBeUndefined();
+    expect(repeatKept(room, live, moved, "20")).toBe("20");
+    expect(repeatKept(room, live, { ...live }, "15")).toBe("15");
+    expect(repeatKept(room, live, moved, undefined)).toBeUndefined();
+    /* Nothing to measure it against while HA didn't have the helper, so what was typed stays. */
+    expect(repeatKept(room, {}, moved, "15")).toBe("15");
+    expect(repeatKept({}, live, moved, "15")).toBe("15");
   });
 
   it("has nothing to apply while HA doesn't have the helper or none is linked", () => {
@@ -559,28 +591,109 @@ describe("saving links", () => {
     ]);
   });
 
-  it("gives a new link a fresh id past the highest the zone had, never one a removed link had", () => {
+  it("gives a new link an id from its automation, after the links that stay", () => {
     expect(linksToSave(had, { "automation.one": "alert_day", "automation.new": "control", "automation.newer": "failsafe" }, {})).toEqual([
       { id: "a1", entity: "automation.one", group: "alert_day" },
-      { id: "a5", entity: "automation.new", group: "control" },
-      { id: "a6", entity: "automation.newer", group: "failsafe" },
+      { id: "e-new", entity: "automation.new", group: "control" },
+      { id: "e-newer", entity: "automation.newer", group: "failsafe" },
     ]);
-    expect(linksToSave([], { "automation.x": "control" }, {})).toEqual([{ id: "a1", entity: "automation.x", group: "control" }]);
-    expect(linksToSave([{ id: "a01", entity: "automation.y", group: "control" }, { id: "a2x", entity: "automation.z", group: "control" }], { "automation.x": "control" }, {})).toEqual([
-      { id: "a2", entity: "automation.x", group: "control" },
-    ]);
+    expect(linksToSave([], { "automation.x": "control" }, {})).toEqual([{ id: "e-x", entity: "automation.x", group: "control" }]);
   });
+
+  it("never brings back an id an earlier save freed for a different automation", () => {
+    const first = linksToSave([{ id: "a1", entity: "automation.one", group: "control" }, { id: "a2", entity: "automation.two", group: "control" }], { "automation.one": "control" }, {});
+    expect(first).toEqual([{ id: "a1", entity: "automation.one", group: "control" }]);
+    const second = linksToSave(first, { "automation.one": "control", "automation.three": "control" }, {});
+    expect(second.map((a) => a.id)).toEqual(["a1", "e-three"]);
+    /* One unlinked and linked again comes back under the id its automation gives, never one another had. */
+    const third = linksToSave([], { "automation.three": "control" }, {});
+    expect(third[0].id).toBe(second[1].id);
+  });
+
+  it("keeps an id from a long object id inside the 64 characters a link id may have, and apart from one that starts the same", () => {
+    const long = `automation.${"a".repeat(150)}_one`, other = `automation.${"a".repeat(150)}_two`;
+    const [a, b] = [linkIdFor(long), linkIdFor(other)];
+    for (const id of [a, b, linkIdFor(`automation.${"b".repeat(62)}`), linkIdFor(`automation.${"b".repeat(63)}`)]) expect(id).toMatch(/^[a-z0-9_-]{1,64}$/);
+    expect(a).not.toBe(b);
+    expect(linkIdFor(long)).toBe(a);
+    expect(linkIdFor(`automation.${"b".repeat(62)}`)).toBe(`e-${"b".repeat(62)}`);
+    expect(linkIdFor(`automation.${"b".repeat(63)}`)).toMatch(new RegExp(`^e-${"b".repeat(45)}-[0-9a-f]{16}$`));
+  });
+
+  const draft = (zoneId: string, links: AutomationLink[], change: (d: ReturnType<typeof openLinks>) => void) => {
+    const d = openLinks(readZones([{ id: zoneId, name: zoneId, automations: links }])[0], null);
+    change(d);
+    return d;
+  };
 
   it("applies to the zone as it's stored when saving, and stores no list for a zone that links nothing", () => {
     const c = copyConfig([{ id: "veg", name: "Veg", automations: had, extra: 1 }, { id: "garden", name: "Garden" }], []);
-    applyLinks(c, "veg", { "automation.four": "failsafe", "automation.new": "alert_night" }, {});
-    expect(c.zones[0]).toEqual({ id: "veg", name: "Veg", extra: 1, automations: [{ id: "a4", entity: "automation.four", group: "failsafe" }, { id: "a5", entity: "automation.new", group: "alert_night" }] });
-    applyLinks(c, "veg", {}, {});
+    applyLinks(c, draft("veg", had, (d) => (d.pick = { "automation.four": "failsafe", "automation.new": "alert_night" })));
+    expect(c.zones[0]).toEqual({ id: "veg", name: "Veg", extra: 1, automations: [{ id: "a4", entity: "automation.four", group: "failsafe" }, { id: "e-new", entity: "automation.new", group: "alert_night" }] });
+    applyLinks(c, draft("veg", readZones(c.zones)[0].automations, (d) => (d.pick = {})));
     expect("automations" in c.zones[0]).toBe(false);
-    applyLinks(c, "garden", { "automation.x": "control" }, {});
-    expect(c.zones[1].automations).toEqual([{ id: "a1", entity: "automation.x", group: "control" }]);
-    applyLinks(c, "gone", { "automation.x": "control" }, {});
+    applyLinks(c, draft("garden", [], (d) => (d.pick = { "automation.x": "control" })));
+    expect(c.zones[1].automations).toEqual([{ id: "e-x", entity: "automation.x", group: "control" }]);
+    applyLinks(c, draft("gone", [], (d) => (d.pick = { "automation.x": "control" })));
     expect(c.zones).toHaveLength(2);
+  });
+
+  it("applies only the draft's own changes, so a link another window saved meanwhile stays", () => {
+    const d = draft("veg", had, (x) => {
+      delete x.pick["automation.one"];
+      x.pick["automation.new"] = "control";
+      x.names["automation.four"] = "Four";
+    });
+    /* Saved elsewhere since the page opened: one more link, and custom moved to another group. */
+    const elsewhere = [...had.slice(0, 2), { id: "custom", entity: "automation.custom", group: "failsafe" }, { id: "e-porch", entity: "automation.porch", group: "control", name: "Porch" }];
+    const c = copyConfig([{ id: "veg", name: "Veg", automations: elsewhere }], []);
+    applyLinks(c, d);
+    expect(c.zones[0].automations).toEqual([
+      { id: "a4", entity: "automation.four", group: "failsafe", name: "Four" },
+      { id: "custom", entity: "automation.custom", group: "failsafe" },
+      { id: "e-porch", entity: "automation.porch", group: "control", name: "Porch" },
+      { id: "e-new", entity: "automation.new", group: "control" },
+    ]);
+  });
+});
+
+describe("a Link automations draft when the zone's links change elsewhere", () => {
+  const had: AutomationLink[] = [
+    { id: "a1", entity: "automation.one", group: "alert_day" },
+    { id: "a2", entity: "automation.two", group: "failsafe", name: "Two" },
+  ];
+  const zoneWith = (links: AutomationLink[]) => readZones([{ id: "veg", name: "Veg", automations: links }])[0];
+
+  it("takes in what was saved elsewhere and keeps its own changes, so the review lists only those", () => {
+    const d = openLinks(zoneWith(had), "alert");
+    toggleLink(d, "automation.new");
+    setLinkGroup(d, "automation.one", "alert_night");
+    setLinkName(d, "automation.two", "Second");
+    const now = rebaseLinks(d, [...had, { id: "e-porch", entity: "automation.porch", group: "control", name: "Porch" }]);
+    expect(now.was).toEqual({ "automation.one": "alert_day", "automation.two": "failsafe", "automation.porch": "control" });
+    expect(now.pick).toEqual({ "automation.one": "alert_night", "automation.two": "failsafe", "automation.porch": "control", "automation.new": "control" });
+    expect(now.names).toEqual({ "automation.two": "Second", "automation.porch": "Porch" });
+    expect([now.from, now.zoneId]).toEqual(["alert", "veg"]);
+    expect(linkChanges(now, [], {}).map((c) => [c.label, c.before, c.after])).toEqual([
+      ["automation.one", "Day alerts", "Night alerts"],
+      ["automation.new", "Not linked", "Control"],
+      ["Name", "Two", "Second"],
+    ]);
+  });
+
+  it("lets one unlinked elsewhere go, unless the draft changed its group", () => {
+    const d = openLinks(zoneWith(had), null);
+    setLinkGroup(d, "automation.one", "control");
+    setLinkName(d, "automation.two", "Second");
+    const now = rebaseLinks(d, []);
+    expect(now.pick).toEqual({ "automation.one": "control" });
+    expect(linkChanges(now, [], {}).map((c) => [c.label, c.before, c.after])).toEqual([["automation.one", "Not linked", "Control"]]);
+  });
+
+  it("is left as it is while the zone's links are as it last saw them", () => {
+    const d = openLinks(zoneWith(had), null);
+    toggleLink(d, "automation.new");
+    expect(rebaseLinks(d, had.map((a) => ({ ...a })))).toBe(d);
   });
 });
 
@@ -676,10 +789,13 @@ describe("a link's own name", () => {
     expect(linksToSave(had, { "automation.failsafe_tent_lights_recovery": "failsafe", "automation.tent_lights_on": "control", "automation.new": "alert_day" }, { "automation.failsafe_tent_lights_recovery": "", "automation.tent_lights_on": " On ", "automation.new": "Fresh" })).toEqual([
       { id: "a1", entity: "automation.failsafe_tent_lights_recovery", group: "failsafe" },
       { id: "a2", entity: "automation.tent_lights_on", group: "control", name: "On" },
-      { id: "a4", entity: "automation.new", group: "alert_day", name: "Fresh" },
+      { id: "e-new", entity: "automation.new", group: "alert_day", name: "Fresh" },
     ]);
     const c = copyConfig([{ id: "veg", name: "Veg", automations: had }], []);
-    applyLinks(c, "veg", { "automation.failsafe_tent_lights_recovery": "failsafe" }, { "automation.failsafe_tent_lights_recovery": "Tent lights back on" });
+    const d = openLinks(named, null);
+    d.pick = { "automation.failsafe_tent_lights_recovery": "failsafe" };
+    d.names = { "automation.failsafe_tent_lights_recovery": "Tent lights back on" };
+    applyLinks(c, d);
     expect(c.zones[0].automations).toEqual([{ id: "a1", entity: "automation.failsafe_tent_lights_recovery", group: "failsafe", name: "Tent lights back on" }]);
   });
 });

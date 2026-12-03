@@ -37,14 +37,22 @@ const states: Record<string, HaState> = {
 };
 
 describe("a linked zone's parent automations", () => {
-  it("are every one of the parent's on the chip, and none for a zone that isn't linked or a parent itself", () => {
-    expect(parentLinks(zones, nursery, "failsafe").map((a) => a.entity)).toEqual(["automation.failsafe_tent_lights_recovery", "automation.failsafe_veg_fans_auto_on"]);
-    expect(parentLinks(zones, nursery, "alert").map((a) => a.entity)).toEqual(["automation.veg_door"]);
-    expect(parentLinks(zones, nursery, "control")).toEqual([]);
-    expect(parentLinks(zones, garden, "alert")).toEqual([]);
-    expect(parentLinks(zones, veg, "failsafe")).toEqual([]);
+  it("are every one of the parent's on the chip, by the name each shows, and none for a zone that isn't linked or a parent itself", () => {
+    expect(parentLinks(zones, nursery, "failsafe", states).map((a) => a.entity)).toEqual(["automation.failsafe_veg_fans_auto_on", "automation.failsafe_tent_lights_recovery"]);
+    expect(parentLinks(zones, nursery, "alert", states).map((a) => a.entity)).toEqual(["automation.veg_door"]);
+    expect(parentLinks(zones, nursery, "control", states)).toEqual([]);
+    expect(parentLinks(zones, garden, "alert", states)).toEqual([]);
+    expect(parentLinks(zones, veg, "failsafe", states)).toEqual([]);
     expect(parentHasAutos(zones, nursery)).toBe(true);
     expect(parentHasAutos(zones, garden)).toBe(false);
+  });
+
+  it("go group by group, as the parent's own dialog shows them, and by name within a group", () => {
+    const family = readZones([
+      { id: "p", name: "P", automations: [link("a1", "zed_device", "alert_device"), link("a2", "zed_day", "alert_day"), link("a3", "able_day", "alert_day"), link("a4", "able_night", "alert_night")] },
+      { id: "c", name: "C", parent: "p" },
+    ]);
+    expect(parentLinks(family, family[1], "alert", {}).map((a) => a.entity.slice(11))).toEqual(["able_day", "zed_day", "able_night", "zed_device"]);
   });
 
   it("star only the chips the parent has some on, keeping the zone's own count and saying the asterisk in words", () => {
@@ -57,7 +65,7 @@ describe("a linked zone's parent automations", () => {
   });
 
   it("draw read only, with the parent's name for each and what HA reports, never locked or waiting", () => {
-    const [named, plain] = parentLinks(zones, nursery, "failsafe");
+    const [plain, named] = parentLinks(zones, nursery, "failsafe", states);
     expect(roRow(named, states[named.entity], 0)).toMatchObject({ name: "Tent lights back", on: true, sub: "On. Never triggered.", ro: true, locked: false, line: null });
     expect(roRow(plain, states[plain.entity], 0)).toMatchObject({ name: "Failsafe Veg Fans Auto On", on: false, sub: "Off. Never triggered.", ro: true });
   });
