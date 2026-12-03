@@ -5,6 +5,10 @@ until it is started: on 2026-11-10 the first real release died at startup becaus
 asked for pull-requests: read and release.yml's validate job granted contents: read only. Ordinary CI never
 calls validate.yml that way, so nothing caught it.
 
+It pins what each workflow may be: the files there are, the events that start each one, and the most each job may be
+granted, with every action pinned to a commit. A new workflow, a new trigger, or a job that writes or asks for more
+fails until the table below changes in the same pull request, where a reviewer sees it.
+
 It also holds the one way a release goes out with no approval to betas of main. publish.yml publishes through the
 release environment, which waits for the owner, unless its caller asks for the beta environment, which has no reviewer.
 Only beta.yml may ask for that, only for main, and publish.yml must refuse anything but a beta version there.
@@ -13,12 +17,26 @@ Usage: python3 scripts/check_workflows.py [repo_root]
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
 import yaml
 
 LEVEL = {"none": 0, "read": 1, "write": 2}
+# Each workflow file there may be, the events that may start it, and the jobs that may be granted more than READ_ONLY,
+# with the most each may have. Writing is the release's alone: publish.yml's publish job and the two jobs that call it.
+RELEASE_WRITE = {"contents": "write", "id-token": "write", "attestations": "write"}
+READ_ONLY = {"contents": "read", "actions": "read", "pull-requests": "read"}
+WORKFLOWS = {
+    "validate.yml": ({"pull_request", "schedule", "workflow_dispatch", "workflow_call"}, {}),
+    "beta.yml": ({"schedule", "workflow_dispatch"}, {"beta": RELEASE_WRITE}),
+    "release.yml": ({"workflow_dispatch"}, {"publish": RELEASE_WRITE}),
+    "publish.yml": ({"workflow_call"}, {"publish": RELEASE_WRITE}),
+}
+# The release build restores no cache: a test job on main can save one under the key it would read.
+NO_CACHE = {"publish.yml"}
+PINNED_ACTION = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}$")
 
 
 def permissions(block: object) -> dict[str, int]:
@@ -38,6 +56,44 @@ def granted(grant: dict[str, int], scope: str) -> int:
     return max(grant.get(scope, 0), grant.get("*", 0))
 
 
+def triggers(spec: dict) -> set[str]:
+    on = spec.get("on", spec.get(True))  # YAML 1.1 reads a bare on: as true
+    return {on} if isinstance(on, str) else set(on or [])
+
+
+def pinned_workflows(workflows: Path) -> list[str]:
+    """Problems with what the workflows are, against WORKFLOWS: files, triggers, grants, actions and caches."""
+    out = []
+    files = {f.name for f in workflows.iterdir() if f.suffix in (".yml", ".yaml")}
+    for name in sorted(files - WORKFLOWS.keys()):
+        out.append(f"{name} isn't a workflow this check knows; add it to WORKFLOWS with its triggers and grants")
+    for name in sorted(files & WORKFLOWS.keys()):
+        spec = yaml.safe_load((workflows / name).read_text())
+        allowed, writers = WORKFLOWS[name]
+        if extra := triggers(spec) - allowed:
+            out.append(f"{name} is started by {sorted(extra)}, which WORKFLOWS doesn't allow it")
+        if spec.get("permissions") != {}:
+            out.append(f"{name} grants {spec.get('permissions')!r} to every job; it must be {{}}, each job asking")
+        for job_id, job in (spec.get("jobs") or {}).items():
+            most = permissions(writers.get(job_id, READ_ONLY))
+            for scope, level in permissions(job.get("permissions", spec.get("permissions"))).items():
+                if level > granted(most, scope):
+                    out.append(f"{name} job '{job_id}' asks for {scope} beyond what WORKFLOWS allows it")
+            steps = job.get("steps") or []
+            called = job.get("uses")
+            if called and called not in {f"./.github/workflows/{f}" for f in files}:
+                out.append(f"{name} job '{job_id}' calls {called}, which isn't one of the workflows here")
+            for uses in [str(step["uses"]) for step in steps if "uses" in step]:
+                if not PINNED_ACTION.match(uses):
+                    out.append(f"{name} job '{job_id}' uses {uses}, which isn't an action pinned to a commit")
+            cached = any(
+                "cache" in (step.get("with") or {}) or "actions/cache" in str(step.get("uses")) for step in steps
+            )
+            if name in NO_CACHE and cached:
+                out.append(f"{name} job '{job_id}' restores a cache, which a test job on main can write")
+    return out
+
+
 def unapproved_publishing(workflows: Path) -> list[str]:
     """Problems with who may publish without the owner's approval: beta.yml alone, for main, and only a beta."""
     out = []
@@ -51,9 +107,11 @@ def unapproved_publishing(workflows: Path) -> list[str]:
             if asked != wanted:
                 out.append(f"{caller.name} job '{job_id}' publishes through '{asked}', where it must use '{wanted}'")
     beta = yaml.safe_load((workflows / "beta.yml").read_text())
-    if "refs/heads/main" not in str((beta.get("jobs") or {}).get("plan", {}).get("if", "")):
+    if (beta.get("jobs") or {}).get("plan", {}).get("if") != "${{ github.ref == 'refs/heads/main' }}":
         out.append("beta.yml's plan job doesn't stop a run that isn't on main, and a beta needs no approval")
-    if any(job_id != "plan" and "plan" not in str(job.get("needs", "")) for job_id, job in beta["jobs"].items()):
+    needs = {job_id: [job.get("needs")] if isinstance(job.get("needs"), str) else job.get("needs") or []
+             for job_id, job in beta["jobs"].items()}  # fmt: skip
+    if any(job_id != "plan" and "plan" not in after for job_id, after in needs.items()):
         out.append("beta.yml has a job that doesn't wait for plan, which is what stops a run that isn't on main")
     publish = yaml.safe_load((workflows / "publish.yml").read_text())["jobs"]["publish"]
     if publish.get("environment") != "${{ inputs.environment }}":
@@ -86,6 +144,7 @@ def main() -> int:
                             f"{caller.name} job '{job_id}' calls {Path(uses).name}, whose job '{called_id}' needs "
                             f"{scope}: {need}, which the caller doesn't grant"
                         )
+    problems += pinned_workflows(workflows)
     problems += unapproved_publishing(workflows)
     for p in problems:
         print(f"FAIL {p}")
