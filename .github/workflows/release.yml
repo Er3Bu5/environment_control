@@ -3,6 +3,8 @@ name: Release
 # Run by hand from the Actions tab, on the web or the GitHub app. A dry run builds the zip and keeps it as a workflow
 # artifact; a real run attests it and publishes a GitHub release, which is what Home Assistant's Marketplace
 # offers as an update. Betas normally come from the Beta workflow after each merge, so this is mostly for full releases.
+# A fix to the stable release, made while main holds work that isn't ready, is run from main too, with patch ticked:
+# the README's "Fixing a released version" has the steps.
 on:
   workflow_dispatch:
     inputs:
@@ -18,6 +20,10 @@ on:
         description: "What this release is, in a few words. Home Assistant shows it after the tag"
         type: string
         default: ""
+      patch:
+        description: "A fix to the stable release: build the patch/<version> branch instead of main"
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -27,28 +33,49 @@ concurrency:
 
 jobs:
   # The suites already ran on this content in its pull request, and Validate's last job recorded it by its git tree
-  # hash. A real release checks that record rather than running them again; the release environment accepts main
-  # only, so the commit is one that arrived through a pull request.
+  # hash. A real release checks that record rather than running them again. The release environment accepts main
+  # only, so this is main's own copy of the workflow, and what it builds arrived through a pull request: main's commit,
+  # or the head of a patch branch, which GitHub's rules have to hold to pull requests the same way.
   validated:
     name: Validated
     runs-on: ubuntu-24.04
     permissions:
       actions: read
       contents: read
+    outputs:
+      sha: ${{ steps.build.outputs.sha }}
     steps:
+      # Every branch and tag, to find a patch branch's head and tell whether it starts from the stable release's tag.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Work out what to build
+        id: build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ inputs.version }}
+          PATCH: ${{ inputs.patch }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          python3 scripts/release_branch.py "$VERSION" "$PATCH" "$DRY_RUN" "$GITHUB_REF" "$GITHUB_SHA" > "$RUNNER_TEMP/build" \
+            || { echo "::error::$(cat "$RUNNER_TEMP/build")"; exit 1; }
+          head -n 1 "$RUNNER_TEMP/build" >> "$GITHUB_OUTPUT"
+          tail -n +2 "$RUNNER_TEMP/build" >> "$GITHUB_STEP_SUMMARY"
       - name: Check this content passed Validate
         if: ${{ !inputs.dry_run }}
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           REPO_ID: ${{ github.repository_id }}
-          SHA: ${{ github.sha }}
+          SHA: ${{ steps.build.outputs.sha }}
         run: |
           tree=$(gh api "repos/$GH_REPO/commits/$SHA" --jq .commit.tree.sha)
           # Only a run on this repository's own branches counts: a fork's pull request runs a workflow it can edit.
           found=$(gh api "repos/$GH_REPO/actions/artifacts?name=tested-tree-$tree&per_page=100" \
             --jq "[.artifacts[] | select(.expired | not) | select(.workflow_run.head_repository_id == $REPO_ID)] | length")
-          [ "$found" -gt 0 ] || { echo "::error::Validate hasn't passed on this content (tree $tree). Run Validate on main by hand, then Release again."; exit 1; }
+          [ "$found" -gt 0 ] || { echo "::error::Validate hasn't passed on this content (tree $tree). Run Validate by hand on the branch being built, then Release again."; exit 1; }
 
   publish:
     name: Build and publish
@@ -63,5 +90,6 @@ jobs:
     with:
       version: ${{ inputs.version }}
       title: ${{ inputs.title }}
-      ref: ${{ github.sha }}
+      # The commit validated checked: main's, or the patch branch's head as it was then, never wherever it is now.
+      ref: ${{ needs.validated.outputs.sha }}
       publish: ${{ !inputs.dry_run }}
