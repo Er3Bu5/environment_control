@@ -24,12 +24,14 @@ describe("a sensor's line", () => {
 
   it("works VPD out from temperature and humidity at the sensor's offset when it has no VPD of its own", () => {
     const h = hist({
-      "sensor.t": { first: null, values: [[25, 25, 25], null, null, null, null, null] },
-      "sensor.h": { first: null, values: [[60, 60, 60], [60, 60, 60], null, null, null, null] },
+      "sensor.t": { first: null, values: [[25, 25, 25], null, [-237.3, -237.3, -237.3], null, null, null] },
+      "sensor.h": { first: null, values: [[60, 60, 60], [60, 60, 60], [60, 60, 60], null, null, null] },
     });
     const line = sensorLine(board("a", { temperature: "sensor.t", humidity: "sensor.h" }, { leaf: -1 }), "vpd", h, {});
     expect(line?.[0].v).toBeCloseTo(calcVpd(25, 60, -1), 9);
     expect(line?.[1].v).toBeNull();
+    /* A failing sensor's temperature, which the formula has no answer for, is a gap too. */
+    expect(line?.[2]).toEqual({ t: END - 2100, v: null, lo: null, hi: null });
   });
 
   it("ends on the live reading, and on a gap when the sensor is dead or stale", () => {
