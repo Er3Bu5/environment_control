@@ -10,12 +10,18 @@
 - The host posts to the frame's window once, the init that hands over their channel, and everything else on that
   channel; it watches the frame's loads, so a page that replaces the built one is stopped. The frame says only its ready
   on the host's window, and everything else on the channel.
-- The frame's source has no network, no eval and no service calls; the built frame carries the no-network CSP.
+- The frame's source has no network, no eval and no service calls, and writes no HTML from strings, which could bring in
+  a link or a page of its own even where no script runs.
+- The built frame carries the no-network CSP ahead of anything it governs, and the one script it allows by hash is the
+  one in the page.
 Usage: python3 scripts/check_frontend_safety.py [repo_root]
 """
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import json
 import re
 import sys
 from pathlib import Path
@@ -44,8 +50,17 @@ CONNECTION_MEMBERS = {"addEventListener", "removeEventListener", "sendMessagePro
 HASS_HELD = re.compile(
     r"(?P<h>this\._hass)\s*=(?!=)|!(?P<n>this\._hass)\b|(?P<a>this\._hass)\s*&&|return (?P<r>this\._hass);"
 )
-# Ways into Home Assistant, the network or new code that the host doesn't use, refused under any object's name, and the
-# string-to-HTML sinks, which in HA's page would run script with the admin's login.
+# What turns a string into HTML. In HA's page, where the host is, that would run script with the admin's login.
+HTML_SINKS = {
+    "innerHTML": r"\binnerHTML\b",
+    "outerHTML": r"\bouterHTML\b",
+    "insertAdjacentHTML": r"\binsertAdjacentHTML\b",
+    "document.write": r"\bdocument\.write(ln)?\b",
+    "DOMParser": r"\bDOMParser\b",
+    "createContextualFragment": r"\bcreateContextualFragment\b",
+    "setHTMLUnsafe": r"\b(set|parse)HTMLUnsafe\b",
+}
+# Ways into Home Assistant, the network or new code that the host doesn't use, refused under any object's name.
 HOST_BANNED = {
     "callWS": r"\bcallWS\b",
     "callApi": r"\bcallApi(Raw)?\b",
@@ -63,13 +78,7 @@ HOST_BANNED = {
     "eval": r"\beval\s*\(",
     "new Function": r"\bnew\s+Function\s*\(",
     "import()": r"\bimport\s*\(",
-    "innerHTML": r"\binnerHTML\b",
-    "outerHTML": r"\bouterHTML\b",
-    "insertAdjacentHTML": r"\binsertAdjacentHTML\b",
-    "document.write": r"\bdocument\.write(ln)?\b",
-    "DOMParser": r"\bDOMParser\b",
-    "createContextualFragment": r"\bcreateContextualFragment\b",
-    "setHTMLUnsafe": r"\b(set|parse)HTMLUnsafe\b",
+    **HTML_SINKS,
 }
 # The messages the host acts on from the frame. Each is a way into the code that holds the login, so adding one is a
 # deliberate change here, made with its tests.
@@ -104,8 +113,38 @@ FRAME_BANNED = {
     "a navigation of its own page": r"\blocation\s*=(?!=)|\blocation\.(href|assign|replace)\b",
     "http-equiv": r"http-equiv",
     "RTCPeerConnection": r"\bRTCPeerConnection\b",
+    **HTML_SINKS,
+    "srcdoc": r"\bsrcdoc\b",
+    # Lit's own ways to put a string in as markup.
+    "unsafeHTML": r"\bunsafe(HTML|SVG|MathML|Static)\b",
+    "lit's static templates": r"\bstatic-html\b",
 }
-CSP = "default-src 'none'; script-src 'sha256-"
+# The built page: the CSP comes before anything it could govern, and the page has one script, the last thing in it.
+PAGE = re.compile(
+    r"""<!doctype html><html lang="en"><head><meta charset="utf-8">"""
+    r"""<meta http-equiv="Content-Security-Policy" content="default-src 'none'; """
+    r"""script-src 'sha256-(?P<hash>[\w+/=]+)'; style-src 'unsafe-inline'; font-src data:">(?P<head>.*?)</head>"""
+    r"""<body><ec-app></ec-app><script>(?P<script>.*)</script></body></html>""",
+    re.DOTALL,
+)
+
+
+def built_page(frame_js: str) -> list[str]:
+    """Problems with the page the built frame.js holds, as frontend/build.mjs writes it."""
+    held = re.search(r'^export default (".*");$', frame_js, re.MULTILINE)
+    # build.mjs also escapes the start of an HTML comment, which JSON has no escape for.
+    page = json.loads(held[1].replace("<\\!--", "<!--")) if held else ""
+    m = PAGE.fullmatch(page)
+    if not m:
+        return ["the built frame must be the one page build.mjs writes, with the no-network CSP first in its head"]
+    out = []
+    if re.search(r"<(script|meta http-equiv|base|link)\b", m["head"], re.IGNORECASE):
+        out.append("the built frame's head must hold only its viewport and styles after the CSP")
+    if "</script" in m["script"].lower():
+        out.append("the built frame must have one script")
+    if base64.b64encode(hashlib.sha256(m["script"].encode()).digest()).decode() != m["hash"]:
+        out.append("the built frame's CSP must allow the script the page has, and no other")
+    return out
 
 
 def host_reaches_ha(host: str) -> list[str]:
@@ -185,8 +224,7 @@ def main() -> int:
     frame_js = built / "frame.js"
     if frame_js.exists():
         text = frame_js.read_text(encoding="utf-8")
-        if CSP not in text or "style-src 'unsafe-inline'; font-src data:" not in text:
-            problems.append("frame.js: the built frame must carry the no-network CSP")
+        problems += [f"frame.js: {p}" for p in built_page(text)]
         if built.joinpath("host.js").read_text(encoding="utf-8") != host:
             problems.append("host.js: the built host must be the source exactly")
 
