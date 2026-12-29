@@ -1634,7 +1634,9 @@ function untilState(check, ms) {
   });
 }
 function statesChanged(states) {
+  const helper = room.alertRepeat, helperWas = helper && haStates[helper];
   Object.assign(haStates, states);
+  repeatFollows(helperWas);
   sensorsFromStates();
   for (const w of [...stateWaiters]) if (w.check()) { clearTimeout(w.timer); stateWaiters.delete(w); w.resolve(true); }
   for (const d of devices) {
@@ -2095,6 +2097,8 @@ const autoName = (a) => (typeof a.name === "string" && a.name.trim()) || haAutoN
 /* The link a zone runs for an automation, its parent's included, since a linked zone shows what its parent runs. A cause in
    the log that names no entity is matched on Home Assistant's name, which is all it carries. */
 const linkIn = (z, entity, haName) => [z, parentOf(z)].filter(Boolean).flatMap((x) => x.automations || []).find((a) => (entity ? a.entity === entity : !!haName && haAutoName(a.entity) === haName)) || null;
+/* Rows go by the name they show, as Link automations lists them, rather than the order they happen to be stored in. */
+const byAutoName = (a, b) => autoName(a).localeCompare(autoName(b), undefined, { sensitivity: "base" }) || a.entity.localeCompare(b.entity);
 /* An automation belongs to one zone, so this is the zone, other than z, that has it saved, if any. */
 const autoZoneElsewhere = (z, entity) => zones.find((o) => o.id !== z.id && (o.automations || []).some((x) => x.entity === entity)) || null;
 /* Only a suggestion. Names follow no rule Home Assistant enforces, and this room's own dashboard keeps an alert named ..._day
@@ -2111,7 +2115,8 @@ function ranWords(iso) {
   const t = Date.parse(iso);
   if (!Number.isFinite(t)) return "";
   const at = new Date(t).toLocaleTimeString("en-NZ", { hour: "2-digit", minute: "2-digit", hour12: false });
-  const days = Math.round((new Date(MOCK_CLOCK).setHours(0, 0, 0, 0) - new Date(t).setHours(0, 0, 0, 0)) / 864e5);
+  /* HA's clock can run a little ahead of the viewer's, so a run still to come by this clock ran today, not on a date. */
+  const days = Math.max(0, Math.round((new Date(MOCK_CLOCK).setHours(0, 0, 0, 0) - new Date(t).setHours(0, 0, 0, 0)) / 864e5));
   return days === 0 ? `today at ${at}` : days === 1 ? `yesterday at ${at}` : `${new Date(t).toLocaleDateString("en-NZ", { day: "numeric", month: "short" })} at ${at}`;
 }
 const autoCtl = {};
@@ -2195,7 +2200,8 @@ function autosNotice(z) {
 }
 /* A linked zone's page lists its parent's automations for the chip after its own, read only, all groups in one card. */
 function fromParent(z, page) {
-  const p = parentOf(z), list = p ? autosOf(p, page) : [];
+  /* Group by group, as the parent's own dialog shows them. */
+  const p = parentOf(z), list = p ? Object.keys(AUTO_GROUPS).flatMap((g) => autosOf(p, page).filter((a) => a.group === g).sort(byAutoName)) : [];
   if (!list.length) return "";
   return `<section class="card" data-fromzone="${p.id}"><div><h3>From Zone: ${esc(p.name)}</h3><p class="small muted">These belong to Zone: ${esc(p.name)} and run devices this zone shares. ${esc(editInAgain(p))}.</p></div><div class="devs">${list.map((a) => autoRow(a, z, p)).join("")}</div></section>`;
 }
@@ -2205,7 +2211,7 @@ function fromParent(z, page) {
 function autosDialog(z) {
   const au = ui.autos, page = au.page, p = AUTO_PAGES[page], list = autosOf(z, page), par = parentOf(z);
   const sections = Object.entries(AUTO_GROUPS).filter(([, [pg]]) => pg === page).map(([g, [, title]]) => {
-    const rows = list.filter((a) => a.group === g);
+    const rows = list.filter((a) => a.group === g).sort(byAutoName);
     return rows.length ? `<section class="card" data-agroup="${g}"><div class="card-head"><h3>${title}</h3><span class="small muted" data-autocount="${z.id}:${g}">${autoCount(`${z.id}:${g}`)}</span></div><div class="devs">${rows.map((a) => autoRow(a, z)).join("")}</div></section>` : "";
   }).join("");
   const empty = `<div class="notice calm" id="autos-empty"><strong>No ${p.title.toLowerCase()} linked to ${esc(z.name)} yet.</strong><span>Link automations in Setup.</span></div>`;
@@ -2238,6 +2244,14 @@ function repeatCard() {
   const a = st.attributes || {}, v = ui.autos.repeat === undefined ? st.state : ui.autos.repeat, bad = repeatProblem(v, a);
   return `<section class="card" id="alert-repeat"><h2>Alert repeat window</h2><p class="small muted">${REPEAT_ABOUT}</p><p class="small muted">While an alert stays breached, it buzzes your phone at most once every this many minutes, and 0 buzzes on every update. One helper sets it for every alert in Home Assistant, irrigation and power included.</p>
     <label class="field" for="repeat-in">Minutes between buzzes<input id="repeat-in" type="number" inputmode="numeric" min="${esc(a.min)}" max="${esc(a.max)}" step="${esc(a.step)}" value="${esc(v)}" aria-invalid="${!!bad}" aria-describedby="repeat-bad"></label><p class="small crit-text" id="repeat-bad"${bad ? "" : " hidden"}>${esc(bad)}</p><p class="small muted">On your helper, ${esc(e)}.</p></section>`;
+}
+/* The box follows the helper while it holds no change. One typed to the helper's own value is no change, so when the
+   helper moves it follows too, rather than holding the old value up as a change nobody made. */
+function repeatFollows(was) {
+  const au = ui.autos, e = room.alertRepeat, now = e && haStates[e], box = $("#repeat-in");
+  if (!au || !was || !now || now.state === was.state) return;
+  if (au.repeat !== undefined && String(au.repeat).trim() !== "" && Number(au.repeat) === Number(was.state)) { au.repeat = undefined; draftSync(); }
+  if (au.repeat === undefined && box) box.value = now.state;
 }
 function repeatDraft(au) {
   const e = room.alertRepeat, st = e && haStates[e];
@@ -2342,26 +2356,43 @@ function linkDraft(lw) {
     note: "Only Environment Control changes, and Home Assistant keeps running every automation as it is. Home Assistant asks you before a newly linked one can be switched from here.",
     apply: (done) => saveLinks(lw, done), discard: () => { lw.pick = { ...lw.was }; lw.names = { ...lw.wasNames }; render(); }, back: () => guarded(closeLinkAutos) };
 }
+/* The host switches a zone's link by its id, looked up in the setup it fetched, while a frame can still hold an older
+   setup. So a new link's id comes from its automation: an id freed by an earlier save only ever comes back naming the
+   same automation. Ids stop at 64 characters and an object id can run to 200, so a long one keeps its start and a hash
+   of the whole. The a<number> ids given before never take this form, so a link that kept one can't clash with it. */
+function linkIdFor(entity) {
+  const object = entity.slice(entity.indexOf(".") + 1);
+  if (object.length <= 62) return `e-${object}`;
+  let h = 0xcbf29ce484222325n;
+  for (let i = 0; i < entity.length; i++) h = ((h ^ BigInt(entity.charCodeAt(i))) * 0x100000001b3n) & 0xffffffffffffffffn;
+  return `e-${object.slice(0, 45)}-${h.toString(16).padStart(16, "0")}`;
+}
+/* The draft holds edits to the zone's links as saved. Another window can save the zone's links while it's open, so
+   they're carried onto what's saved now: anything the draft didn't change is taken in as saved, and its own changes
+   stay. Otherwise applying would undo a link made elsewhere, with the review never listing it. */
+function rebasedLinks(lw, links) {
+  const was = Object.fromEntries(links.map((a) => [a.entity, a.group])), wasNames = Object.fromEntries(links.filter((a) => a.name).map((a) => [a.entity, a.name]));
+  const pick = { ...was }, names = { ...wasNames };
+  for (const e of new Set([...Object.keys(lw.was), ...Object.keys(lw.pick)])) if (lw.pick[e] !== lw.was[e]) { if (lw.pick[e] === undefined) delete pick[e]; else pick[e] = lw.pick[e]; }
+  for (const e of new Set([...Object.keys(lw.wasNames), ...Object.keys(lw.names)])) if (lw.names[e] !== lw.wasNames[e]) { if (lw.names[e] === undefined) delete names[e]; else names[e] = lw.names[e]; }
+  return { was, pick, wasNames, names };
+}
+/* Applied to the zone as saved at the moment of saving: the draft's changes and nothing else, so a link another window
+   made in the meantime stays. */
 async function saveLinks(lw, done) {
   lw.sending = true;
   draftSync();
   const r = await saveConfig(() => {
-    const z = zoneById(lw.id), had = z.automations || [], used = new Set(had.map((a) => a.id));
-    let n = had.reduce((m, a) => Math.max(m, Number(String(a.id).replace(/^a/, "")) || 0), 0);
-    z.automations = Object.entries(lw.pick).map(([entity, group]) => {
-      const old = had.find((a) => a.entity === entity), name = (lw.names[entity] || "").trim().slice(0, 100);
-      if (old) return { id: old.id, entity, group, ...(name ? { name } : {}) };
-      let id;
-      do id = `a${++n}`; while (used.has(id));
-      used.add(id);
-      return { id, entity, group, ...(name ? { name } : {}) };
+    const z = zoneById(lw.id), had = z.automations || [], now = rebasedLinks(lw, had);
+    z.automations = Object.entries(now.pick).map(([entity, group]) => {
+      const old = had.find((a) => a.entity === entity), name = (now.names[entity] || "").trim().slice(0, 100);
+      return { id: old ? old.id : linkIdFor(entity), entity, group, ...(name ? { name } : {}) };
     });
     return z.name;
   });
   lw.sending = false;
   if (!r.ok) { done([`Not saved. ${r.error}`]); return; }
   toast(`${r.value}'s automations saved.`);
-  lw.was = { ...lw.pick };
   if (ui.linkw === lw) render();
   done([]);
 }
@@ -4896,6 +4927,12 @@ function adoptConfig(c) {
   devices.forEach(deviceFromState);
   sensorsFromStates();
   if (ui.zone && !zoneById(ui.zone)) ui.zone = zones.length ? zones[0].id : null;
+  /* However the setup changed, from a save here or another window's, Link automations' draft is carried onto it, and a
+     switch's line goes once no zone links its automation, so linking it again doesn't bring back a Not sent. */
+  const lz = ui.linkw && zoneById(ui.linkw.id);
+  if (lz) Object.assign(ui.linkw, rebasedLinks(ui.linkw, lz.automations || []));
+  const linked = new Set(zones.flatMap((z) => (z.automations || []).map((a) => a.entity)));
+  for (const e of Object.keys(autoCtl)) if (!linked.has(e)) { clearTimeout(autoCtl[e].timer); delete autoCtl[e]; }
 }
 function withConfig(c, change) {
   const held = [zones, devices, room];

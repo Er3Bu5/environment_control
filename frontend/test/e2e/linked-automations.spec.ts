@@ -58,11 +58,11 @@ const contrast = (frame: Frame, sel: string) =>
   }, sel);
 
 test.describe("a linked zone's parent automations", () => {
-  test("a linked zone lists its parent's automations for the chip after its own, with the parent's names; an unlinked zone has none", async ({ page }) => {
+  test("a linked zone lists its parent's automations for the chip after its own, by the parent's names; an unlinked zone has none", async ({ page }) => {
     let frame = await openAutos(page);
     await expect(fromCard(frame).getByRole("heading", { level: 3, name: "From Zone: Veg", exact: true })).toBeVisible();
     await expect(fromCard(frame)).toContainText("These belong to Zone: Veg and run devices this zone shares. Edit in Veg.");
-    await expect(fromCard(frame).locator(".dev.ro .dev-name")).toHaveText(["Failsafe Veg Fans Auto On", "Failsafe Tent Lights Recovery"]);
+    await expect(fromCard(frame).locator(".dev.ro .dev-name")).toHaveText(["Failsafe Tent Lights Recovery", "Failsafe Veg Fans Auto On"]);
     /* After the zone's own groups. */
     expect(await autos(frame).locator("#autos-scroll > section.card").evaluateAll((cs) => cs.map((c) => (c.hasAttribute("data-fromzone") ? "from" : c.getAttribute("data-agroup"))))).toEqual(["failsafe", "from"]);
     /* Live state: the row follows what HA reports for the parent's automation. */

@@ -1339,6 +1339,7 @@ dlg = await hostDialog();
 check("Link: a newly linked automation is asked about in HA's own dialog, before anything is saved", dlg.open && dlg.text.includes("automation.critical_nursery_vpd_high_day") && dlg.text.includes("Allow 1 automation") && !(await diskZone("nursery")).automations.some((a) => a.entity === "automation.critical_nursery_vpd_high_day"), dlg.text);
 await sleep(1100); await hostClick("allow"); await sleep(300);
 check("Link: once allowed it's saved in the group its chip picked, and it stays on Link automations with it ticked and nothing left to apply (#156)", (await diskZone("nursery")).automations.some((a) => a.entity === "automation.critical_nursery_vpd_high_day" && a.group === "alert_device") && (await ev(`ui.screen==="setup" && !!ui.linkw && ui.linkw.id==="nursery" && document.querySelector("#main h1").textContent.startsWith("Link automations") && document.querySelector('[data-lpick="automation.critical_nursery_vpd_high_day"]').getAttribute("aria-pressed")==="true" && linkDraft(ui.linkw).items.length===0 && document.querySelector("#draftbar").hidden`)) === true, await ev(`[ui.screen, !!ui.linkw]`));
+check("Link: the new link's id comes from its automation, so an id freed by an earlier save never names another one", (await diskZone("nursery")).automations.find((a) => a.entity === "automation.critical_nursery_vpd_high_day")?.id === "e-critical_nursery_vpd_high_day" && (await ev(`[linkIdFor("automation.${"a".repeat(150)}_one"),linkIdFor("automation.${"a".repeat(150)}_two")].every((id,i,all)=>/^[a-z0-9_-]{1,64}$/.test(id)&&all.indexOf(id)===i)`)) === true, (await diskZone("nursery")).automations);
 check("Link: focus lands on the page's heading once the review closes", (await ev(`document.activeElement===document.querySelector("#main h1")`)) === true, await ev(`document.activeElement.outerHTML.slice(0,80)`));
 await sleep(250);
 check("Link: the toast saying it's saved drops in at the top of the view", (await ev(`(()=>{const t=document.querySelector("#toast"),r=t.getBoundingClientRect();return !t.hidden&&t.textContent==="Nursery's automations saved."&&r.top>=0&&r.bottom<=innerHeight/4})()`)) === true, await ev(`[document.querySelector("#toast").textContent, document.querySelector("#toast").getBoundingClientRect().top, innerHeight]`));
@@ -1420,6 +1421,48 @@ for (const [w, h] of [[390, 844], [320, 640]]) {
   await goTab("Setup");
   check(`Setup ${w}px: the page menu's button is on screen`, await ev(`(()=>{const c=document.querySelector(".navmenu .burger").getBoundingClientRect();return c.left>=0&&c.right<=innerWidth&&c.top>=0})()`));
 }
+
+/* Follow-ups from the review of the Automations logic (#121). */
+await phone(390, 844); await reset();
+/* Another device's save, as the panel hears it: HA comes back with it stored, under the next revision as a save makes it. */
+const savedElsewhere = (js) => onHA(`(()=>{fakeHA.knobs.restartMs=50;const c=JSON.parse(fakeHA.disk);${js};c.revision++;fakeHA.disk=JSON.stringify(c);fakeHA.restart()})()`).then(() => sleep(600));
+const rowsIn = (sel) => ev(`[...document.querySelectorAll('#modal ${sel} [data-autorow]')].map(r=>r.dataset.autorow.slice(11))`);
+await openAutosAt("garden", "alert");
+check("Automations: a group's rows go by the name each shows, not the order they were linked in", same(await rowsIn('[data-agroup="alert_day"]'), ["critical_garden_humidity_high_day", "critical_garden_humidity_low_day", "critical_garden_lights_low_day", "critical_garden_temperature_high_day", "critical_garden_temperature_low_day", "critical_garden_vpd_high_day", "critical_garden_vpd_low_day"]), await rowsIn('[data-agroup="alert_day"]'));
+await openAutosAt("garden", "control");
+check("Automations: a name of the panel's own counts as the row's name for its place", same(await rowsIn('[data-agroup="control"]'), ["garden_lights_off", "garden_lights_on", "garden_red_lights_off", "garden_red_lights_on"]), await rowsIn('[data-agroup="control"]'));
+await openAutosAt("nursery", "failsafe");
+check("Automations: a parent's rows in its linked zone go by name too", same(await rowsIn("[data-fromzone]"), ["failsafe_tent_lights_recovery", "failsafe_veg_fans_auto_on"]), await rowsIn("[data-fromzone]"));
+check("Automations: a run a little ahead of the viewer's clock, just past midnight, ran today", (await ev(`ranWords(new Date(new Date(MOCK_CLOCK).setHours(24,0,30,0)).toISOString())`)) === "today at 00:00", await ev(`ranWords(new Date(new Date(MOCK_CLOCK).setHours(24,0,30,0)).toISOString())`));
+await openAutosAt("garden", "control");
+await onHA(`fakeHA.callService = async () => { throw new Error("Home Assistant is busy") }`);
+await tap('[data-autorow="automation.garden_lights_on"] .sw'); await sleep(200);
+check("Automations: a refused switch says Not sent", ((await autoRowOf("automation.garden_lights_on")) || {}).status === "Not sent. Home Assistant is busy", await autoRowOf("automation.garden_lights_on"));
+await onHA(`delete fakeHA.callService`);
+await savedElsewhere(`const g=c.zones.find(z=>z.id==="garden");g.automations=g.automations.filter(a=>a.entity!=="automation.garden_lights_on")`);
+await savedElsewhere(`c.zones.find(z=>z.id==="garden").automations.push({id:"e-garden_lights_on",entity:"automation.garden_lights_on",group:"control"})`);
+await openAutosAt("garden", "control");
+check("Automations: unlinked and linked again, the row doesn't bring back its Not sent", ((await autoRowOf("automation.garden_lights_on")) || {}).status === "", await autoRowOf("automation.garden_lights_on"));
+await reset(); await goTab("Setup"); await tap('[data-zmenu="nursery"]'); await tap('#zmenu-nursery [data-linkautos="nursery"]'); await sleep(300);
+await tap('[data-lpick="automation.nursery_heat_mat_off"]');
+await savedElsewhere(`c.zones.find(z=>z.id==="nursery").automations.push({id:"e-porch_light_on",entity:"automation.porch_light_on",group:"control"})`);
+check("Link: a link saved elsewhere while the draft is open shows ticked, and the draft keeps only its own change", (await ev(`document.querySelector('[data-lpick="automation.porch_light_on"]').getAttribute("aria-pressed")`)) === "true" && (await ev(`document.querySelector('[data-lpick="automation.nursery_heat_mat_off"]').getAttribute("aria-pressed")`)) === "false" && (await ev(`document.querySelector("#draft-count").textContent`)) === "1", await ev(`[ui.linkw.pick, ui.linkw.was]`));
+await tap("[data-dreview]");
+const elsewhereReview = await ev(`[...document.querySelectorAll("#review-items .review-row")].map(r=>r.textContent)`);
+check("Link: and the review lists only that change", elsewhereReview.length === 1 && elsewhereReview[0].startsWith("Nursery Heat Mat Off"), elsewhereReview);
+await tap("[data-rapply]"); await sleep(400);
+const nurseryNow = (await diskZone("nursery")).automations.map((a) => a.entity);
+check("Link: applying keeps the link saved elsewhere", nurseryNow.includes("automation.porch_light_on") && !nurseryNow.includes("automation.nursery_heat_mat_off"), nurseryNow);
+await reset(); await openAutosAt("garden", "alert");
+const helperNow = Number(await ev(`haStates[room.alertRepeat].state`));
+const typeRepeatBox = (v) => ev(`(()=>{const i=document.querySelector("#repeat-in");i.value="${v}";i.dispatchEvent(new Event("input",{bubbles:true}))})()`).then(() => sleep(20));
+const repeatNow = () => ev(`({box:document.querySelector("#repeat-in").value,draft:ui.autos.repeat===undefined?null:ui.autos.repeat,review:!document.querySelector("[data-ureview]").hidden})`);
+await typeRepeatBox(helperNow + 5); await typeRepeatBox(helperNow);
+await onHA(`fakeHA.setState(fakeHA.config.room.alertRepeat,"${helperNow + 15}",{})`); await sleep(120);
+check("Repeat: a box typed back to the helper's value follows the helper when it moves, with nothing to review", same(await repeatNow(), { box: String(helperNow + 15), draft: null, review: false }), await repeatNow());
+await typeRepeatBox(helperNow + 20);
+await onHA(`fakeHA.setState(fakeHA.config.room.alertRepeat,"${helperNow + 30}",{})`); await sleep(120);
+check("Repeat: one that differs stays the draft when the helper moves", same(await repeatNow(), { box: String(helperNow + 20), draft: String(helperNow + 20), review: true }), await repeatNow());
 
 // ---------- Leaf temperature offset
 } if (runs("leaf")) {
@@ -3774,8 +3817,11 @@ check("Linked: the backend refuses a zone linked to itself, a second level, a pa
 /* The parent's automations, read only, on each chip. */
 const fromCard = () => ev(`(()=>{const c=document.querySelector("#modal [data-fromzone]");return c && {head:c.querySelector("h3").textContent,hint:c.querySelector("p").textContent,rows:[...c.querySelectorAll("[data-autorow]")].map(r=>r.dataset.autorow),sw:[...c.querySelectorAll(".sw")].map(b=>[b.getAttribute("aria-disabled"),b.title,b.disabled,b.tabIndex>=0,!!b.dataset.auto]),links:c.querySelectorAll("a,[data-go],[data-zone] button:not(.sw)").length,last:c===[...document.querySelectorAll("#modal section.card")].at(-1)}})()`);
 for (const page of ["alert", "failsafe", "control"]) {
+  /* Veg's order is the one its own dialog shows them in. */
+  await openAutosAt("veg", page);
+  const want = await ev(`[...document.querySelectorAll("#modal [data-agroup] [data-autorow]")].map(r=>r.dataset.autorow)`);
   await openAutosAt("nursery", page);
-  const fc = await fromCard(), want = await ev(`autosOf(zoneById("veg"),"${page}").map(a=>a.entity)`);
+  const fc = await fromCard();
   check(`Linked: Nursery's ${page} chip ends with a From Zone: Veg card holding Veg's, in Veg's order, each switch read only`, !!fc && fc.head === "From Zone: Veg" && fc.hint === "These belong to Zone: Veg and run devices this zone shares. Edit in Veg." && same(fc.rows, want) && want.length > 0 && fc.sw.every((x) => same(x, ["true", "Edit in Zone: Veg", false, true, false])) && fc.links === 0 && fc.last, [fc, want]);
   check(`Linked: and no Link automations in the dialog on ${page}, linked zone or not`, (await ev(`!document.querySelector("#modal [data-linkautos]") && !document.querySelector("#main [data-linkautos]")`)) === true);
   await both(`linked-autos-${page}`);

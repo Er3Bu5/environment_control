@@ -268,6 +268,7 @@ import {
   autoRow,
   autoSend,
   autoState,
+  autosLinked,
   autosReported,
   chipViews,
   autoName,
@@ -286,10 +287,12 @@ import {
   linkNote,
   offQuestion,
   openLinks,
+  rebaseLinks,
   removeRow,
   repeatCard,
   repeatChanges,
   repeatHelperOptions,
+  repeatKept,
   repeatNote,
   repeatRefused,
   repeatStuck,
@@ -705,6 +708,8 @@ export class EcApp extends LitElement {
       }
       const helpers = m.type === "init" ? null : limitEntities(this.stored?.zones ?? []);
       const helperMoved = !helpers || Object.keys(m.states).some((e) => helpers.has(e) && numberOf(this.states[e]) !== numberOf(next[e]));
+      const repeat = this.autos ? repeatKept(this.room, this.states, next, this.autos.repeat) : undefined;
+      if (this.autos && repeat !== this.autos.repeat) this.autos = { ...this.autos, repeat };
       [this.states, this.now] = [next, Date.now()];
       if (helperMoved) this.keepLimitsInOrder();
     }
@@ -915,6 +920,16 @@ export class EcApp extends LitElement {
     if (this.linkw) return this.linkChangeList(this.linkw).length;
     if (this.autos) return this.repeatChangeList().length;
     return 0;
+  }
+
+  /* However the setup changed, from a save here or another window's, Link automations' draft is carried onto it and a
+     switch's line goes with its link. */
+  protected willUpdate(changed: PropertyValues): void {
+    if (!changed.has("stored")) return;
+    const d = this.linkw, z = d && this.zoneById(d.zoneId);
+    if (d && z) this.linkw = rebaseLinks(d, z.automations);
+    const ctl = autosLinked(this.autoCtl, this.zones);
+    if (ctl) this.autoCtl = ctl;
   }
 
   /* The frame can't raise the browser's leave prompt or stop HA's sidebar, so it tells the host whether leaving now would
@@ -2324,7 +2339,7 @@ export class EcApp extends LitElement {
       note: linkNote(d),
       busy: false,
       error: "",
-      apply: () => this.save((c) => applyLinks(c, d.zoneId, d.pick, d.names)),
+      apply: () => this.save((c) => applyLinks(c, d)),
       /* Applying stays here, so what was linked can be read where it was set (#156). */
       after: () => {
         this.toast(SAID.linksSaved(z.name));
@@ -3364,7 +3379,7 @@ export class EcApp extends LitElement {
       chip: a.chip,
       chips: chipViews(z, this.states, this.zones),
       from: p
-        ? { name: p.name, links: parentLinks(this.zones, z, a.chip), starred: parentHasAutos(this.zones, z), hidden: !!a.hideFrom, row: (l) => roRow(l, this.states[l.entity], this.now) }
+        ? { name: p.name, links: parentLinks(this.zones, z, a.chip, this.states), starred: parentHasAutos(this.zones, z), hidden: !!a.hideFrom, row: (l) => roRow(l, this.states[l.entity], this.now) }
         : null,
       onFromToggle: () => (this.autos = this.autos && { ...this.autos, hideFrom: !this.autos.hideFrom }),
       /* The one-button dialog Link automations answers with: it never sends, and never takes you to the parent. */
