@@ -157,12 +157,13 @@ export async function hostText(page: Page): Promise<string> {
   await cdp.detach();
   return out.join(" ");
 }
-export async function hostDialogOpen(page: Page): Promise<boolean> {
+/* `DETAILS` instead asks whether the helpers folded away in it are showing. */
+export async function hostDialogOpen(page: Page, tag = "DIALOG"): Promise<boolean> {
   const cdp = await page.context().newCDPSession(page);
   const { root } = await cdp.send("DOM.getDocument", { depth: -1, pierce: true });
   let open = false;
   const walk = (n: { nodeName: string; attributes?: string[]; children?: unknown[]; shadowRoots?: unknown[] }) => {
-    if (n.nodeName === "DIALOG" && (n.attributes || []).includes("open")) open = true;
+    if (n.nodeName === tag && (n.attributes || []).includes("open")) open = true;
     if (n.nodeName === "IFRAME") return;
     for (const c of [...(n.children || []), ...(n.shadowRoots || [])]) walk(c as typeof n);
   };
