@@ -6,7 +6,7 @@
 import type { Catalog, CatalogEntity } from "./messages";
 import type { Method } from "./mapping";
 import type { RawConfig } from "./model";
-import { type HaState, type StoredSensor, calcVpd, combine, leafOf, numberOf, readSensor, sensorsOf } from "./readings";
+import { type HaState, type StoredSensor, combine, leafOf, numberOf, readSensor, readVpd, sensorsOf } from "./readings";
 
 /* The source for an offset kept in Environment Control. Any other source is the entity id of a board's number. */
 export const KEPT = "here";
@@ -234,7 +234,7 @@ export function boardSends(d: LeafDraft, sensors: StoredSensor[], homesBy: Recor
 export function previewVpd(s: StoredSensor, offset: number, states: Record<string, HaState>, now: number): number | null {
   const r = readSensor(s, states, now), t = r.values.temperature, h = r.values.humidity;
   if (s.entities.vpd && Math.abs(offset - leafOf(s, states)) < 1e-9) return r.values.vpd ?? null;
-  return t === null || t === undefined || h === null || h === undefined ? null : calcVpd(t, h, offset);
+  return t === null || t === undefined || h === null || h === undefined ? null : readVpd(t, h, offset);
 }
 
 export function previewText(s: StoredSensor, offset: number, states: Record<string, HaState>, now: number): string {

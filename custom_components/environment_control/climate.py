@@ -128,7 +128,7 @@ def plan(
         return None
     return Plan(
         tuple(sensors),
-        combine if combine in METHODS else "mean",
+        combine if isinstance(combine, str) and combine in METHODS else "mean",
         (by_limits, *changes(by_limits["id"])),
         (by_period, *changes(by_period["id"])),
         tz,
@@ -153,13 +153,24 @@ def combine(method: str, xs: list[float]) -> float | None:
     return total / len(xs)
 
 
+# Degrees below zero at which Tetens' formula divides by nothing.
+_TETENS = 237.3
+
+
 def _svp(t: float) -> float:
-    return 0.6108 * math.exp((17.27 * t) / (t + 237.3))
+    return 0.6108 * math.exp((17.27 * t) / (t + _TETENS))
 
 
-def calc_vpd(t: float, rh: float, leaf: float) -> float:
-    """readings.ts `calcVpd`: leaf VPD by Tetens, the same sum the boards use."""
-    return _svp(t + leaf) - (rh / 100) * _svp(t)
+def calc_vpd(t: float, rh: float, leaf: float) -> float | None:
+    """readings.ts `readVpd`: leaf VPD by Tetens, the same sum the boards use.
+
+    None where the formula has no answer: it divides by nothing at -237.3 C and grows past any number just below. A
+    failing sensor can report such a temperature, and it is no reading rather than the end of the zone's Activity.
+    """
+    if min(t, t + leaf) + _TETENS <= 0:
+        return None
+    vpd = _svp(t + leaf) - (rh / 100) * _svp(t)
+    return vpd if math.isfinite(vpd) else None
 
 
 def place_low_high(b: list[float | None]) -> list[float | None]:

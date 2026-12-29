@@ -51,6 +51,13 @@ export function healthOf(st: HaState | null | undefined, now: number): Health {
 /* Leaf VPD by Tetens, the same sum the boards use. */
 const svp = (t: number) => 0.6108 * Math.exp((17.27 * t) / (t + 237.3));
 export const calcVpd = (t: number, rh: number, leafOffset: number) => svp(t + leafOffset) - (rh / 100) * svp(t);
+/* The same from a sensor's readings, or null where the formula has no answer: it divides by nothing at -237.3 °C and
+   grows past any number just below. Only a failing sensor reports such a temperature. climate.py's `calc_vpd` agrees. */
+export function readVpd(t: number, rh: number, leafOffset: number): number | null {
+  if (Math.min(t, t + leafOffset) + 237.3 <= 0) return null;
+  const v = calcVpd(t, rh, leafOffset);
+  return Number.isFinite(v) ? v : null;
+}
 
 export interface SensorReading {
   id: string;
@@ -92,7 +99,7 @@ export function readSensor(s: StoredSensor, states: Record<string, HaState>, now
   const health: Health = healths.includes("dead") ? "dead" : healths.includes("stale") ? "stale" : core.length ? "ok" : healthOf(st("light") ?? st("vpd"), now);
   const usable = (k: Metric) => (s.entities[k] && healthOf(st(k), now) === "ok" ? numberOf(st(k)) : null);
   const t = usable("temperature"), h = usable("humidity");
-  const vpd = s.entities.vpd ? usable("vpd") : t !== null && h !== null ? calcVpd(t, h, leafOf(s, states)) : null;
+  const vpd = s.entities.vpd ? usable("vpd") : t !== null && h !== null ? readVpd(t, h, leafOf(s, states)) : null;
   const ats = ["temperature", "humidity", "vpd", "light"].map((k) => st(k)?.at).filter((x): x is string => !!x).sort();
   return {
     id: s.id,

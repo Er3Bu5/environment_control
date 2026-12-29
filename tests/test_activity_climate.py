@@ -164,6 +164,33 @@ def test_vpd_is_worked_out_from_temperature_humidity_and_the_leaf_offset_as_the_
     assert round(climate.calc_vpd(25, 60, 0), 4) > 1.2
 
 
+@pytest.mark.parametrize("glitch", ["-237.3", "-240", "1.7e308"])
+def test_a_temperature_vpd_has_no_answer_for_is_no_vpd_reading(glitch) -> None:
+    config = _config()
+    config["zones"][0]["sensors"][0]["entities"]["humidity"] = LEFT_RH
+    found = {
+        LEFT: [
+            *_held([], T0 - 3600, T0 + 20 * MIN, 25),
+            *_held([], T0 + 20 * MIN, T0 + 30 * MIN, glitch),
+            *_held([], T0 + 30 * MIN, T0 + 3600, 25),
+        ],
+        LEFT_RH: _held([], T0 - 3600, T0 + 3600, 65),
+    }
+    # The temperature is still judged, out and back; VPD has nothing to judge until the sensor recovers.
+    got = [(r[0], r[1]) for r in _rows(_plan(config), found, T0, T0 + 3600)]
+    assert got == [(T0 + 20 * MIN, "temperature"), (T0 + 30 * MIN, "temperature")]
+
+
+def test_a_temperature_too_large_for_the_vpd_sum_gives_no_vpd() -> None:
+    # Checked directly: in a zone's Activity, a sum that isn't a number and no reading at all both leave no row.
+    assert climate.calc_vpd(1.7e308, 50, 0) is None
+
+
+@pytest.mark.parametrize("combine", [["mean"], {"by": "mean"}, 3, "average", None])
+def test_a_way_to_combine_the_panel_does_not_know_is_the_average(combine) -> None:
+    assert _plan(_config(combine={"env": combine})).method == "mean"
+
+
 def test_nothing_is_judged_before_targets_are_done_or_without_a_counted_sensor() -> None:
     assert _plan(_config(setup={"targets": "todo"})) is None
     assert _plan(_config(setup={"targets": "done"})) is not None
@@ -195,4 +222,5 @@ def test_the_judgement_gives_the_panels_answers(case) -> None:
 
 @pytest.mark.parametrize("case", CASES["calcVpd"])
 def test_vpd_gives_the_panels_answers(case) -> None:
-    assert climate.calc_vpd(case["t"], case["rh"], case["leaf"]) == pytest.approx(case["expected"], abs=1e-12)
+    got = climate.calc_vpd(case["t"], case["rh"], case["leaf"])
+    assert got == (None if case["expected"] is None else pytest.approx(case["expected"], abs=1e-12))
