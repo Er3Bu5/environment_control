@@ -1,7 +1,7 @@
 /* The host's own dialog before a save: what it asks about, and that nothing gets past it while it's open. Saves go
    through the panel's own way out to the host, as a raw request whatever its screens would send. */
 import { type Frame, type Page, expect, test } from "@playwright/test";
-import { PAGE, hostButton, hostDialogOpen, hostDialogText, panelFrame } from "./helpers";
+import { PAGE, app, goTo, hostButton, hostDialogOpen, hostDialogText, panelFrame, zoneHeading } from "./helpers";
 
 type Answer = { ok: boolean; error?: string };
 type Stored = { revision: number; zones: Record<string, unknown>[]; devices: Record<string, unknown>[]; room?: Record<string, unknown> };
@@ -115,6 +115,27 @@ test("a click on Allow in the dialog's first second does nothing, and the save k
   expect((await stored(page)).revision).toBe(s.revision);
   await page.keyboard.press("Escape");
   expect((await p).ok).toBe(false);
+});
+
+test("Back closes the dialog as a no, and the next Back reaches the panel again", async ({ page }) => {
+  await page.goto(PAGE);
+  const frame = await panelFrame(page);
+  await goTo(frame, "Garden");
+  /* The history entry the host keeps in front while the panel has somewhere to go back to. */
+  const back = async () => {
+    await expect.poll(() => page.evaluate(() => !!(history.state && (history.state as { ecBack?: boolean }).ecBack))).toBe(true);
+    await page.evaluate(() => history.back());
+  };
+  const s = await stored(page);
+  const p = save(frame, s, { devices: spareInGarden(s) });
+  await expect.poll(() => hostDialogOpen(page)).toBe(true);
+  await back();
+  expect(await p).toEqual(expect.objectContaining({ ok: false, error: "Not allowed, so nothing was saved." }));
+  expect(await hostDialogOpen(page)).toBe(false);
+  await expect(zoneHeading(frame, "Garden")).toBeVisible();
+  expect((await stored(page)).revision).toBe(s.revision);
+  await back();
+  await expect(app(frame).getByRole("heading", { level: 1, name: "Overview", exact: true })).toBeVisible();
 });
 
 test("while the dialog is open, a second save that adds something is refused, and the dialog still lists only the first", async ({ page }) => {

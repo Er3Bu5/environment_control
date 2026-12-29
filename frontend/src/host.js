@@ -245,7 +245,9 @@ class EnvironmentControlPanel extends HTMLElement {
       if (this.backSkips > 0) { this.backSkips--; return; }
       if (!this.backArmed || (e.state && e.state.ecBack)) return;
       this.backArmed = false;
-      if (this.ready) this.post({ type: "back" });
+      /* A dialog of this element's own is in front of the frame, so it's what a step back closes, as Escape does. */
+      if (this.asking) { this.closeDialogs(); this.armBack(true); }
+      else if (this.ready) this.post({ type: "back" });
     };
     this.onMessage = this.onMessage.bind(this);
     this.onPort = this.onPort.bind(this);
@@ -486,7 +488,7 @@ class EnvironmentControlPanel extends HTMLElement {
     this.draftOpen = false;
     if (this.port) { this.port.close(); this.port = null; }
     window.removeEventListener("message", this.onMessage);
-    for (const d of this.shadow.querySelectorAll("dialog")) d.dispatchEvent(new Event("cancel", { cancelable: true }));
+    this.closeDialogs();
     if (this.frame) this.frame.removeEventListener("load", this.onLoad);
     this.frame = null;
     this.shadow.textContent = "";
@@ -496,6 +498,8 @@ class EnvironmentControlPanel extends HTMLElement {
     reload.addEventListener("click", () => location.reload());
     this.shadow.append(make("style", ":host{display:block;padding:24px 16px;font:15px/1.45 Roboto,system-ui,sans-serif}p{margin:0 0 12px}button{font:inherit;font-size:14px;min-height:40px;padding:0 16px;border-radius:20px;border:1px solid rgba(128,128,128,.5);background:none;color:inherit;cursor:pointer}"), note, reload);
   }
+  /* Closes a dialog of this element's own unanswered, which is a no. */
+  closeDialogs() { for (const d of this.shadow.querySelectorAll("dialog")) d.dispatchEvent(new Event("cancel", { cancelable: true })); }
   stored() { return { revision: this.config.revision, zones: this.config.zones, devices: this.config.devices, room: this.config.room || {} }; }
   async reload() {
     if (this.stopped) return;
