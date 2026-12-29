@@ -13,6 +13,11 @@ updates:
     groups:
       dev:
         dependency-type: development
+    ignore:
+      # Its major version is the Node version it describes. It stays on the one the workflows run (node-version), so the
+      # typecheck can't pass a call that Node doesn't have. Move the two together.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: pip
     directory: /
     target-branch: "dev"
