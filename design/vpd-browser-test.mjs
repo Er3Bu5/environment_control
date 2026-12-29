@@ -889,6 +889,7 @@ async function hostDialog() {
   const walk = (n) => {
     const a = n.attributes || [];
     if (n.nodeName === "DIALOG") { out.open = a.includes("open"); out.node = n.nodeId; }
+    if (n.nodeName === "DETAILS") out.unfolded = a.includes("open");
     if (n.nodeName === "BUTTON" && a.includes("data-host")) out.buttons[a[a.indexOf("data-host") + 1]] = { id: n.nodeId, disabled: a.includes("disabled") };
     if (n.nodeName === "IFRAME") return;
     for (const c of [...(n.children || []), ...(n.shadowRoots || [])]) walk(c);
@@ -969,7 +970,7 @@ await evp(`saveConfig(()=>{const z=zoneById("garden");z.lights=z.lights.filter(e
 /* As Target, where its value keeps Veg's limits in order: as Min it would sit above the stored Low, which a save refuses. */
 const linking = evp(`saveConfig(()=>{const z=zoneById("veg");z.helpers.bands.day.vpd.target="input_number.spare_vpd_threshold"}).then(r=>r.ok)`);
 await sleep(300); dlg = await hostDialog();
-check("Confirm: a newly linked helper is asked about too, folded under a count", dlg.open && dlg.text.includes("1 helper: values can be changed") && dlg.text.includes("input_number.spare_vpd_threshold") && dlg.text.includes("Allow 1 helper"), dlg.text);
+check("Confirm: a newly linked helper is asked about too, folded under a count", dlg.open && dlg.unfolded === false && dlg.text.includes("1 helper: values can be changed") && dlg.text.includes("input_number.spare_vpd_threshold") && dlg.text.includes("Allow 1 helper"), dlg.text);
 await sleep(1100); await hostClick("allow"); await sleep(150);
 check("Confirm: and once allowed, the link is saved", (await linking) === true && (await onHA(`JSON.parse(fakeHA.disk).zones.find(z=>z.id==="veg").helpers.bands.day.vpd.target`)) === "input_number.spare_vpd_threshold");
 const unlinking = evp(`saveConfig(()=>{zoneById("veg").helpers.bands.day.vpd.target="input_number.veg_day_vpd_target"}).then(r=>r.ok)`);
@@ -1463,6 +1464,11 @@ await tap('[data-repeatlink="input_number.alert_repeat_window"]'); await sleep(3
 check("Setup: linking it asks in HA's own dialog, naming no zone and saying every alert follows it", dlg.open && dlg.lines[0].startsWith("Allow only what you meant to add:") && dlg.text.includes("Every alert's repeat rate comes from it."), dlg.text);
 await sleep(1100); await hostClick("allow"); await sleep(300);
 check("Setup: and once allowed it's linked for the room", (await onHA(`JSON.parse(fakeHA.disk).room.alertRepeat`)) === "input_number.alert_repeat_window");
+/* A helper a zone links already is asked about again here, since every alert then waits as long as it says. */
+await tap("[data-repeatpick]"); await sleep(300); await tap('[data-repeatlink="input_number.garden_day_temperature_max_threshold"]'); await sleep(300); dlg = await hostDialog();
+check("Setup: a helper a zone links already is asked about again for the room, its line showing", dlg.open && dlg.unfolded === true && dlg.text.includes("input_number.garden_day_temperature_max_threshold") && dlg.text.includes("Every alert's repeat rate comes from it."), dlg.text);
+await hostClick("cancel"); await sleep(300); await ev(`ui.repeatPick=false;render()`);
+check("Setup: and Cancel leaves the one that was linked", (await onHA(`JSON.parse(fakeHA.disk).room.alertRepeat`)) === "input_number.alert_repeat_window");
 await ev(`ui.screen="zone";ui.zone="garden";ui.autos=null;render()`); await sleep(30);
 for (const [w, h] of [[390, 844], [320, 640]]) {
   await phone(w, h); await reset(); await goTab("Garden"); await sleep(60);
