@@ -565,8 +565,9 @@
           if (r.flag) li.append(make(r.plain ? "span" : "strong", r.flag));
           return li;
         };
-        /* Devices move hardware, so they're always listed. Helpers fold away under a count. */
-        const devices = rows.filter((r) => !r.it.helper && !r.it.automation && !r.it.offset), autos = rows.filter((r) => r.it.automation), offsets = rows.filter((r) => r.it.offset), helpers = rows.filter((r) => r.it.helper), list = make("ul");
+        /* Devices move hardware, so they're always listed. Helpers fold away under a count, and start open only when one is the
+           room's alert repeat rate, which goes first: every alert follows that one. */
+        const devices = rows.filter((r) => !r.it.helper && !r.it.automation && !r.it.offset), autos = rows.filter((r) => r.it.automation), offsets = rows.filter((r) => r.it.offset), helpers = [...rows.filter((r) => r.it.room), ...rows.filter((r) => r.it.helper && !r.it.room)], list = make("ul");
         devices.forEach((r) => list.append(item(r)));
         /* Automations are listed too, never folded: a failsafe switched off is a safety decision. */
         autos.forEach((r) => list.append(item(r)));
@@ -575,6 +576,7 @@
         const fold = make("details"), hlist = make("ul");
         fold.append(make("summary", `${helpers.length} helper${helpers.length > 1 ? "s" : ""}: values can be changed.`), hlist);
         helpers.forEach((r) => hlist.append(item(r)));
+        fold.open = helpers.some((r) => r.it.room);
         const count = (n, word) => (n ? `${n} ${word}${n > 1 ? "s" : ""}` : "");
         const parts = [count(devices.length, "device"), count(autos.length, "automation"), count(offsets.length, "leaf offset"), count(helpers.length, "helper")].filter(Boolean);
         const cancel = make("button", "Cancel"), allow = make("button", `Allow ${parts.length > 2 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : parts.join(" and ")}`, "allow");

@@ -896,14 +896,16 @@ class EnvironmentControlPanel extends HTMLElement {
         return li;
       };
       /* Devices move hardware, an automation switched off stops doing its job, and an offset is written to whatever
-         number it names, so all three are always listed. Helpers fold away under a count. */
-      const devices = rows.filter((r) => !r.it.helper && !r.it.automation && !r.it.offset), autos = rows.filter((r) => r.it.automation), offsets = rows.filter((r) => r.it.offset), helpers = rows.filter((r) => r.it.helper), list = make("ul");
+         number it names, so all three are always listed. Helpers fold away under a count, since a new zone can bring many,
+         and start open only when one is the room's alert repeat rate, which goes first: every alert follows that one. */
+      const devices = rows.filter((r) => !r.it.helper && !r.it.automation && !r.it.offset), autos = rows.filter((r) => r.it.automation), offsets = rows.filter((r) => r.it.offset), helpers = [...rows.filter((r) => r.it.room), ...rows.filter((r) => r.it.helper && !r.it.room)], list = make("ul");
       devices.forEach((r) => list.append(item(r)));
       autos.forEach((r) => list.append(item(r)));
       offsets.forEach((r) => list.append(item(r)));
-      const fold = make("details"), hlist = make("ul");
+      const fold = /** @type {HTMLDetailsElement} */ (make("details")), hlist = make("ul");
       fold.append(make("summary", `${helpers.length} helper${helpers.length > 1 ? "s" : ""}: values can be changed.`), hlist);
       helpers.forEach((r) => hlist.append(item(r)));
+      fold.open = helpers.some((r) => r.it.room);
       /** @param {number} n @param {string} word */
       const count = (n, word) => (n ? `${n} ${word}${n > 1 ? "s" : ""}` : "");
       const parts = [count(devices.length, "device"), count(autos.length, "automation"), count(offsets.length, "leaf offset"), count(helpers.length, "helper")].filter(Boolean);

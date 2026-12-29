@@ -175,6 +175,8 @@ test.describe("targets, day and night", () => {
     await expect(dialog(frame)).toContainText("Home Assistant asks you to allow each helper this panel hasn't linked before.");
     await dialog(frame).getByRole("button", { name: /^Apply \d+ changes?$/ }).click();
     await expect.poll(() => hostDialogOpen(page)).toBe(true);
+    /* A zone's helper stays folded away under its count. */
+    expect(await hostDialogOpen(page, "DETAILS")).toBe(false);
     await page.keyboard.press("Escape");
     await expect(dialog(frame)).toContainText("Not allowed, so nothing was saved.");
     expect(await serviceCalls(page)).toBe(0);

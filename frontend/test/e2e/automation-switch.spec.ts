@@ -276,6 +276,8 @@ test.describe("the automation switch", () => {
     const text = await hostDialogText(page);
     expect(text).toContain(used);
     expect(text).toContain("Its value can be changed. Every alert's repeat rate comes from it.");
+    /* Other helpers stay folded away until asked for; this one is shown. */
+    expect(await hostDialogOpen(page, "DETAILS")).toBe(true);
     await page.keyboard.press("Escape");
     expect((await no).ok).toBe(false);
     expect((await stored(page)).room).toEqual({ alertRepeat: REPEAT });
