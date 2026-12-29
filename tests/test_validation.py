@@ -24,6 +24,13 @@ def _bad(sample_config, change):
     return c
 
 
+def _nested(levels: int) -> dict:
+    out: dict = {}
+    for _ in range(levels):
+        out = {"x": out}
+    return out
+
+
 # The mock's fake backend refuses exactly these too: the two mirror each other.
 BAD_LINK_NAMES = {
     "that isn't text": 12,
@@ -312,6 +319,39 @@ CASES = {
         "isn't a number helper",
     ),
     "alert repeat that isn't an entity": (lambda c: c.update(room={"alertRepeat": 15}), "isn't a number helper"),
+    "sensors combined by a list": (lambda c: c["zones"][0].update(combine={"env": ["mean"]}), "combines its sensors"),
+    "sensors combined by an unknown sum": (
+        lambda c: c["zones"][0].update(combine={"env": "average"}),
+        "combines its sensors",
+    ),
+    "sensors combined under an unknown class": (
+        lambda c: c["zones"][0].update(combine={"air": "mean"}),
+        "combines its sensors",
+    ),
+    "sensors combined by something that isn't by class": (
+        lambda c: c["zones"][0].update(combine="mean"),
+        "combines its sensors",
+    ),
+    "sensor name with a control character": (
+        lambda c: c["zones"][0]["sensors"][0].update(name="Left\x1b[31m"),
+        "short text",
+    ),
+    "device name with a newline": (lambda c: c["devices"][0].update(name="Fan\nHeater"), "short text"),
+    "two devices with one id": (
+        lambda c: c["devices"].append({"id": c["devices"][0]["id"], "zones": []}),
+        "Two devices have the id",
+    ),
+    "a device in a zone that isn't an id": (lambda c: c["devices"][0].update(zones=[["garden"]]), "doesn't exist"),
+    "lights-on helper in a group": (
+        lambda c: c["zones"][0].update(helpers={"day": {"at": "input_datetime.x"}}),
+        "time helper",
+    ),
+    "red light helper in a group": (
+        lambda c: c["zones"][0].update(helpers={"morning": {"min": "input_number.x"}}),
+        "number helper",
+    ),
+    "nested past anything the panel saves": (lambda c: c["zones"][0].update(helpers=_nested(21)), "nested too deeply"),
+    "nested past what Python can walk": (lambda c: c["zones"][0].update(notes=_nested(5000)), "nested too deeply"),
     "something that isn't zones, devices or room settings": (
         lambda c: c.update(scripts=["script.x"]),
         "zones, devices and room settings",
@@ -324,6 +364,21 @@ def test_a_bad_setup_is_refused_with_why(sample_config, name) -> None:
     change, why = CASES[name]
     with pytest.raises(InvalidConfig, match=why):
         validate_config(_bad(sample_config, change))
+
+
+@pytest.mark.parametrize(
+    "by", [None, {}, {"env": "mean", "soil": "median"}, {"env": "highest"}, {"soil": "lowest"}], ids=str
+)
+def test_a_zone_can_say_how_its_sensors_combine(sample_config, by) -> None:
+    sample_config["zones"][0]["combine"] = by
+    validate_config({"zones": sample_config["zones"], "devices": sample_config["devices"]})
+
+
+@pytest.mark.parametrize("name", [None, "", "Zelt 2 - Lüfter", " Fan ", "\U0001f331" * 100], ids=ascii)
+def test_a_sensor_and_a_device_keep_the_name_home_assistant_gives(sample_config, name) -> None:
+    sample_config["zones"][0]["sensors"][0]["name"] = name
+    sample_config["devices"][0]["name"] = name
+    validate_config({"zones": sample_config["zones"], "devices": sample_config["devices"]})
 
 
 @pytest.mark.parametrize("name", ["Exhaust", "Lüfter Nacht - Zelt 2", "x" * 100, "\U0001f331" * 50])

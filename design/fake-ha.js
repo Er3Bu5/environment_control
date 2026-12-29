@@ -219,6 +219,10 @@ class FakeHA {
     if (!ok) this.fail("Config isn't zones and devices");
     /* A setup read back from storage carries its revision, which a save sets itself. Nothing else is a setup's to hold. */
     if (Object.keys(c).some((k) => !["zones", "devices", "room", "revision"].includes(k))) this.fail("Config holds something other than zones, devices and room settings");
+    /* No setup nests anywhere near this far, and checks that call themselves could run out of stack on one that did. */
+    let level = [c];
+    for (let i = 0; i < 20 && level.length; i++) level = level.flatMap((x) => Object.values(x).filter((v) => v && typeof v === "object"));
+    if (level.length) this.fail("That setup is nested too deeply to save");
     /* Settings for the whole room rather than one zone: so far only the helper every alert's repeat rate comes from. */
     if (c.room !== undefined) {
       const room = c.room, keys = room && typeof room === "object" && !Array.isArray(room) ? Object.keys(room) : null;
@@ -297,8 +301,8 @@ class FakeHA {
     const flat = (v) => (v === undefined ? [] : typeof v === "string" ? [v] : Object.values(v).flatMap(flat));
     for (const z of c.zones) {
       const h = z.helpers || {};
-      if ([h.day, h.night].some((e) => e !== undefined && !e.startsWith("input_datetime."))) this.fail(`${z.id} links lights on or off to something that isn't a time helper`);
-      if ([h.morning, h.daylight, h.evening, ...flat(h.bands), ...flat(h.light)].some((e) => e !== undefined && !e.startsWith("input_number."))) this.fail(`${z.id} links a number setting to something that isn't a number helper`);
+      if ([h.day, h.night].some((e) => e !== undefined && !(typeof e === "string" && e.startsWith("input_datetime.")))) this.fail(`${z.id} links lights on or off to something that isn't a time helper`);
+      if ([h.morning, h.daylight, h.evening, ...flat(h.bands), ...flat(h.light)].some((e) => e !== undefined && !(typeof e === "string" && e.startsWith("input_number.")))) this.fail(`${z.id} links a number setting to something that isn't a number helper`);
     }
     /* Each reading's limits run Min <= Low <= Target <= High <= Max, equal neighbours allowed, judged at the values the
        save sends: the panel writes a linked Min, Target or Max to its helper straight after, and a stored copy of a
@@ -328,8 +332,22 @@ class FakeHA {
       if (!onOff(z.lights) || !onOff(z.redLights)) this.fail(`${z.id} follows something that isn't an on or off entity`);
     }
     for (const z of c.zones) if (z.description !== undefined && (typeof z.description !== "string" || !z.description.trim() || z.description.length > 200)) this.fail(`${z.id} has a description that isn't short text`);
+    /* A sensor's and a device's name is mostly as Home Assistant has it, so it may be empty, but it goes into refusals and
+       dialogs: short, with no control character. Counted by character, as the real backend counts it. */
+    const nameOk = (n) => n === undefined || n === null || (typeof n === "string" && [...n].length <= 100 && /^[^\u0000-\u001f\u007f]*$/.test(n));
+    const METHODS = ["mean", "median", "highest", "lowest"];
+    for (const z of c.zones) {
+      const by = z.combine;
+      if (by !== undefined && by !== null && !(typeof by === "object" && !Array.isArray(by) && Object.entries(by).every(([k, m]) => ["env", "soil"].includes(k) && METHODS.includes(m)))) this.fail(`${z.id} combines its sensors in a way this panel doesn't know`);
+      for (const x of z.sensors || []) if (!nameOk(x.name)) this.fail(`${x.id} has a name that isn't short text`);
+    }
     for (const z of c.zones) for (const x of z.sensors || []) if (x.leafEntity !== undefined && !/^number\.[a-z0-9_]+$/.test(x.leafEntity)) this.fail(`${x.id} has a leaf temperature offset that isn't a number entity`);
+    /* The host finds a device by its id and takes the first, so each id is one device's. */
+    const dids = new Set();
     for (const d of c.devices) {
+      if (dids.has(d.id)) this.fail(`Two devices have the id ${d.id}`);
+      dids.add(d.id);
+      if (!nameOk(d.name)) this.fail(`${d.id} has a name that isn't short text`);
       if (!Array.isArray(d.zones) || d.zones.some((z) => !ids.has(z))) this.fail(`${d.id} is in a zone that doesn't exist`);
       if (d.entity !== undefined && !/^(switch|light|fan|humidifier)\.[a-z0-9_]+$/.test(d.entity)) this.fail(`${d.id} has an entity this panel can't control`);
       /* A device's spot on each zone's map: half-steps, from the wall gap on one side to the wall gap on the other. */

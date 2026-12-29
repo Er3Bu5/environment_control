@@ -43,12 +43,16 @@ MAX_AUTOMATIONS_PER_ZONE = 200
 # alert's repeat rate comes from.
 # A setup read back from storage carries its revision; the store sets that itself on every save, whatever is sent.
 CONFIG_KEYS = frozenset({"zones", "devices", "room", "revision"})
+# A setup's deepest value, a helper linked to one limit, is 8 levels down.
+MAX_DEPTH = 20
 ROOM_KEYS = frozenset({"alertRepeat"})
 # A sensor is an HA device id, a device entry an id the panel makes; both stay short and safe in an id or a URL.
 ITEM_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 # Environment readings, then a soil probe's; which a sensor may use follows its class.
 READING_SLOTS = frozenset({"temperature", "humidity", "vpd", "light", "moisture", "ec"})
 SENSOR_CLASSES = ("env", "soil")
+# How a zone's counted sensors of one class make its reading, as climate.py works it out.
+COMBINE_METHODS = ("mean", "median", "highest", "lowest")
 MAX_SENSORS_PER_ZONE = 50
 MAX_NAME = 100
 MAX_MODE_NAME = 40
@@ -88,6 +92,27 @@ def _is_int(v: Any) -> bool:
 
 def _is_num(v: Any) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def _too_deep(c: Any) -> bool:
+    """Whether a setup nests past MAX_DEPTH, found level by level: a check that called itself could run out of stack."""
+    level = [c]
+    for _ in range(MAX_DEPTH):
+        level = [v for x in level for v in (x.values() if isinstance(x, dict) else x) if isinstance(v, dict | list)]
+        if not level:
+            return False
+    return True
+
+
+def _is_name(name: Any) -> bool:
+    """A sensor's or device's name, mostly as Home Assistant has it: short, and no control character, since it goes
+    into refusals and dialogs."""
+    return isinstance(name, str) and len(name) <= MAX_NAME and (not name or bool(LINK_NAME.fullmatch(name)))
+
+
+def _is(e: Any, kind: str) -> bool:
+    """Whether a helper link is unset or names an entity of this kind."""
+    return e is None or (isinstance(e, str) and e.startswith(f"{kind}."))
 
 
 def _helpers_ok(v: Any) -> bool:
@@ -271,7 +296,7 @@ def _check_sensor(zid: str, x: Any) -> None:
     if "kind" in x and x["kind"] not in SENSOR_CLASSES:
         _fail(f"{sid} is a kind of sensor this panel doesn't know")
     name = x.get("name")
-    if name is not None and (not isinstance(name, str) or len(name) > MAX_NAME):
+    if name is not None and not _is_name(name):
         _fail(f"{sid} has a name that isn't short text")
     entities = x.get("entities")
     if entities is not None and (
@@ -497,6 +522,9 @@ def validate_config(
         _fail("Config holds something other than zones, devices and room settings")
     if "room" in c:
         _check_room(c["room"])
+    # Before anything that walks it by calling itself: json.dumps and the helper checks.
+    if _too_deep(c):
+        _fail("That setup is nested too deeply to save")
     if len(json.dumps(c)) > MAX_CONFIG_BYTES:
         _fail("That setup is too large to save")
     zones, devices = c["zones"], c["devices"]
@@ -519,7 +547,7 @@ def validate_config(
         if h is not None and not _helpers_ok(h):
             _fail(f"{zid} links a setting to something that isn't a helper")
         h = h if isinstance(h, dict) else {}
-        if any(e is not None and not e.startswith("input_datetime.") for e in (h.get("day"), h.get("night"))):
+        if not all(_is(e, "input_datetime") for e in (h.get("day"), h.get("night"))):
             _fail(f"{zid} links lights on or off to something that isn't a time helper")
         numbers = [
             h.get("morning"),
@@ -528,7 +556,7 @@ def validate_config(
             *_flat(h.get("bands")),
             *_flat(h.get("light")),
         ]
-        if any(e is not None and not e.startswith("input_number.") for e in numbers):
+        if not all(_is(e, "input_number") for e in numbers):
             _fail(f"{zid} links a number setting to something that isn't a number helper")
         linked_bands = h.get("bands")
         if linked_bands is not None and not (
@@ -575,6 +603,11 @@ def validate_config(
             and opens["hours"] in HISTORY_HOURS
         ):
             _fail(f"{zid} opens its History on a graph or range this panel doesn't have")
+        by = z.get("combine")
+        if by is not None and not (
+            isinstance(by, dict) and set(by) <= set(SENSOR_CLASSES) and all(m in COMBINE_METHODS for m in by.values())
+        ):
+            _fail(f"{zid} combines its sensors in a way this panel doesn't know")
         basis = z.get("leafBasis")
         if basis is not None and not (isinstance(basis, str) and ITEM_ID.fullmatch(basis)):
             _fail(f"{zid} draws its VPD chart at an offset this panel doesn't know")
@@ -626,14 +659,19 @@ def validate_config(
     _check_shared_sensors(zones, stored)
     _check_limit_order(zones, stored, held)
 
+    # The host finds a device by its id and takes the first, so each id is one device's.
+    dids: set[str] = set()
     for d in devices:
         did, dz = d.get("id"), d.get("zones")
         if not isinstance(did, str) or not ITEM_ID.fullmatch(did):
             _fail("A device has an id this panel can't use")
+        if did in dids:
+            _fail(f"Two devices have the id {did}")
+        dids.add(did)
         name = d.get("name")
-        if name is not None and (not isinstance(name, str) or len(name) > MAX_NAME):
+        if name is not None and not _is_name(name):
             _fail(f"{did} has a name that isn't short text")
-        if not isinstance(dz, list) or any(zid not in by_id for zid in dz):
+        if not isinstance(dz, list) or any(not isinstance(zid, str) or zid not in by_id for zid in dz):
             _fail(f"{did} is in a zone that doesn't exist")
         entity = d.get("entity")
         if entity is not None and not (isinstance(entity, str) and CONTROLLABLE.fullmatch(entity)):
