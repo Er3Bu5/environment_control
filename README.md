@@ -56,12 +56,13 @@ control, failsafes, irrigation and power from the panel is for later milestones.
     else to a number helper.
   - **A zone's linked automation:** on or off, and nothing else.
 - **The host asks before the panel can control anything new,** in a dialog it draws itself, outside the
-  frame, from Home Assistant's own records. A save that maps a new device to a zone, links a helper or
-  links an automation lists each one with its name, integration, area and what the panel will be able to
-  do with it. It flags a device with no area or in an area not named like its zone, and an automation
-  linked as a failsafe. Allow stays disabled for a second after the dialog appears or comes back into view, so a tap
-  meant for something else can't land on it, and Cancel saves nothing. A leaf temperature offset isn't in
-  that dialog: the backend accepts one only as a `number` in °C on the sensor's own device.
+  frame, from Home Assistant's own records. A save that maps a new device to a zone, links a helper,
+  links an automation or links a number as a sensor's leaf temperature offset lists each one with its
+  name, integration, area and what the panel will be able to do with it, and an offset with the device
+  it's on. It flags a device with no area or in an area not named like its zone, an automation linked as
+  a failsafe, and an offset that isn't on the same device as its sensor's readings, which the backend
+  then refuses. Allow stays disabled for a second after the dialog appears or comes back into view, so a
+  tap meant for something else can't land on it, and Cancel saves nothing.
 - **Inside the panel,** a new offset, time, limit or alert repeat window is reviewed before it's
   written, as is a change to a zone's setup. Manual controls and automation switches act on the tap, as
   Home Assistant's own toggles do, except that switching off a failsafe asks first.
