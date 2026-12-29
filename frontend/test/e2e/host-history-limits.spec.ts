@@ -2,7 +2,7 @@
    when the zone is one it holds and the reading is one of the backend's, and hands the answer's limits to the frame only
    once rebuilt field by field, so neither a taken-over frame nor an odd answer gets anything through unchecked. */
 import { type Frame, type Page, expect, test } from "@playwright/test";
-import { PAGE, panelFrame } from "./helpers";
+import { PAGE, panelFrame, askHost } from "./helpers";
 
 type Answer = { ok: boolean; error?: string; history?: Record<string, unknown> & { limits?: unknown } };
 
@@ -46,14 +46,7 @@ async function open(page: Page): Promise<Frame> {
 let nextReq = 1900;
 function ask(frame: Frame, msg: Record<string, unknown>): Promise<Answer> {
   const req = nextReq++;
-  return frame.evaluate(
-    ({ msg, req }) =>
-      new Promise<Answer>((resolve) => {
-        window.addEventListener("message", (e) => { if (e.data?.type === "result" && e.data.req === req) resolve(e.data); });
-        parent.postMessage({ v: 1, type: "history", req, ...msg }, "*");
-      }),
-    { msg, req },
-  );
+  return askHost<Answer>(frame, { type: "history", req, ...msg });
 }
 
 /* Made-up limits over the range, in the backend's shape: day Max steps down an hour before the end. Sent into the page

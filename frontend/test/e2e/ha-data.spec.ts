@@ -1,6 +1,6 @@
 /* The real built host and frame, mounted on a page that plays Home Assistant with the mock's fake HA. */
 import { expect, test } from "@playwright/test";
-import { PAGE, app, frameText, goTo, leaveAsks, moreButton, openNav, panelFrame, serviceCalls, tab, zoneHeading, zoneMenu } from "./helpers";
+import { PAGE, app, frameText, goTo, leaveAsks, moreButton, openNav, panelFrame, serviceCalls, tab, zoneHeading, zoneMenu, holdsPort } from "./helpers";
 
 test.describe("talking to HA", () => {
   test("the frame shows what HA has stored: a tab and a card per zone, and the release on Setup", async ({ page }) => {
@@ -197,14 +197,16 @@ test.describe("talking to HA", () => {
   test("a message the host doesn't know, or from anywhere but the frame, is dropped, and nothing is ever sent to HA", async ({ page }) => {
     await page.goto(PAGE);
     const frame = await panelFrame(page);
+    await holdsPort(frame);
     await frame.evaluate(() => {
+      const port = (document.querySelector("ec-app") as unknown as { port: MessagePort }).port;
       for (const m of [
         { v: 1, type: "switch", entity_id: "switch.heater_mains", action: "turn_on", req: 1 },
         { v: 1, type: "calibrate", sensor: "s1", value: 0, req: 2 },
         { v: 1, type: "setting", zone: "nursery", name: "bands.day.temperature.min", value: 20, req: 3 },
         { v: 1, type: "save", base: 0, config: { zones: [], devices: [] }, req: 4 },
         { v: 1, type: "callService", domain: "switch", service: "turn_on" },
-      ]) parent.postMessage(m, "*");
+      ]) port.postMessage(m);
     });
     await page.evaluate(() => window.postMessage({ v: 1, type: "draft", open: true }, "*"));
     await page.waitForTimeout(200);

@@ -1,6 +1,6 @@
 /* The real built host and frame, mounted on a page that plays Home Assistant with the mock's fake HA. */
 import { type Frame, expect, test } from "@playwright/test";
-import { PAGE, app, goTo, hostButton, hostDialogOpen, hostDialogText, leaveAsks, openNav, panelFrame, route, tab } from "./helpers";
+import { PAGE, app, goTo, hostButton, hostDialogOpen, hostDialogText, leaveAsks, openNav, panelFrame, route, tab, tellHost } from "./helpers";
 
 test.describe("layout", () => {
   test("the frame fills the window, less the safe areas, inside a container with no height as HA mounts it", async ({ page }) => {
@@ -118,7 +118,7 @@ test.describe("narrow window", () => {
 });
 
 test.describe("leaving with a draft open", () => {
-  const draft = (frame: Frame, open: unknown) => frame.evaluate((o) => parent.postMessage({ v: 1, type: "draft", open: o }, "*"), open);
+  const draft = (frame: Frame, open: unknown) => tellHost(frame, { type: "draft", open });
 
   test("closing the page asks only while the frame says a draft is open, and only true or false counts", async ({ page }) => {
     await page.goto(PAGE);

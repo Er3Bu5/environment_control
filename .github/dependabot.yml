@@ -21,9 +21,10 @@ updates:
     cooldown:
       default-days: 14
     ignore:
-      # It follows the harness's Home Assistant release, not its own newest version: tests/test_frontend_pin.py
-      # says when to move it, which is when the harness moves.
+      # They follow the harness's Home Assistant release, not their own newest version: tests/test_ha_pins.py
+      # says when to move them, which is when the harness moves.
       - dependency-name: home-assistant-frontend
+      - dependency-name: habluetooth
   - package-ecosystem: github-actions
     directory: /
     target-branch: "dev"

@@ -1,20 +1,11 @@
 /* The real built host and frame, mounted on a page that plays Home Assistant with the mock's fake HA. */
 import { type Frame, type Page, expect, test } from "@playwright/test";
-import { PAGE, app, goTo, leaveAsks, panelFrame, serviceCalls, zoneHeading } from "./helpers";
+import { PAGE, app, goTo, leaveAsks, panelFrame, serviceCalls, zoneHeading, askHost } from "./helpers";
 
 test.describe("the calibration write", () => {
   const LEFT = "number.environment_left_leaf_temperature_offset";
   /* The frame's message, sent raw: the host answers it the same whether the panel's own screen sent it or not. */
-  const calibrate = (frame: Frame, body: Record<string, unknown>) =>
-    frame.evaluate(
-      (b) =>
-        new Promise<{ ok: boolean; error?: string }>((resolve) => {
-          const req = 9000 + Math.floor(Math.random() * 1000);
-          window.addEventListener("message", (e) => e.data?.type === "result" && e.data.req === req && resolve(e.data));
-          parent.postMessage({ v: 1, type: "calibrate", req, ...b }, "*");
-        }),
-      body,
-    );
+  const calibrate = (frame: Frame, body: Record<string, unknown>) => askHost(frame, { type: "calibrate", req: 9000 + Math.floor(Math.random() * 1000), ...body });
   const calls = (page: Page) => page.evaluate<{ domain: string; service: string; data: Record<string, unknown> }[]>("fakeHA.calls");
 
   test("sets the offset on the number the sensor is linked to, and the value counts once the board reports it", async ({ page }) => {
