@@ -62,6 +62,17 @@ customElements.define("ha-sidebar", class extends HTMLElement {
   }
   set current(route) { for (const a of this.shadowRoot.querySelectorAll("a")) a.toggleAttribute("aria-current", a.dataset.route === route); }
 });
+/* The mock draws a sensor's readings from its own fields, where the panel stores which entities they come from. A board
+   that holds an offset is stored as the panel would store it, naming its readings the way the mock names them, and HA's
+   registry has those and the offset number on the board's own device, so a link the backend checks again can pass. */
+SEED.registry.devices = SEED.registry.devices || {};
+for (const z of SEED.config.zones) for (const s of z.sensors || []) {
+  if (typeof s.leafEntity !== "string" || s.entities) continue;
+  const n = s.slug || String(s.name).toLowerCase().replace(/[^a-z0-9]+/g, "_");
+  s.entities = { temperature: `sensor.${n}_air_temp`, humidity: `sensor.${n}_humidity` };
+  for (const e of [...Object.values(s.entities), s.leafEntity]) SEED.registry.entities[e] = { entity_id: e, platform: "esphome", area_id: null, ...SEED.registry.entities[e], device_id: s.id };
+  SEED.registry.devices[s.id] = { id: s.id, name: s.name, area_id: null };
+}
 const fakeHA = new FakeHA(SEED);
 let panel = document.querySelector("environment-control-panel");
 const pageDark = () => { const t = document.documentElement.dataset.theme; return t ? t === "dark" : matchMedia("(prefers-color-scheme: dark)").matches; };

@@ -96,19 +96,20 @@ export async function hostButton(page: Page, name: string, anywhere = false): Pr
 /* The page declares these with let and const, so they are globals but not window properties: read them as expressions. */
 export const route = (page: Page) => page.evaluate<string>("haRoute");
 export const serviceCalls = (page: Page) => page.evaluate<number>("fakeHA.calls.length");
-/* The host's dialog lives in its closed shadow root, out of the page's reach. DevTools can still see it. */
-export async function hostDialogText(page: Page): Promise<string> {
+/* The host's dialog lives in its closed shadow root, out of the page's reach. DevTools can still see it. Given a tag, only
+   the text inside that tag: STRONG is what the dialog makes stand out. */
+export async function hostDialogText(page: Page, tag = "DIALOG"): Promise<string> {
   const cdp = await page.context().newCDPSession(page);
   const { root } = await cdp.send("DOM.getDocument", { depth: -1, pierce: true });
   type N = { nodeName: string; nodeType: number; nodeValue?: string; attributes?: string[]; children?: N[]; shadowRoots?: N[] };
   const out: string[] = [];
-  const walk = (n: N, inside: boolean) => {
+  const walk = (n: N, inside: boolean, tagged: boolean) => {
     if (n.nodeName === "IFRAME" || n.nodeName === "STYLE") return;
-    const here = inside || (n.nodeName === "DIALOG" && (n.attributes || []).includes("open"));
-    if (here && n.nodeType === 3 && n.nodeValue?.trim()) out.push(n.nodeValue.trim());
-    for (const c of [...(n.children || []), ...(n.shadowRoots || [])]) walk(c, here);
+    const here = inside || (n.nodeName === "DIALOG" && (n.attributes || []).includes("open")), wanted = tagged || (here && n.nodeName === tag);
+    if (wanted && n.nodeType === 3 && n.nodeValue?.trim()) out.push(n.nodeValue.trim());
+    for (const c of [...(n.children || []), ...(n.shadowRoots || [])]) walk(c, here, wanted);
   };
-  walk(root as N, false);
+  walk(root as N, false, false);
   await cdp.detach();
   return out.join(" ");
 }

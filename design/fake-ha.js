@@ -262,6 +262,16 @@ class FakeHA {
       /* One to one for now (#189). */
       if (c.zones.some((o) => o !== z && o.parent === z.parent)) this.fail(`Zone: ${parent.name || parent.id} already has a linked zone. For now a zone can have only one.`);
     }
+    /* One sensor listed twice in a zone could carry two offset links, and the host writes the first while a check by id
+       would see one: each sensor is listed once, so both always mean the same one. */
+    for (const z of c.zones) {
+      const listed = new Set(), here = z.name || z.id;
+      for (const x of Array.isArray(z.sensors) ? z.sensors : []) {
+        if (!x || typeof x.id !== "string") continue;
+        if (listed.has(x.id)) this.fail(`${x.name || x.id} is in Zone: ${here} twice. Take it out of ${here} in Device identification, then add it back.`);
+        listed.add(x.id);
+      }
+    }
     /* A sensor in two zones shows one zone's readings in another, which only a parent link may do: every zone a sensor is
        in is one family, a parent and the zones linked to it. Breaking a link a sensor is shared across names the sensor. */
     const holders = new Map(), held = new Map(), was = new Map((before?.zones || []).map((z) => [z.id, z.parent]));
@@ -343,6 +353,22 @@ class FakeHA {
         /* One added in Device identification has no spot until Device placement gives it one. */
         if (v.pos != null && !spotOk(v.pos, z.layout)) this.fail(`${v.id} is placed outside ${z.id}'s map`);
       }
+    }
+    /* A new or changed offset link decides what a calibration writes, so, as the real backend checks it against HA's
+       registry, it has to be a °C number on the device every one of its sensor's readings is on. Each zone's link of a
+       shared sensor is checked, since the host writes the first it finds. Links already stored stay as they are. */
+    const links = (cfg) => ((cfg && cfg.zones) || []).flatMap((z) => (z && Array.isArray(z.sensors) ? z.sensors : []).filter((x) => x && typeof x.leafEntity === "string" && !x.leafUnused)
+      .map((x) => ({ sensor: String(x.id), entity: x.leafEntity, readings: Object.values(x.entities && typeof x.entities === "object" ? x.entities : {}).filter((e) => typeof e === "string") })));
+    const kept = new Set(links(before).map((l) => `${l.sensor} ${l.entity}`)), reg = this.registry.entities;
+    for (const { sensor, entity, readings } of links(c)) {
+      if (kept.has(`${sensor} ${entity}`)) continue;
+      const entry = reg[entity];
+      if (!entry || !entity.startsWith("number.")) this.fail(`${entity} isn't a number entity in Home Assistant, so it can't hold an offset`);
+      if (!readings.length) this.fail(`${entity} can't hold the offset of a sensor with no readings. Map its readings in Device identification first`);
+      const on = new Set(readings.map((e) => (reg[e] && reg[e].device_id) || null));
+      if (!entry.device_id || entry.device_id !== sensor || on.size !== 1 || !on.has(entry.device_id)) this.fail(`${entity} isn't on the same device as that sensor's readings`);
+      const st = this.states[entity], unit = (st && st.attributes.unit_of_measurement) || entry.unit_of_measurement;
+      if (!["°C", "℃"].includes(unit)) this.fail(`${entity} isn't in °C, so it isn't a leaf temperature offset`);
     }
   }
   /* A zone's name goes into refusals, so it is held to a link's name: short text with no control characters. */

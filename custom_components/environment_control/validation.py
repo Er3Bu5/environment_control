@@ -584,8 +584,18 @@ def validate_config(
         sensors = z.get("sensors") or []
         if not isinstance(sensors, list) or len(sensors) > MAX_SENSORS_PER_ZONE:
             _fail(f"{zid} has sensors that aren't a short list")
+        # One sensor listed twice in a zone could carry two offset links, and the host writes the first while a check
+        # by id would see one: each sensor is listed once, so both always mean the same one.
+        listed: set[str] = set()
         for x in sensors:
             _check_sensor(zid, x)
+            if x["id"] in listed:
+                name, here = x.get("name") or x["id"], _zone_name(z)
+                _fail(
+                    f"{name} is in {_zone_list([z])} twice. Take it out of {here} in Device identification, "
+                    "then add it back."
+                )
+            listed.add(x["id"])
             if x.get("pos") is not None and not _sensor_spot_ok(x.get("kind", "env"), x.get("pos"), layout):
                 what = "soil probe" if x.get("kind") == "soil" else "sensor"
                 _fail(f"{x['id']} is placed where a {what} can't go in {zid}")
