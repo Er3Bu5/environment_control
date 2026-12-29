@@ -7,4 +7,4 @@ pytest-homeassistant-custom-component==0.13.375
 habluetooth==7.1.2
 # HA's own frontend package, so panel_custom can load.
 home-assistant-frontend==20260930.5
-ruff==0.17.5
+ruff==0.17.7
