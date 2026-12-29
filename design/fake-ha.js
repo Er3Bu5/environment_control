@@ -296,13 +296,18 @@ class FakeHA {
       const zones = [...new Set(list.map((h) => h.z))].map(named);
       this.fail(`${list[0].name} is in Zone: ${zones.length === 1 ? zones[0] : `${zones.slice(0, -1).join(", ")} and ${zones.at(-1)}`}. A sensor can only be shared between a zone and the zones linked to it.`);
     }
-    const helper = (v) => v === undefined || (typeof v === "string" && /^input_(number|datetime)\.[a-z0-9_]+$/.test(v)) || (v && typeof v === "object" && !Array.isArray(v) && Object.values(v).every(helper));
+    /* A link left empty, as null, is no link. */
+    const helper = (v) => v === undefined || v === null || (typeof v === "string" && /^input_(number|datetime)\.[a-z0-9_]+$/.test(v)) || (typeof v === "object" && !Array.isArray(v) && Object.values(v).every(helper));
     for (const z of c.zones) if (z.helpers !== undefined && !helper(z.helpers)) this.fail(`${z.id} links a setting to something that isn't a helper`);
-    const flat = (v) => (v === undefined ? [] : typeof v === "string" ? [v] : Object.values(v).flatMap(flat));
+    const flat = (v) => (v === undefined || v === null ? [] : typeof v === "string" ? [v] : Object.values(v).flatMap(flat));
+    const linksTo = (e, kind) => e === undefined || e === null || (typeof e === "string" && e.startsWith(`${kind}.`));
+    const group = (v) => !!v && typeof v === "object" && !Array.isArray(v);
     for (const z of c.zones) {
       const h = z.helpers || {};
-      if ([h.day, h.night].some((e) => e !== undefined && !(typeof e === "string" && e.startsWith("input_datetime.")))) this.fail(`${z.id} links lights on or off to something that isn't a time helper`);
-      if ([h.morning, h.daylight, h.evening, ...flat(h.bands), ...flat(h.light)].some((e) => e !== undefined && !(typeof e === "string" && e.startsWith("input_number.")))) this.fail(`${z.id} links a number setting to something that isn't a number helper`);
+      if (![h.day, h.night].every((e) => linksTo(e, "input_datetime"))) this.fail(`${z.id} links lights on or off to something that isn't a time helper`);
+      if (![h.morning, h.daylight, h.evening, ...flat(h.bands), ...flat(h.light)].every((e) => linksTo(e, "input_number"))) this.fail(`${z.id} links a number setting to something that isn't a number helper`);
+      /* Limits are linked by day or night, then by reading, then by limit. */
+      if (h.bands !== undefined && h.bands !== null && !(group(h.bands) && Object.values(h.bands).every((per) => group(per) && Object.values(per).every(group)))) this.fail(`${z.id} links its limits to helpers by something other than day or night, reading and limit`);
     }
     /* Each reading's limits run Min <= Low <= Target <= High <= Max, equal neighbours allowed, judged at the values the
        save sends: the panel writes a linked Min, Target or Max to its helper straight after, and a stored copy of a

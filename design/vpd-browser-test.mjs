@@ -1370,6 +1370,7 @@ const oddSetups = [
   [`g.sensors[0].name="Left\\u001b[31m"`, "a name that isn't short text"], [`c.devices[0].name="Fan\\nHeater"`, "a name that isn't short text"],
   [`c.devices.push({id:c.devices[0].id,zones:[]})`, "Two devices have the id"], [`c.devices[0].zones=[["garden"]]`, "a zone that doesn't exist"],
   [`g.helpers={day:{at:"input_datetime.x"}}`, "isn't a time helper"], [`g.helpers={morning:{min:"input_number.x"}}`, "isn't a number helper"],
+  ...[`"input_number.x"`, `{min:"input_number.x"}`, `{day:{vpd:"input_number.x"}}`, `{day:null}`, `{day:{vpd:null}}`].map((bands) => [`g.helpers={bands:${bands}}`, "links its limits to helpers by something other than day or night, reading and limit"]),
   [`for(let i=0;i<5000;i++)g.notes={x:g.notes||{}}`, "nested too deeply"],
 ];
 const oddAnswers = [];
@@ -1380,6 +1381,9 @@ const judged = (change) => onHA(`(()=>{const c=JSON.parse(fakeHA.disk),was=JSON.
 const oldName = `const zone=(x,id)=>x.zones.find(z=>z.id===id);for(const x of [c,was])x.devices[0].name=zone(x,"garden").sensors[0].name="Fan\\nHeater";g.description="By the door"`;
 const nameAnswers = [await judged(oldName), await judged(`${oldName};c.devices[0].name="Fan\\nheater"`), await judged(`${oldName};c.devices[1].name="Fan\\nHeater"`), await judged(`${oldName};zone(c,"veg").sensors[0].name="Fan\\nHeater"`)];
 check("Save: a name stored before it was refused blocks no other change, and is still refused once changed or anywhere new", nameAnswers[0] === "taken" && nameAnswers.slice(1).every((x) => x.includes("a name that isn't short text")), nameAnswers);
+const emptyLinks = [];
+for (const links of [`null`, `{day:null,night:null,morning:null,bands:null,light:null}`, `{bands:{day:{vpd:{min:null,max:"input_number.x"}}},light:{dayMin:null}}`]) emptyLinks.push(await judged(`g.helpers=${links}`));
+check("Save: a helper link left empty is no link, as the real backend has it", emptyLinks.every((x) => x === "taken"), emptyLinks);
 check("Remove: a zone's dialog says its automations are unlinked and keep running", (await ev(`removeRows(zoneById("veg")).find(r=>r[0]==="Automations")[1]`)) === "10 unlinked. They keep running in Home Assistant");
 
 // ---------- Alert repeat window: one helper for every alert, linked on Setup, changed through a review like any other value
