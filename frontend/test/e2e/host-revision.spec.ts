@@ -2,7 +2,7 @@
    built on a newer setup than that copy. Another window's save reaches the backend the way that window's host sends it,
    and this page's host hears nothing of it until it asks. */
 import { type Frame, type Page, expect, test } from "@playwright/test";
-import { PAGE, hostDialogOpen, panelFrame } from "./helpers";
+import { PAGE, hostDialogOpen, panelFrame, holdsPort } from "./helpers";
 
 type Link = { id: string; entity: string; group: string };
 type Stored = { revision: number; zones: { id: string; automations?: Link[] }[]; devices: unknown[]; room?: Record<string, unknown> };
@@ -25,17 +25,19 @@ async function unlinkElsewhere(page: Page): Promise<{ link: Link; after: Stored 
 
 /* A save on top of what's stored now that links the automation back, sent by the frame as a raw message. Resolves to the
    answer and the revision of any setup the host handed the frame before answering. */
-function relink(frame: Frame, after: Stored, link: Link) {
+async function relink(frame: Frame, after: Stored, link: Link) {
+  await holdsPort(frame);
   return frame.evaluate(
     ({ after, link }) =>
       new Promise<{ answer: { ok: boolean; error?: string }; given: number | null }>((resolve) => {
         let given: number | null = null;
-        window.addEventListener("message", (e) => {
+        const port = (document.querySelector("ec-app") as unknown as { port: MessagePort }).port;
+        port.addEventListener("message", (e) => {
           if (e.data?.type === "config") given = e.data.revision;
           if (e.data?.type === "result" && e.data.req === 778) resolve({ answer: e.data, given });
         });
         const zones = after.zones.map((z) => (z.id === "garden" ? { ...z, automations: [...(z.automations || []), link] } : z));
-        parent.postMessage({ v: 1, type: "save", req: 778, base: after.revision, config: { zones, devices: after.devices, room: after.room } }, "*");
+        port.postMessage({ v: 1, type: "save", req: 778, base: after.revision, config: { zones, devices: after.devices, room: after.room } });
       }),
     { after, link },
   );

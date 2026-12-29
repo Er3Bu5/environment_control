@@ -1,6 +1,6 @@
 /* The real built host and frame, mounted on a page that plays Home Assistant with the mock's fake HA. */
 import { expect, test } from "@playwright/test";
-import { PAGE, app, goTo, panelFrame, serviceCalls } from "./helpers";
+import { PAGE, app, goTo, panelFrame, serviceCalls, tellHost } from "./helpers";
 
 test.describe("appearance", () => {
   test("Appearance says what each zone's History opens on, and a choice there is reviewed and kept with the zone", async ({ page }) => {
@@ -70,7 +70,7 @@ test.describe("appearance", () => {
   test("an appearance the host doesn't know is refused", async ({ page }) => {
     await page.goto(PAGE);
     const frame = await panelFrame(page);
-    await frame.evaluate(() => parent.postMessage({ v: 1, type: "appearance", value: "neon", req: 9 }, "*"));
+    await tellHost(frame, { type: "appearance", value: "neon", req: 9 });
     await page.waitForTimeout(150);
     expect(await page.evaluate(() => localStorage.getItem("environment-control-appearance"))).toBeNull();
   });

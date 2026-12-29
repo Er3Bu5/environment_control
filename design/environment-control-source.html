@@ -4092,7 +4092,7 @@ function tellHostDraft() {
   const held = openDrafts().some((d) => draftCount(d) > 0);
   if (held === draftHeld) return;
   draftHeld = held;
-  if (window.parent !== window) parent.postMessage({ v: 1, type: "draft", open: held }, "*");
+  tell({ type: "draft", open: held });
 }
 /* Updates in place: a tap that blurs a box syncs here, and replacing the button under it would lose the click. */
 function draftSync() {
@@ -4910,12 +4910,17 @@ async function saveConfig(change) {
   return { ...r, value };
 }
 
-/* The frame's only way out. The host answers each request by number and pushes state changes, and anything that isn't
-   from the page holding this frame is ignored. */
-const bridge = { n: 0, waiting: new Map() };
+/* The frame's only way to the host: the channel the host hands over with init. Only this page holds it, so a page that
+   took this one's place in the frame never reaches the host. The host answers each request by number and pushes state
+   changes on it. What's said before it arrives waits for it. */
+const bridge = { n: 0, waiting: new Map(), port: null, unsent: [] };
+function tell(msg) {
+  if (bridge.port) bridge.port.postMessage({ v: 1, ...msg });
+  else if (window.parent !== window) bridge.unsent.push(msg);
+}
 function ask(type, body) {
   const req = ++bridge.n;
-  return new Promise((resolve) => { bridge.waiting.set(req, resolve); parent.postMessage({ v: 1, type, req, ...body }, "*"); });
+  return new Promise((resolve) => { bridge.waiting.set(req, resolve); tell({ type, req, ...body }); });
 }
 /* What the host sends: the appearance picked on this device, light or dark, and with Home Assistant picked, HA's own colours
    in place of the panel's. Each colour is checked again here, so only a plain colour ever reaches the style. */
@@ -4944,9 +4949,18 @@ function setTheme(t) {
   }
   if (root.style.getPropertyValue("--primary")) root.style.setProperty("--on-primary", onColor(colors.primary)); else root.style.removeProperty("--on-primary");
 }
-window.addEventListener("message", (e) => {
+/* The window is heard once, for init and the channel it carries; the host says everything after on the channel. */
+window.addEventListener("message", function first(e) {
   const m = e.data;
-  if (e.source !== window.parent || window.parent === window || !m || m.v !== 1) return;
+  if (e.source !== window.parent || window.parent === window || bridge.port || !e.ports[0] || !m || m.v !== 1 || m.type !== "init") return;
+  window.removeEventListener("message", first);
+  bridge.port = e.ports[0];
+  bridge.port.onmessage = (p) => fromHost(p.data);
+  fromHost(m);
+  for (const msg of bridge.unsent.splice(0)) tell(msg);
+});
+function fromHost(m) {
+  if (!m || m.v !== 1) return;
   if (m.type === "init") {
     setTheme(m.theme);
     Object.assign(haStates, m.states);
@@ -4959,7 +4973,7 @@ window.addEventListener("message", (e) => {
   else if (m.type === "back") { if (topOpen()) closeModal(); else if (ui.autos) closeAutos(); else if (sortDraft() && !document.querySelector(".menu:not([hidden])")) sortDraft().back(); else closeMenus(true); }
   else if (m.type === "theme") { setTheme(m.theme); if (ui.screen === "setup" && $("#appearance") && !ui.guard && !ui.review) render(); else drawChart(); }
   else if (m.type === "result" && bridge.waiting.has(m.req)) { bridge.waiting.get(m.req)(m); bridge.waiting.delete(m.req); }
-});
+}
 if (window.parent === window) render();
 else parent.postMessage({ v: 1, type: "ready" }, "*");
 </script>
