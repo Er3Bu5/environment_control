@@ -2176,6 +2176,28 @@ await sleep(1100); await hostClick("allow"); await sleep(400);
 check("One zone: a save the backend refuses for it shows the reason in the review, and stores nothing", (await ev(`document.querySelector("#modal .notice.critical")?.textContent || ""`)).includes("Not saved. An automation can only be linked to one zone.") && (await diskZone("garden")).automations.every((a) => a.entity !== "automation.porch_light_on"), await ev(`document.querySelector("#modal")?.textContent`));
 await ev(`zoneById("veg").automations=zoneById("veg").automations.filter(a=>a.id!=="a99")`);
 await tap("[data-rback]"); await ev(`ui.linkw.pick={...ui.linkw.was}`); await tap("[data-linkback]");
+/* The review says which automation each change is for (#121): two can have the same name, so its entity id is under it. */
+const REFILL = "automation.reservoir_refill_reminder", PORCH_ON = "automation.porch_light_on";
+const renameInHA = async (e, name) => { await onHA(`fakeHA.setState("${e}",fakeHA.states["${e}"].state,{friendly_name:"${name}"})`); await sleep(80); };
+/* The list is read once a page, so names changed on HA since show in it only once it's read again. */
+const readAgain = () => ev(`autoCatalog=null;autoCatalogLoading=null`);
+/* wrapped: what changes is on a line of its own, with no room beside the name. off: how far apart the two's middles are,
+   by its text, since its box can be as tall as the row wherever the text sits in it. */
+const reviewRows = () => ev(`[...document.querySelectorAll("#review-items .review-row")].map(r=>{const n=r.querySelector("strong"),i=r.querySelector(".dev-sub"),w=r.querySelector(":scope > span"),g=document.createRange();g.selectNodeContents(w);const a=n.getBoundingClientRect(),b=g.getBoundingClientRect();return {name:n.firstChild.textContent,id:i&&i.textContent,below:!!i&&i.getBoundingClientRect().top>a.top+10,what:w.textContent.replace(/\\s+/g," "),wrapped:b.top>=a.bottom,off:Math.abs((b.top+b.bottom-a.top-a.bottom)/2),spill:r.scrollWidth-r.clientWidth}})`);
+await renameInHA(REFILL, "Evening check"); await renameInHA(PORCH_ON, "Evening check"); await readAgain();
+await linkFromSetup("garden"); await linkSearch("evening check");
+await tap(`[data-lpick="${PORCH_ON}"]`); await tap(`[data-lpick="${REFILL}"]`);
+await ev(`ui.linkw.names["${PORCH_ON}"]="Step lamp";draftSync()`); await tap("[data-dreview]");
+let rr = await reviewRows();
+check("Review: two automations with the same name are told apart by the entity id under each, a rename's too", same(rr.map((r) => [r.name, r.id, r.what]), [["Evening check", PORCH_ON, "Not linked → Control"], ["Evening check", REFILL, "Not linked → Control"], ["Name", PORCH_ON, "Evening check → Step lamp"]]) && rr.every((r) => r.below), rr);
+for (const [size, set] of [["375px", () => phone(375, 812)], ["desktop", () => send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false })]]) {
+  await set(); await sleep(60); rr = await reviewRows();
+  check(`Review ${size}: what changes is level with the middle of the name and entity id beside it, and nothing runs out of its row`, rr.some((r) => !r.wrapped) && rr.every((r) => r.below && (r.wrapped || r.off < 2) && r.spill <= 0), rr);
+  await shot(`autos-review-ids-${size}`);
+}
+await phone(390, 844);
+await tap("[data-rback]"); await ev(`ui.linkw.pick={...ui.linkw.was};ui.linkw.names={...ui.linkw.wasNames}`); await tap("[data-linkback]");
+await renameInHA(REFILL, "Reservoir Refill Reminder"); await renameInHA(PORCH_ON, "Porch Light On"); await readAgain();
 
 // ---------- Names: a linked automation can carry a name of the panel's own, as a sensor or device can (#152)
 const HUM_LOW = "automation.critical_garden_humidity_low_day";

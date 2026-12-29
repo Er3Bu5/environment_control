@@ -53,6 +53,8 @@ export interface AutoChange {
   label: string;
   before: string;
   after: string;
+  /* The automation a change is for, listed under its label, since two can have the same name. */
+  entity?: string;
 }
 /* A question the panel's own guard dialog puts before going on. */
 export interface Question {
@@ -527,11 +529,11 @@ export function linkChanges(d: LinkDraft, automations: CatalogAutomation[], stat
   const out: AutoChange[] = [];
   for (const e of new Set([...Object.keys(d.was), ...Object.keys(d.pick)])) {
     const before = linkLabel(d.was[e]), after = linkLabel(d.pick[e]);
-    if (before !== after) out.push({ label: d.wasNames[e] || haNameOf(e, automations, states), before, after });
+    if (before !== after) out.push({ label: d.wasNames[e] || haNameOf(e, automations, states), before, after, entity: e });
   }
   for (const e of Object.keys(d.pick)) {
     const ha = haNameOf(e, automations, states), before = (d.was[e] !== undefined && d.wasNames[e]) || ha, after = typedName(d, e) || ha;
-    if (before !== after) out.push({ label: "Name", before, after });
+    if (before !== after) out.push({ label: "Name", before, after, entity: e });
   }
   return out;
 }

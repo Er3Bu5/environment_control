@@ -317,6 +317,8 @@ interface Change {
   label: string;
   before: string;
   after: string;
+  /* Drawn under the label: the automation the change is for, which its name alone may not say. */
+  entity?: string;
 }
 /* Zone details: a new zone has no id until it's saved. fromGuide says where Cancel and Finish go back to. */
 interface Wizard {
@@ -5231,7 +5233,7 @@ export class EcApp extends LitElement {
         <div class="review-scroll">
           <div class="review-list">
             ${m.changes.map(
-              (c) => html`<div class="review-row"><strong>${c.label}</strong><span>${c.before} <span aria-hidden="true">&rarr;</span> <b>${c.after}</b></span></div>`,
+              (c) => html`<div class="review-row ${c.entity ? "withid" : ""}"><strong>${c.label}${c.entity ? html`<span class="dev-sub">${c.entity}</span>` : nothing}</strong><span>${c.before} <span aria-hidden="true">&rarr;</span> <b>${c.after}</b></span></div>`,
             )}
           </div>
           ${m.note ? html`<p class="small muted">${m.note}</p>` : nothing}

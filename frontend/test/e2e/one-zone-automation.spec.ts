@@ -101,7 +101,7 @@ test.describe("Link automations, an automation in another zone", () => {
     await pick(frame, "Porch Light On").locator(".pickrow").click();
     await expect(pick(frame, "Porch Light On").getByRole("radio", { name: "Control" })).toBeChecked();
     await draftBar(frame).getByRole("button", { name: "Review and apply" }).click();
-    await expect(review(frame).locator(".review-row")).toHaveText(["Porch Light OnNot linked → Control"]);
+    await expect(review(frame).locator(".review-row")).toHaveText(["Porch Light Onautomation.porch_light_onNot linked → Control"]);
     await review(frame).getByRole("button", { name: "Apply 1 change" }).click();
     await expect.poll(() => hostDialogOpen(page)).toBe(true);
     const asked = await hostDialogText(page);

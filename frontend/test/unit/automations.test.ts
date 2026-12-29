@@ -553,14 +553,26 @@ describe("Link automations", () => {
     toggleLink(d, "automation.failsafe_tent_lights_recovery");
     setLinkGroup(d, "automation.tent_lights_on", "alert_device");
     expect(linkChanges(d, catalog, states)).toEqual([
-      { label: "Failsafe Tent Lights Recovery", before: "Failsafes", after: "Not linked" },
-      { label: "Tent Lights On", before: "Control", after: "Device alerts" },
-      { label: "Critical Nursery VPD High Day", before: "Not linked", after: "Day alerts" },
+      { label: "Failsafe Tent Lights Recovery", before: "Failsafes", after: "Not linked", entity: "automation.failsafe_tent_lights_recovery" },
+      { label: "Tent Lights On", before: "Control", after: "Device alerts", entity: "automation.tent_lights_on" },
+      { label: "Critical Nursery VPD High Day", before: "Not linked", after: "Day alerts", entity: "automation.critical_nursery_vpd_high_day" },
     ]);
     expect(linkChanges(openLinks(veg, null), catalog, states)).toEqual([]);
     const gone = openLinks(garden, null);
     toggleLink(gone, "automation.critical_garden_temperature_low_night");
-    expect(linkChanges(gone, [], {})).toEqual([{ label: "automation.critical_garden_temperature_low_night", before: "Night alerts", after: "Not linked" }]);
+    expect(linkChanges(gone, [], {})).toEqual([{ label: "automation.critical_garden_temperature_low_night", before: "Night alerts", after: "Not linked", entity: "automation.critical_garden_temperature_low_night" }]);
+  });
+
+  it("carries the entity id on every change, so two automations with the same name can be told apart", () => {
+    const twins = [ha("heat_day", "Heat alarm"), ha("heat_night", "Heat alarm")];
+    const d = openLinks(nursery, null);
+    for (const a of twins) toggleLink(d, a.entity_id);
+    setLinkName(d, "automation.heat_night", "Night heat");
+    expect(linkChanges(d, twins, {}).map((c) => [c.label, c.entity])).toEqual([
+      ["Heat alarm", "automation.heat_day"],
+      ["Heat alarm", "automation.heat_night"],
+      ["Name", "automation.heat_night"],
+    ]);
   });
 
   it("says Home Assistant asks first whenever something is newly linked", () => {
@@ -753,21 +765,22 @@ describe("a link's own name", () => {
     const d = openLinks(named, null);
     setLinkName(d, "automation.tent_lights_on", "  Lights on  ");
     setLinkName(d, "automation.failsafe_tent_lights_recovery", "");
+    const [fs, on, door] = haList.map((a) => a.entity_id);
     expect(linkChanges(d, haList, haStates)).toEqual([
-      { label: "Name", before: "Tent lights back on", after: "Failsafe Tent Lights Recovery" },
-      { label: "Name", before: "Tent Lights On", after: "Lights on" },
+      { label: "Name", before: "Tent lights back on", after: "Failsafe Tent Lights Recovery", entity: fs },
+      { label: "Name", before: "Tent Lights On", after: "Lights on", entity: on },
     ]);
     toggleLink(d, "automation.nursery_door_alert");
     toggleLink(d, "automation.tent_lights_on");
     expect(linkChanges(d, haList, haStates)).toEqual([
-      { label: "Tent Lights On", before: "Control", after: "Not linked" },
-      { label: "Nursery Door Alert", before: "Device alerts", after: "Not linked" },
-      { label: "Name", before: "Tent lights back on", after: "Failsafe Tent Lights Recovery" },
+      { label: "Tent Lights On", before: "Control", after: "Not linked", entity: on },
+      { label: "Nursery Door Alert", before: "Device alerts", after: "Not linked", entity: door },
+      { label: "Name", before: "Tent lights back on", after: "Failsafe Tent Lights Recovery", entity: fs },
     ]);
     const fresh = openLinks(named, null);
     toggleLink(fresh, "automation.new_one");
     setLinkName(fresh, "automation.new_one", "New");
-    expect(linkChanges(fresh, haList, {})).toContainEqual({ label: "Name", before: "automation.new_one", after: "New" });
+    expect(linkChanges(fresh, haList, {})).toContainEqual({ label: "Name", before: "automation.new_one", after: "New", entity: "automation.new_one" });
   });
 
   it("holds the save back for a name of only spaces or past 100 characters", () => {

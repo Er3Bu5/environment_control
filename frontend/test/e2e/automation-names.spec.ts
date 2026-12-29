@@ -63,7 +63,7 @@ test.describe("an automation's own name", () => {
     await expect(draftBar(frame)).toContainText("Garden · Name");
     expect((await linkOf(page, "garden", DEHU))?.name).toBeUndefined();
     await draftBar(frame).getByRole("button", { name: "Review and apply" }).click();
-    await expect(review(frame).locator(".review-row")).toHaveText([`Name${HA_DEHU} → Dehumidifier power`]);
+    await expect(review(frame).locator(".review-row")).toHaveText([`Name${DEHU}${HA_DEHU} → Dehumidifier power`]);
     expect((await linkOf(page, "garden", DEHU))?.name).toBeUndefined();
     await review(frame).getByRole("button", { name: "Apply 1 change" }).click();
     await expect(toast(frame)).toHaveText("Garden's automations saved.");
@@ -97,7 +97,7 @@ test.describe("an automation's own name", () => {
     await expect(back.locator(".pick-text .dev-sub")).toHaveText(new RegExp(`^${DEHU}`));
     await nameBox(back).blur();
     await draftBar(frame).getByRole("button", { name: "Review and apply" }).click();
-    await expect(review(frame).locator(".review-row")).toHaveText([`NameDehumidifier power → ${HA_DEHU}`]);
+    await expect(review(frame).locator(".review-row")).toHaveText([`Name${DEHU}Dehumidifier power → ${HA_DEHU}`]);
     await review(frame).getByRole("button", { name: "Apply 1 change" }).click();
     await expect(toast(frame)).toHaveText("Garden's automations saved.");
     const link = await linkOf(page, "garden", DEHU);
@@ -139,7 +139,7 @@ test.describe("an automation's own name", () => {
     await row.locator(".pickrow").click();
     await typeName(row, "Front step lamp");
     await draftBar(frame).getByRole("button", { name: "Review and apply" }).click();
-    await expect(review(frame).locator(".review-row")).toHaveText(["Porch Light OnNot linked → Control", "NamePorch Light On → Front step lamp"]);
+    await expect(review(frame).locator(".review-row")).toHaveText([`Porch Light On${PORCH}Not linked → Control`, `Name${PORCH}Porch Light On → Front step lamp`]);
     await review(frame).getByRole("button", { name: "Apply 2 changes" }).click();
     await expect.poll(() => hostDialogOpen(page)).toBe(true);
     const asked = await hostDialogText(page);

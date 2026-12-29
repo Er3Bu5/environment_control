@@ -250,6 +250,9 @@ body { display: block; min-height: 100vh; background: var(--bg); color: var(--fg
   .review-row + .review-row { border-top: 1px solid var(--line); }
   .review-row strong { font-weight: 400; }
   .review-row b { font-weight: 500; }
+  /* An automation's change has its entity id under its name, and what changes level with the middle of the two. */
+  .review-row.withid { align-items: center; overflow-wrap: anywhere; }
+  .review-row.withid .dev-sub { display: block; }
   /* Drops in from the top of the view, so it never has to dodge the foot bar or draft bar, and sits over dialogs and menus.
      Taps go through it: it can lie over the heading's buttons for a moment and must not swallow them. */
   .toast { position: fixed; left: 50%; top: calc(12px + env(safe-area-inset-top, 0px)); transform: translateX(-50%); max-width: calc(100vw - 32px); width: max-content; padding: 10px 14px; border: 1px solid var(--barline); border-radius: 8px; background: var(--barbg); color: var(--barfg); box-shadow: 0 4px 16px #00000040; font-size: 14px; z-index: 40; pointer-events: none; animation: toast-in .2s ease-out; }
@@ -2349,9 +2352,9 @@ function renderLinkAutos() {
 function linkDraft(lw) {
   const z = zoneById(lw.id), [items, add] = changeList(), label = (g) => (g === undefined ? "Not linked" : AUTO_GROUPS[g][1]);
   const nameOf = (e) => { const it = (autoCatalog || []).find((x) => x.entity === e); return it ? autoTitle(it) : ((haStates[e] || {}).attributes || {}).friendly_name || e; };
-  for (const e of new Set([...Object.keys(lw.was), ...Object.keys(lw.pick)])) add(nameOf(e), label(lw.was[e]), label(lw.pick[e]));
+  for (const e of new Set([...Object.keys(lw.was), ...Object.keys(lw.pick)])) add(nameOf(e), label(lw.was[e]), label(lw.pick[e]), e);
   const shown = (names, e) => (names[e] || "").trim() || nameOf(e);
-  for (const e of Object.keys(lw.pick)) add("Name", lw.was[e] === undefined ? nameOf(e) : shown(lw.wasNames, e), shown(lw.names, e));
+  for (const e of Object.keys(lw.pick)) add("Name", lw.was[e] === undefined ? nameOf(e) : shown(lw.wasNames, e), shown(lw.names, e), e);
   return { zone: z.name, items, skipped: [], bar: true, busy: !!lw.sending, blocked: "",
     note: "Only Environment Control changes, and Home Assistant keeps running every automation as it is. Home Assistant asks you before a newly linked one can be switched from here.",
     apply: (done) => saveLinks(lw, done), discard: () => { lw.pick = { ...lw.was }; lw.names = { ...lw.wasNames }; render(); }, back: () => guarded(closeLinkAutos) };
@@ -3920,7 +3923,7 @@ function wizNameSync(input) {
 
 /* Edits are a draft until reviewed and applied, as PHASE does it. Each draft lists what it would change, worked out against what's saved, so the review always shows exactly what will be sent and nothing else. */
 const differs = (a, b) => (a === null || b === null ? a !== b : Math.abs(a - b) > 1e-9);
-const changeList = () => { const items = []; return [items, (label, before, after) => { if (before !== after) items.push({ label, before, after }); }]; };
+const changeList = () => { const items = []; return [items, (label, before, after, entity) => { if (before !== after) items.push({ label, before, after, entity }); }]; };
 const offsetWords = (x) => (x === 0 ? "Same as air" : `${Math.abs(x).toFixed(1)} °C ${x < 0 ? "below" : "above"} air`);
 function leafDraft(l) {
   const z = zoneById(l.id), [items, add] = changeList(), named = (id) => (envOf(z).find((s) => s.id === id) || { name: "Average" }).name;
@@ -4214,7 +4217,8 @@ function modalHtml() {
   const g = ui.guard;
   if (g) return `<div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="dlg-title" aria-describedby="${g.more ? "dlg-text dlg-more" : "dlg-text"}"><h2 id="dlg-title" tabindex="-1">${esc(g.title)}</h2><div class="review-scroll"><p class="muted" id="dlg-text">${esc(g.text)}</p>${g.more ? `<p class="muted" id="dlg-more">${esc(g.more)}</p>` : ""}${g.rows ? `<div class="review-list" id="review-items">${g.rows.map(([label, text]) => `<div class="review-row"><strong>${esc(label)}</strong><span>${esc(text)}</span></div>`).join("")}</div><p class="small muted">${esc(g.note)}</p>` : ""}${g.confirm ? `<label class="field" for="dlg-confirm">Type ${esc(g.confirm)} to confirm<input id="dlg-confirm" type="text" autocomplete="off" spellcheck="false" enterkeyhint="done"></label>` : ""}</div><div class="dlgfoot">${g.ok ? `<button class="btn primary" data-gkeep>${esc(g.ok)}</button>` : `<button class="btn" data-gkeep>${esc(g.keep || "Keep editing")}</button><button class="btn ${g.primary ? "primary" : "danger"}" data-gdiscard${g.confirm ? " disabled" : ""}>${esc(g.go || "Discard and continue")}</button>`}</div></div>`;
   const { d, busy, errors } = ui.review, n = d.items.length;
-  const rows = (list) => list.map((i) => `<div class="review-row"><strong>${esc(i.label)}</strong><span>${esc(i.before)} <span aria-hidden="true">&rarr;</span> <b>${esc(i.after)}</b></span></div>`).join("");
+  /* An automation's change has its entity id under its name, since two can have the same name. */
+  const rows = (list) => list.map((i) => `<div class="review-row${i.entity ? " withid" : ""}"><strong>${esc(i.label)}${i.entity ? `<span class="dev-sub">${esc(i.entity)}</span>` : ""}</strong><span>${esc(i.before)} <span aria-hidden="true">&rarr;</span> <b>${esc(i.after)}</b></span></div>`).join("");
   const preview = d.skipped.length ? `<p class="small muted">Linked to your helpers, so these stay a preview and won't be applied:</p><div class="review-list preview">${rows(d.skipped)}</div>` : "";
   const failed = errors.length ? `<div class="notice critical" role="alert"><strong>Some changes were not applied.</strong>${errors.map((e) => `<span>${esc(e)}</span>`).join("")}<span>Anything that went through is saved. What's left is still here to try again.</span></div>` : "";
   return `<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlg-title" aria-describedby="dlg-text"><h2 id="dlg-title" tabindex="-1">Review changes</h2>
