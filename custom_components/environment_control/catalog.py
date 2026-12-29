@@ -2,10 +2,11 @@
 
 Read only, from HA's registries and states. Only names, areas, entity ids, domains, device classes, units, states and
 the detected connection leave this module, and for an automation only its name, area, whether it's on and when it last
-ran: never what triggers it or what it does. Hardware identifiers, connection values (MACs), serial numbers,
-configuration URLs (which often hold an address), firmware versions and config-entry data never do; a device's id here
-is the one Home Assistant gave it. A board can also report its address or its network's name as a sensor's text, so a
-sensor's state leaves only as a number.
+ran: never what triggers it or what it does. The hardware identifiers, connection values (MACs), serial numbers,
+configuration URLs (which often hold an address) and firmware versions the registries hold never do, nor does
+config-entry data; a device's id here is the one Home Assistant gave it. A board can also report its address or its
+network's name as a sensor's text, so a sensor's reading leaves only as a number. An address or serial number it reports
+that is all digits still leaves, as nothing tells it from a real reading.
 
 How a device is connected is detected, never guessed: anything the registries can't tell is "unknown", and Setup asks.
 """
