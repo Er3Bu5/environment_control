@@ -264,4 +264,30 @@ test.describe("the automation switch", () => {
     expect(bad.error).toContain("can only link to a number helper");
     expect(await hostDialogOpen(page)).toBe(false);
   });
+
+  test("a helper a zone links already is asked about again for the room, but not the other way round", async ({ page }) => {
+    await page.goto(PAGE);
+    const frame = await panelFrame(page);
+    const before = await stored(page), used = "input_number.garden_day_temperature_max_threshold";
+    expect(JSON.stringify(before.zones.find((z) => z.id === "garden"))).toContain(used);
+    const link = () => save(frame, { zones: before.zones, devices: before.devices, room: { alertRepeat: used } }, before.revision);
+    const no = link();
+    await expect.poll(() => hostDialogOpen(page)).toBe(true);
+    const text = await hostDialogText(page);
+    expect(text).toContain(used);
+    expect(text).toContain("Its value can be changed. Every alert's repeat rate comes from it.");
+    /* Other helpers stay folded away until asked for; this one is shown. */
+    expect(await hostDialogOpen(page, "DETAILS")).toBe(true);
+    await page.keyboard.press("Escape");
+    expect((await no).ok).toBe(false);
+    expect((await stored(page)).room).toEqual({ alertRepeat: REPEAT });
+    const yes = link();
+    await allow(page);
+    expect((await yes).ok).toBe(true);
+    const now = await stored(page);
+    expect(now.room).toEqual({ alertRepeat: used });
+    /* Saved again as it is, it asks nothing more. */
+    expect((await save(frame, { zones: now.zones, devices: now.devices, room: now.room }, now.revision)).ok).toBe(true);
+    expect(await hostDialogOpen(page)).toBe(false);
+  });
 });

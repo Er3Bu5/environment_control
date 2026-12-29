@@ -70,7 +70,8 @@ control, failsafes, irrigation and power from the panel is for later milestones.
   external packages, checked on every change. It keeps the panel's setup, and a log of changes to
   limits, in Home Assistant's storage, and reads Home Assistant's registries, recorded history and
   logbook to answer the panel. The list of devices it gives Setup carries names, areas and entity ids,
-  never MAC addresses, serial numbers or configuration URLs.
+  never the MAC addresses, serial numbers or configuration URLs in Home Assistant's registries, and a
+  sensor's reading only as a number.
 - **Admins only,** for the panel and for every command it uses.
 - **Releases are built by CI** from the commit they're tagged on, only once the tests have passed on
   that exact content, and carry a build attestation. The Marketplace installs the release's zip (see

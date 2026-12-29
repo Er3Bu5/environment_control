@@ -2,14 +2,18 @@
 
 Read only, from HA's registries and states. Only names, areas, entity ids, domains, device classes, units, states and
 the detected connection leave this module, and for an automation only its name, area, whether it's on and when it last
-ran: never what triggers it or what it does. Identifiers, connection values (MACs), serial numbers, configuration URLs
-(which often hold an address), firmware versions and config-entry data never do.
+ran: never what triggers it or what it does. The hardware identifiers, connection values (MACs), serial numbers,
+configuration URLs (which often hold an address) and firmware versions the registries hold never do, nor does
+config-entry data; a device's id here is the one Home Assistant gave it. A board can also report its address or its
+network's name as a sensor's text, so a sensor's reading leaves only as a number. An address or serial number it reports
+that is all digits still leaves, as nothing tells it from a real reading.
 
 How a device is connected is detected, never guessed: anything the registries can't tell is "unknown", and Setup asks.
 """
 
 from __future__ import annotations
 
+import math
 from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime
@@ -91,6 +95,16 @@ def _area_name(areas: ar.AreaRegistry, area_id: str | None) -> str | None:
     return area.name if area else None
 
 
+def _shown(domain: str, state: str) -> str | None:
+    """An entity's state as setup may see it: a sensor's only where it is a number, or says there is none."""
+    if domain != "sensor" or state in ("unavailable", "unknown"):
+        return state
+    try:
+        return state if math.isfinite(float(state)) else None
+    except ValueError:
+        return None
+
+
 def _entity(hass: HomeAssistant, entry: er.RegistryEntry, areas: ar.AreaRegistry) -> dict[str, Any]:
     state = hass.states.get(entry.entity_id)
     attrs = state.attributes if state else {}
@@ -100,7 +114,7 @@ def _entity(hass: HomeAssistant, entry: er.RegistryEntry, areas: ar.AreaRegistry
         "domain": entry.domain,
         "device_class": attrs.get("device_class") or entry.device_class or entry.original_device_class,
         "unit": attrs.get("unit_of_measurement") or entry.unit_of_measurement,
-        "state": state.state if state else None,
+        "state": _shown(entry.domain, state.state) if state else None,
         "category": entry.entity_category.value if entry.entity_category else None,
         "area": _area_name(areas, entry.area_id),
     }

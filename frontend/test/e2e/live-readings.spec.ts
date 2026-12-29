@@ -33,7 +33,7 @@ test.describe("live readings", () => {
     await app(frame).getByRole("button", { name: "Device identification", exact: true }).click();
     await row(frame, "Environment board").getByRole("button").first().click();
     await row(frame, "Two probe board").getByRole("button").first().click();
-    await row(frame, "Two probe board").getByLabel(/^Top temp,/).check();
+    await row(frame, "Two probe board").getByLabel(/^Top temp:/).check();
     for (let i = 0; i < 3; i++) await next(frame).click();
     await dialog(frame).getByRole("button", { name: /^Apply \d+ changes$/ }).click();
     await expect(next(frame)).toHaveText("Finish");

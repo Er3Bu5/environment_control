@@ -1,10 +1,12 @@
 """Limits and day and night as they were: the change log the store keeps, and the series rebuilt from it."""
 
+import json
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
 from custom_components.environment_control.limits import (
     LOG_KEEP_HOURS,
+    MAX_LOG_BYTES,
     MAX_LOG_ENTRIES,
     MAX_STEPS,
     clock_periods,
@@ -180,6 +182,24 @@ def test_the_log_is_trimmed_to_its_age_and_capped_oldest_first() -> None:
     assert len(log["entries"]) == MAX_LOG_ENTRIES
     assert log["entries"][0]["t"] == later + 1 and log["entries"][-1]["what"] == "day.vpd.max"
     assert log["since"]["garden"] == later
+
+
+def test_the_log_is_held_to_a_size_as_well_as_a_count() -> None:
+    lights = [f"switch.{'x' * 190}{i:02}" for i in range(20)]
+    zones = [_zone(id=f"z{i}", periodMode="detected", lights=lights) for i in range(20)]
+    log, before, saves = {}, _setup(*zones), 110
+    for n in range(1, saves + 1):
+        order = lights[n % 20 :] + lights[: n % 20]
+        after = _setup(*(z | {"lights": order} for z in before["zones"]))
+        log = record_changes(log, before, after, DAY0 + n, started=0)
+        before = after
+    kept = log["entries"]
+    assert len(json.dumps(kept)) <= MAX_LOG_BYTES + 2 * len(kept)
+    # The oldest went first, the last save is all there, and each zone is known from the last entry it lost.
+    assert 20 < len(kept) < 20 * saves and [e["t"] for e in kept[-20:]] == [DAY0 + saves] * 20
+    assert kept == sorted(kept, key=lambda e: e["t"])
+    assert all(log["since"][z["id"]] >= DAY0 + 1 for z in zones)
+    assert all(e["t"] >= log["since"][e["zone"]] for e in kept)
 
 
 def test_a_helper_that_changed_hundreds_of_times_is_capped_at_its_latest_steps() -> None:
