@@ -116,7 +116,7 @@ test.describe("lists dropped from a control", () => {
     const row = (name: string) => app(frame).locator(".pickwrap", { has: frame.locator("strong", { hasText: name }) });
     await row("Environment board").getByRole("button").first().click();
     await row("Two probe board").getByRole("button").first().click();
-    await row("Two probe board").getByLabel("Top temp, 23 °C").check();
+    await row("Two probe board").getByLabel("Top temp: 23 °C").check();
     await app(frame).getByRole("button", { name: "Next", exact: true }).click();
     await row("Spare Plug").getByRole("button").first().click();
     const picker = app(frame).locator("#swap-md-switch_spare_plug");

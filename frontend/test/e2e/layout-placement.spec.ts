@@ -217,8 +217,8 @@ test.describe("zone layout and placement", () => {
     const row = (name: string) => app(frame).locator(".pickwrap", { has: frame.locator("strong", { hasText: name }) });
     await row("Environment board").getByRole("button").first().click();
     await row("Soil 1").getByRole("button").first().click();
-    await row("Soil 1").getByLabel("Soil 1 Substrate Normalised VWC, 85.4 %").check();
-    await row("Soil 1").getByLabel("Soil 1 Substrate Pore Water EC, 2.54 mS/cm").check();
+    await row("Soil 1").getByLabel("Soil 1 Substrate Normalised VWC: 85.4 %").check();
+    await row("Soil 1").getByLabel("Soil 1 Substrate Pore Water EC: 2.54 mS/cm").check();
     for (let i = 0; i < 3; i++) await finish(frame).click();
     await dialog(frame).getByRole("button", { name: /^Apply \d+ changes$/ }).click();
     await expect(finish(frame)).toHaveText("Finish");

@@ -2510,7 +2510,8 @@ function slotChoice(m, s, k) {
   const picked = all.find(([e]) => e === cur);
   if (picked && !shown.some(([e]) => e === cur)) shown.push(picked);
   const more = all.filter(([e]) => !shown.some(([x]) => x === e));
-  const options = [...shown.map(([e, v]) => [e, `${e}, ${v}`]), ["none", "Not used"], ...(open ? more.map(([e, v]) => [e, `${e}, ${v}`]) : [])];
+  const label = ([e, v]) => [e, v ? `${e}: ${v}` : `${e}:`];
+  const options = [...shown.map(label), ["none", "Not used"], ...(open ? more.map(label) : [])];
   return chips(`${METRIC_NAME[k]}${cur === "" ? ", pick one" : ""}`, `${s.id}-${k}`, options, cur, `data-mmetric="${key}" data-x`).replace(/data-x="[^"]*"/g, "") +
     (more.length ? `<button class="fixlink small" data-mmore="${key}" aria-expanded="${open}">${open ? "Fewer" : `From this device: ${plural(more.length, "more sensor")}`} &rsaquo;</button>` : "");
 }

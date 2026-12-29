@@ -1393,6 +1393,26 @@ const notAuto = await evp(`saveConfig(()=>{zoneById("garden").automations.push({
 check("Link: anything that isn't an automation is refused without asking", notAuto[0] === false && notAuto[1].includes("isn't an automation") && (await hostDialog()).open === false, notAuto);
 const strayKey = await onHA(`fakeHA.command({type:"environment_control/config/save",revision:fakeHA.config.revision,config:{zones:fakeHA.config.zones,devices:fakeHA.config.devices,scripts:["script.x"]}}).then(()=>"saved",e=>e.message)`);
 check("Link: the backend refuses a setup holding anything but zones, devices and room settings", strayKey.includes("something other than zones, devices and room settings"), strayKey);
+/* The same odd setups the real backend refuses, each in its own words rather than by an error on the way. */
+const oddSetups = [
+  [`g.combine={env:["mean"]}`, "combines its sensors in a way"], [`g.combine={env:"average"}`, "combines its sensors in a way"], [`g.combine={air:"mean"}`, "combines its sensors in a way"],
+  [`g.sensors[0].name="Left\\u001b[31m"`, "a name that isn't short text"], [`c.devices[0].name="Fan\\nHeater"`, "a name that isn't short text"],
+  [`c.devices.push({id:c.devices[0].id,zones:[]})`, "Two devices have the id"], [`c.devices[0].zones=[["garden"]]`, "a zone that doesn't exist"],
+  [`g.helpers={day:{at:"input_datetime.x"}}`, "isn't a time helper"], [`g.helpers={morning:{min:"input_number.x"}}`, "isn't a number helper"],
+  ...[`"input_number.x"`, `{min:"input_number.x"}`, `{day:{vpd:"input_number.x"}}`, `{day:null}`, `{day:{vpd:null}}`].map((bands) => [`g.helpers={bands:${bands}}`, "links its limits to helpers by something other than day or night, reading and limit"]),
+  [`for(let i=0;i<5000;i++)g.notes={x:g.notes||{}}`, "nested too deeply"],
+];
+const oddAnswers = [];
+for (const [change] of oddSetups) oddAnswers.push(await onHA(`(()=>{const c=JSON.parse(fakeHA.disk),g=c.zones.find(z=>z.id==="garden");${change};return fakeHA.command({type:"environment_control/config/save",revision:fakeHA.config.revision,config:{zones:c.zones,devices:c.devices}}).then(()=>"saved",e=>e.message)})()`));
+check("Save: the backend refuses a setup with an odd way to combine, name, id or helper, or nested too deeply, and says which", oddSetups.every(([, why], i) => oddAnswers[i].includes(why)), oddAnswers);
+/* A setup judged against the stored one it replaces (`was`), without saving either. */
+const judged = (change) => onHA(`(()=>{const c=JSON.parse(fakeHA.disk),was=JSON.parse(fakeHA.disk),g=c.zones.find(z=>z.id==="garden");${change};try{fakeHA.checkConfig(c,was);return "taken"}catch(e){return e.message}})()`);
+const oldName = `const zone=(x,id)=>x.zones.find(z=>z.id===id);for(const x of [c,was])x.devices[0].name=zone(x,"garden").sensors[0].name="Fan\\nHeater";g.description="By the door"`;
+const nameAnswers = [await judged(oldName), await judged(`${oldName};c.devices[0].name="Fan\\nheater"`), await judged(`${oldName};c.devices[1].name="Fan\\nHeater"`), await judged(`${oldName};zone(c,"veg").sensors[0].name="Fan\\nHeater"`)];
+check("Save: a name stored before it was refused blocks no other change, and is still refused once changed or anywhere new", nameAnswers[0] === "taken" && nameAnswers.slice(1).every((x) => x.includes("a name that isn't short text")), nameAnswers);
+const emptyLinks = [];
+for (const links of [`null`, `{day:null,night:null,morning:null,bands:null,light:null}`, `{bands:{day:{vpd:{min:null,max:"input_number.x"}}},light:{dayMin:null}}`]) emptyLinks.push(await judged(`g.helpers=${links}`));
+check("Save: a helper link left empty is no link, as the real backend has it", emptyLinks.every((x) => x === "taken"), emptyLinks);
 check("Remove: a zone's dialog says its automations are unlinked and keep running", (await ev(`removeRows(zoneById("veg")).find(r=>r[0]==="Automations")[1]`)) === "10 unlinked. They keep running in Home Assistant");
 
 // ---------- Alert repeat window: one helper for every alert, linked on Setup, changed through a review like any other value
@@ -1977,6 +1997,7 @@ check("Map: one left counted hides it", (await ev(`document.querySelectorAll(".c
 await mChange('[data-mavg="g-under"]', false);
 await ev(`document.querySelector('[data-msensor="x-pulse"]').click()`); await sleep(40);
 check("Map: any other sensor on the device can be put to a reading, on request", (await ev(`document.querySelector('[data-mmore="x-pulse:humidity"]').textContent.trim()`)) === "From this device: 3 more sensors ›", await ev(`document.querySelector('[data-mmore="x-pulse:humidity"]').textContent.trim()`));
+check("Map: a sensor is offered as its name, a colon and its reading", /^sensor\.air_monitor_air_temp: [0-9.]+ °C$/.test(await ev(`document.querySelector('[data-mmetric="x-pulse:temperature"]').closest("label").textContent.trim()`)), await ev(`document.querySelector('[data-mmetric="x-pulse:temperature"]').closest("label").textContent.trim()`));
 for (const k of ["temperature", "humidity", "vpd", "light"]) await mChange(`[data-mmetric="x-pulse:${k}"]`, "none");
 check("Map: a sensor with every reading Not used stops Next", (await ev(`mapIssues(ui.mapw).some(i=>i.text==="Air monitor: pick at least one reading, or leave this sensor out.") && document.querySelector('[data-mstep="next"]').disabled`)) === true, await ev(`mapIssues(ui.mapw).map(i=>i.text)`));
 await ev(`document.querySelector('[data-msensor="x-pulse"]').click()`); await sleep(40);

@@ -12,6 +12,7 @@ falls inside the range and the assumption is a value stored here.
 
 from __future__ import annotations
 
+import json
 import math
 import re
 from collections.abc import Callable, Iterable
@@ -34,6 +35,9 @@ PHOTOPERIOD = "photoperiod"
 LOG_KEEP_HOURS = MAX_LOOKBACK_HOURS + 24
 # A save that changes every limit of every zone logs about 660 entries; this holds a few of those even in a busy week.
 MAX_LOG_ENTRIES = 2000
+# An entry is some 150 bytes, but one for a detected day and night lists up to 20 lights before and after, 8 kB at the
+# longest. Every save writes the whole log, so its size is held too: far past an ordinary log's, and past one save's.
+MAX_LOG_BYTES = 1024 * 1024
 # A helper some automation moves every few minutes would otherwise send thousands of steps to a phone.
 MAX_STEPS = 200
 
@@ -185,9 +189,13 @@ def record_changes(
             if src != was[what]
         )
     cutoff = now - LOG_KEEP_HOURS * 3600
-    drop = 0
-    while drop < len(entries) and (entries[drop]["t"] < cutoff or len(entries) - drop > MAX_LOG_ENTRIES):
+    sizes = [len(json.dumps(e)) for e in entries]
+    drop, size = 0, sum(sizes)
+    while drop < len(entries) and (
+        entries[drop]["t"] < cutoff or len(entries) - drop > MAX_LOG_ENTRIES or size > MAX_LOG_BYTES
+    ):
         e = entries[drop]
+        size -= sizes[drop]
         # The dropped entry's new source is still known from the next one's old, so knowledge resumes at its time.
         since[e["zone"]] = max(since.get(e["zone"], e["t"]), e["t"])
         drop += 1

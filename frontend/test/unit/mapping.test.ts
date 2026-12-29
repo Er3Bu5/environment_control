@@ -10,11 +10,13 @@ import {
   mapIssues,
   nameIt,
   openMap,
+  optionLabel,
   removeVirtual,
   seedSlots,
   sensorCandidates,
   sensorElsewhere,
   shownName,
+  storableName,
   swapControl, toggleMode,
 } from "../../src/frame/mapping";
 import { copyConfig } from "../../src/frame/model";
@@ -90,6 +92,13 @@ describe("candidates", () => {
     const left = sensorCandidates(catalog)[0];
     expect(left.slots.light[0].reading).toBe(`${new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 }).format(14849.5224609375)} lx`);
     expect(left.slots.temperature[0].reading).toBe(`${new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(24.1)} °C`);
+  });
+
+  it("offers a sensor as its name and reading, and one with nothing to show as its name and the colon", () => {
+    const board = (state: string | null) => ({ ...catalog.devices[0], entities: [ent("sensor.left_temp", { name: "Left temp", device_class: "temperature", unit: "°C", state: "24" }), ent("sensor.left_ip", { name: "IP address", state })] });
+    const labels = (state: string | null) => sensorCandidates({ ...catalog, devices: [board(state)] })[0].all.map(optionLabel);
+    expect(labels(null)).toEqual(["Left temp: 24 °C", "IP address:"]);
+    expect(labels("unavailable")).toEqual(["Left temp: 24 °C", "IP address: unavailable"]);
   });
 
   it("lists every switch, light, fan and humidifier, filling the role only where HA says what it is", () => {
@@ -214,6 +223,30 @@ describe("the draft", () => {
     delete d.names["switch.heater_plug"];
     applyMap(c, d, sensors, controls);
     expect([sensor().name, sensor().nameSource, c.devices[0].name, c.devices[0].nameSource]).toEqual(["Left board", undefined, "Heater plug", undefined]);
+  });
+
+  it("stores Home Assistant's name as the backend takes it: no control character, and cut to length", () => {
+    const long = "\u{1f331}".repeat(101);
+    const odd = sensors.map((s) => (s.id === "board1" ? { ...s, name: "Left\u001b[31m\nboard" } : s)), plugs = controls.map((x) => (x.entity === "switch.heater_plug" ? { ...x, name: long } : x));
+    const c = copyConfig([{ id: "garden", name: "Garden", sensors: [] }], []);
+    const d = openMap(c, "garden");
+    d.sensors.board1 = seedSlots(sensors[0]);
+    d.controls["switch.heater_plug"] = "Heater";
+    applyMap(c, d, odd, plugs);
+    const sensor = () => (c.zones[0].sensors as Record<string, unknown>[])[0];
+    expect([sensor().name, c.devices[0].name]).toEqual(["Left [31m board", "\u{1f331}".repeat(100)]);
+    /* Home Assistant still has the name as it was, and that alone is no change to review. */
+    expect(mapChanges(openMap(c, "garden"), c, odd, plugs)).toEqual([]);
+    /* A name given here is held to the same, and reopens as it was stored. */
+    const own = openMap(c, "garden");
+    nameIt(own, "board1", "Canopy\tleft\u0007", "Left board");
+    applyMap(c, own, odd, plugs);
+    expect([sensor().name, sensor().nameSource]).toEqual(["Canopy left", "confirmed"]);
+    expect(mapChanges(openMap(c, "garden"), c, odd, plugs)).toEqual([]);
+  });
+
+  it("leaves every other name as Home Assistant has it", () => {
+    for (const name of ["", " Fan ", "Zelt 2 - Lüfter", "x".repeat(100), "\u{1f331}".repeat(100)]) expect(storableName(name)).toBe(name);
   });
 
   it("won't apply a name left blank", () => {

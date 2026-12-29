@@ -22,7 +22,7 @@ from pathlib import Path
 ALLOWED_IMPORTS = {
     "__future__": {"annotations"},
     # Not its streams, subprocesses or event loop.
-    "asyncio": {"CancelledError", "Lock", "Task", "wait"},
+    "asyncio": {"CancelledError", "Lock", "Semaphore", "Task", "wait"},
     "bisect": {"bisect_right"},
     "collections": {"Counter"},
     "collections.abc": {"Callable", "Iterable", "Sequence"},
@@ -59,6 +59,7 @@ ALLOWED_IMPORTS = {
     "homeassistant.components.recorder.util": {"session_scope"},
     "homeassistant.config_entries": {"ConfigEntry", "ConfigFlow", "ConfigFlowResult"},
     "homeassistant.core": {"HomeAssistant", "callback"},
+    "homeassistant.exceptions": {"ConfigEntryError"},
     "homeassistant.helpers.area_registry": {"AreaRegistry", "async_get"},
     "homeassistant.helpers.device_registry": {"DeviceEntryType", "async_get"},
     "homeassistant.helpers.entity_registry": {"RegistryEntry", "async_get"},

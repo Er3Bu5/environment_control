@@ -3,7 +3,7 @@
    point is always now, taken from the live readings, so a chart ends on exactly the value its tile shows. */
 import type { Method } from "./mapping";
 import { type Bucket, type DayNight, type History, type Limits, MAX_LIMIT_STEPS, SLOTS, type Steps } from "./messages";
-import { type HaState, type Metric, type StoredSensor, calcVpd, combine, isDay, leafOf } from "./readings";
+import { type HaState, type Metric, type StoredSensor, combine, isDay, leafOf, readVpd } from "./readings";
 
 /* The History card's ranges, in hours, with the bucket count each is drawn at: 5 minute steps up to a day, then 15
    and 30 minutes, as the mock has them. The light card's line is the last 4 hours in 5 minute steps. */
@@ -58,7 +58,7 @@ export function sensorLine(s: StoredSensor, k: Metric, h: History, states: Recor
   return T.values.slice(0, n).map((bt, i) => {
     const bh = H.values[i];
     if (!bt || !bh) return gap(at(i));
-    const v = calcVpd(bt[0], bh[0], leaf);
+    const v = readVpd(bt[0], bh[0], leaf);
     return { t: at(i), v, lo: v, hi: v };
   });
 }
