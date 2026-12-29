@@ -333,13 +333,17 @@ class FakeHA {
     }
     for (const z of c.zones) if (z.description !== undefined && (typeof z.description !== "string" || !z.description.trim() || z.description.length > 200)) this.fail(`${z.id} has a description that isn't short text`);
     /* A sensor's and a device's name is mostly as Home Assistant has it, so it may be empty, but it goes into refusals and
-       dialogs: short, with no control character. Counted by character, as the real backend counts it. */
-    const nameOk = (n) => n === undefined || n === null || (typeof n === "string" && [...n].length <= 100 && /^[^\u0000-\u001f\u007f]*$/.test(n));
+       dialogs: short, with no control character. Counted by character, as the real backend counts it. One already stored
+       for the same id passes as it is, or an old name would block every save, whatever the save changes. */
+    const listOf = (v) => (Array.isArray(v) ? v : []);
+    const nameOk = ({ id, name: n }, stored) => n === undefined || n === null || (typeof n === "string" && [...n].length <= 100 && /^[^\u0000-\u001f\u007f]*$/.test(n))
+      || stored.some((x) => x && x.id === id && JSON.stringify(x.name) === JSON.stringify(n));
+    const storedSensors = listOf(before?.zones).flatMap((z) => listOf(z?.sensors)), storedDevices = listOf(before?.devices);
     const METHODS = ["mean", "median", "highest", "lowest"];
     for (const z of c.zones) {
       const by = z.combine;
       if (by !== undefined && by !== null && !(typeof by === "object" && !Array.isArray(by) && Object.entries(by).every(([k, m]) => ["env", "soil"].includes(k) && METHODS.includes(m)))) this.fail(`${z.id} combines its sensors in a way this panel doesn't know`);
-      for (const x of z.sensors || []) if (!nameOk(x.name)) this.fail(`${x.id} has a name that isn't short text`);
+      for (const x of z.sensors || []) if (!nameOk(x, storedSensors)) this.fail(`${x.id} has a name that isn't short text`);
     }
     for (const z of c.zones) for (const x of z.sensors || []) if (x.leafEntity !== undefined && !/^number\.[a-z0-9_]+$/.test(x.leafEntity)) this.fail(`${x.id} has a leaf temperature offset that isn't a number entity`);
     /* The host finds a device by its id and takes the first, so each id is one device's. */
@@ -347,7 +351,7 @@ class FakeHA {
     for (const d of c.devices) {
       if (dids.has(d.id)) this.fail(`Two devices have the id ${d.id}`);
       dids.add(d.id);
-      if (!nameOk(d.name)) this.fail(`${d.id} has a name that isn't short text`);
+      if (!nameOk(d, storedDevices)) this.fail(`${d.id} has a name that isn't short text`);
       if (!Array.isArray(d.zones) || d.zones.some((z) => !ids.has(z))) this.fail(`${d.id} is in a zone that doesn't exist`);
       if (d.entity !== undefined && !/^(switch|light|fan|humidifier)\.[a-z0-9_]+$/.test(d.entity)) this.fail(`${d.id} has an entity this panel can't control`);
       /* A device's spot on each zone's map: half-steps, from the wall gap on one side to the wall gap on the other. */

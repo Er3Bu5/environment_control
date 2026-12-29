@@ -110,6 +110,21 @@ def _is_name(name: Any) -> bool:
     return isinstance(name, str) and len(name) <= MAX_NAME and (not name or bool(LINK_NAME.fullmatch(name)))
 
 
+def _named(items: Any) -> list[tuple[Any, Any]]:
+    """The id and name of each stored sensor or device, whatever shape storage holds them in."""
+    return [(x.get("id"), x.get("name")) for x in items if isinstance(x, dict)] if isinstance(items, list) else []
+
+
+def _name_ok(x: dict[str, Any], stored: list[tuple[Any, Any]]) -> bool:
+    """Whether a sensor or device has no name, one that can be stored, or the one it's stored under already.
+
+    A setup from before a name was held to all of this can hold one it now refuses. The panel saves the whole setup at
+    once, so refusing that name again would block every save, whatever the save changes.
+    """
+    name = x.get("name")
+    return name is None or _is_name(name) or (x["id"], name) in stored
+
+
 def _is(e: Any, kind: str) -> bool:
     """Whether a helper link is unset or names an entity of this kind."""
     return e is None or (isinstance(e, str) and e.startswith(f"{kind}."))
@@ -288,15 +303,15 @@ def _sensor_spot_ok(kind: Any, p: Any, layout: Any) -> bool:
     return -0.5 <= p[0] <= layout["rows"] - 0.5 and -0.5 <= p[1] <= layout["cols"] - 0.5
 
 
-def _check_sensor(zid: str, x: Any) -> None:
-    """A mapped sensor names only sensor entities for its readings and a number entity for its offset."""
+def _check_sensor(zid: str, x: Any, stored: list[tuple[Any, Any]]) -> None:
+    """A mapped sensor names only sensor entities for its readings and a number entity for its offset. `stored` is the
+    id and name of every sensor in the stored setup."""
     if not isinstance(x, dict) or not isinstance(x.get("id"), str) or not ITEM_ID.fullmatch(x["id"]):
         _fail(f"{zid} has a sensor with an id this panel can't use")
     sid = x["id"]
     if "kind" in x and x["kind"] not in SENSOR_CLASSES:
         _fail(f"{sid} is a kind of sensor this panel doesn't know")
-    name = x.get("name")
-    if name is not None and not _is_name(name):
+    if not _name_ok(x, stored):
         _fail(f"{sid} has a name that isn't short text")
     entities = x.get("entities")
     if entities is not None and (
@@ -540,6 +555,9 @@ def validate_config(
     by_id = {z["id"]: z for z in zones}
     stored = [z for z in (before or {}).get("zones") or [] if isinstance(z, dict)]
     _check_parents(zones, stored)
+    # A sensor in several zones is one sensor, so its name can come from any of them.
+    sensor_names = [named for z in stored for named in _named(z.get("sensors"))]
+    device_names = _named((before or {}).get("devices"))
     linked: set[str] = set()
 
     for z in zones:
@@ -621,7 +639,7 @@ def validate_config(
         # by id would see one: each sensor is listed once, so both always mean the same one.
         listed: set[str] = set()
         for x in sensors:
-            _check_sensor(zid, x)
+            _check_sensor(zid, x, sensor_names)
             if x["id"] in listed:
                 name, here = x.get("name") or x["id"], _zone_name(z)
                 _fail(
@@ -668,8 +686,7 @@ def validate_config(
         if did in dids:
             _fail(f"Two devices have the id {did}")
         dids.add(did)
-        name = d.get("name")
-        if name is not None and not _is_name(name):
+        if not _name_ok(d, device_names):
             _fail(f"{did} has a name that isn't short text")
         if not isinstance(dz, list) or any(not isinstance(zid, str) or zid not in by_id for zid in dz):
             _fail(f"{did} is in a zone that doesn't exist")

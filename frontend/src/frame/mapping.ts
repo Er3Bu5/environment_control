@@ -170,6 +170,9 @@ export function toggleMode(d: MapDraft, entity: string, mode: string): void {
 
 export const MAX_NAME = 100;
 export const MAX_VIRTUAL_NAME = 40;
+/* A name as the backend takes it: a control character becomes a space, and it's cut to length by whole characters, as the
+   backend counts them. Home Assistant's own names can need either, and the backend would refuse the save. */
+export const storableName = (name: string): string => [...name.replace(/[\u0000-\u001f\u007f]/g, " ")].slice(0, MAX_NAME).join("");
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const str = (v: unknown) => (typeof v === "string" ? v : "");
@@ -394,8 +397,8 @@ export function applyMap(c: RawConfig, d: MapDraft, sensors: SensorCandidate[], 
   const before = Array.isArray(z.sensors) ? z.sensors.filter(isObj) : [];
   /* A name given here is kept as confirmed, so Home Assistant's name no longer replaces it. One put back follows HA's. */
   const rename = (entry: Record<string, unknown>, key: string) => {
-    const given = d.names[key]?.trim();
-    if (given) Object.assign(entry, { name: given.slice(0, MAX_NAME), nameSource: "confirmed" });
+    const given = storableName(d.names[key] ?? "").trim();
+    if (given) Object.assign(entry, { name: given, nameSource: "confirmed" });
     else delete entry.nameSource;
   };
   z.sensors = Object.entries(d.sensors).map(([id, slots]) => {
@@ -404,7 +407,7 @@ export function applyMap(c: RawConfig, d: MapDraft, sensors: SensorCandidate[], 
     const entry: Record<string, unknown> = had ? { ...had } : { id, name: cand?.name ?? id, kind: cls, pos: null };
     /* Where a sensor may sit depends on its class, so one that changes class is placed again. */
     if (had && (had.kind === "soil" ? "soil" : "env") !== cls) Object.assign(entry, { kind: cls, pos: null });
-    if (cand) Object.assign(entry, { name: cand.name, family: cand.family, link: had?.linkSource === "confirmed" ? had.link : cand.link, linkSource: had?.linkSource === "confirmed" ? "confirmed" : "detected" });
+    if (cand) Object.assign(entry, { name: storableName(cand.name), family: cand.family, link: had?.linkSource === "confirmed" ? had.link : cand.link, linkSource: had?.linkSource === "confirmed" ? "confirmed" : "detected" });
     rename(entry, id);
     entry.entities = Object.fromEntries(CLASS_SLOTS[cls].filter((k) => slots[k] && slots[k] !== "none").map((k) => [k, slots[k]]));
     entry.avg = d.avg[id] !== false;
@@ -457,7 +460,7 @@ export function applyMap(c: RawConfig, d: MapDraft, sensors: SensorCandidate[], 
     if (!zones.includes(d.zoneId)) dev.zones = [...zones, d.zoneId];
     dev.type = d.controls[entity];
     const confirmed = dev.linkSource === "confirmed";
-    if (cand) Object.assign(dev, { name: cand.name, family: cand.family, link: confirmed ? dev.link : cand.link, linkSource: confirmed ? "confirmed" : "detected", path: cand.path, hub: cand.hub });
+    if (cand) Object.assign(dev, { name: storableName(cand.name), family: cand.family, link: confirmed ? dev.link : cand.link, linkSource: confirmed ? "confirmed" : "detected", path: cand.path, hub: cand.hub });
     rename(dev, entity);
     const extra = takesExtraMode(entity) ? (d.extra[entity]?.trim().slice(0, MAX_MODE_NAME) ?? "") : "";
     if (extra) dev.nudgeMode = extra;

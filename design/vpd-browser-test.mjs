@@ -1375,6 +1375,11 @@ const oddSetups = [
 const oddAnswers = [];
 for (const [change] of oddSetups) oddAnswers.push(await onHA(`(()=>{const c=JSON.parse(fakeHA.disk),g=c.zones.find(z=>z.id==="garden");${change};return fakeHA.command({type:"environment_control/config/save",revision:fakeHA.config.revision,config:{zones:c.zones,devices:c.devices}}).then(()=>"saved",e=>e.message)})()`));
 check("Save: the backend refuses a setup with an odd way to combine, name, id or helper, or nested too deeply, and says which", oddSetups.every(([, why], i) => oddAnswers[i].includes(why)), oddAnswers);
+/* A setup judged against the stored one it replaces (`was`), without saving either. */
+const judged = (change) => onHA(`(()=>{const c=JSON.parse(fakeHA.disk),was=JSON.parse(fakeHA.disk),g=c.zones.find(z=>z.id==="garden");${change};try{fakeHA.checkConfig(c,was);return "taken"}catch(e){return e.message}})()`);
+const oldName = `const zone=(x,id)=>x.zones.find(z=>z.id===id);for(const x of [c,was])x.devices[0].name=zone(x,"garden").sensors[0].name="Fan\\nHeater";g.description="By the door"`;
+const nameAnswers = [await judged(oldName), await judged(`${oldName};c.devices[0].name="Fan\\nheater"`), await judged(`${oldName};c.devices[1].name="Fan\\nHeater"`), await judged(`${oldName};zone(c,"veg").sensors[0].name="Fan\\nHeater"`)];
+check("Save: a name stored before it was refused blocks no other change, and is still refused once changed or anywhere new", nameAnswers[0] === "taken" && nameAnswers.slice(1).every((x) => x.includes("a name that isn't short text")), nameAnswers);
 check("Remove: a zone's dialog says its automations are unlinked and keep running", (await ev(`removeRows(zoneById("veg")).find(r=>r[0]==="Automations")[1]`)) === "10 unlinked. They keep running in Home Assistant");
 
 // ---------- Alert repeat window: one helper for every alert, linked on Setup, changed through a review like any other value
