@@ -8,7 +8,7 @@
 
    It saves Setup to the integration's own storage through the backend, and asks you first, in a dialog it draws itself,
    before a save makes any device controllable, links a helper, links an automation or links a number as a sensor's leaf
-   offset. It is the only code that calls a
+   offset. It asks the same way before a failsafe is switched off. It is the only code that calls a
    service, and only for its fixed write table: a mapped device on or off, its brightness, mode or target humidity; a
    sensor's leaf temperature offset; a zone's linked helper, or the room's; a zone's linked automation on or off. Each
    is checked here against the setup this element fetched itself and
@@ -39,6 +39,7 @@ const LINK_ID = /^[a-z0-9_-]{1,64}$/;
 const NUMBER_HELPER = /^input_number\.[a-z0-9_]{1,200}$/;
 /** @param {any} z @returns {{id: string, entity: string, group?: unknown}[]} */
 const automationLinks = (z) => (z && Array.isArray(z.automations) ? z.automations : []).filter((/** @type {any} */ a) => a && typeof a.id === "string" && LINK_ID.test(a.id) && typeof a.entity === "string" && AUTOMATION.test(a.entity));
+const UNLINKED = "That zone doesn't link that automation.";
 /* The room's own setting: the number helper every alert's repeat rate comes from. */
 /** @param {any} config @returns {string | null} */
 const roomHelper = (config) => { const e = config && config.room && config.room.alertRepeat; return typeof e === "string" && NUMBER_HELPER.test(e) ? e : null; };
@@ -134,7 +135,9 @@ function climateEntry(e, start, end) {
 const MAX_CONFIG_BYTES = 512 * 1024;
 /* The backend's answer to a save built on an older setup than it holds, word for word, so the frame treats both alike. */
 const CONFLICT = "Setup was saved from somewhere else since this was opened. Reopen the panel to see it.";
-/* Allow stays off this long after the dialog appears or comes back into view, so a tap aimed at something else can't land on it. */
+/* What a request gets when it would need a question while another is open. */
+const ASKING = "Home Assistant is already asking you about another change.";
+/* The yes stays off this long after a dialog appears or comes back into view, so a tap aimed at something else can't land on it. */
 const ARM_MS = 1000;
 const STOPPED = "Environment Control stopped the panel because its page was replaced after it opened. Reload to open it again.";
 /** @type {Record<string, string>} */
@@ -189,6 +192,9 @@ const make = (tag, text, cls) => { const e = document.createElement(tag); if (te
 /* What a dialog says under its title: the zones it's about, if any, then the rest. The room's own helper is about none. */
 /** @param {string[]} zones @param {string} [rest] */
 const forZones = (zones, rest) => [zones.length ? `For the ${zones.join(" and ")} zone${zones.length > 1 ? "s" : ""}.` : "", rest].filter(Boolean).join(" ");
+/* An entity in a dialog's list: its id, then each line said of it. */
+/** @param {string} entity @param {HTMLElement[]} lines */
+const entry = (entity, ...lines) => { const li = make("li"); li.append(make("code", entity), ...lines); return li; };
 const DIALOG_CSS = `dialog{max-width:min(560px,calc(100vw - 32px));max-height:calc(100dvh - 32px);box-sizing:border-box;border:0;border-radius:16px;padding:20px;font:15px/1.45 Roboto,system-ui,sans-serif;background:#FFFFFF;color:#212121;box-shadow:0 12px 40px rgba(0,0,0,.35)}
   dialog.dark{background:#1C1C1C;color:#E1E1E1}dialog::backdrop{background:rgba(0,0,0,.55)}
   h2{margin:0 0 6px;font-size:19px;font-weight:500;outline:none}p{margin:0 0 12px;opacity:.8;font-size:14px}
@@ -651,25 +657,46 @@ class EnvironmentControlPanel extends HTMLElement {
   /* The automation write: a zone, the id of one of its automation links, and on or off, never an entity or a service.
      The automation is the one the stored setup links that zone to under that id, which a person said yes to when the
      link was saved. Home Assistant keeps running it; this only switches it on or off, as its own toggle in HA does. A
-     yes means HA took the call: the frame waits for the automation to report its new state. */
+     yes means HA took the call: the frame waits for the automation to report its new state.
+     One the stored setup has as a failsafe goes off only once a person says yes here. Kept on, the answer says so by its
+     code, since nothing went wrong. The frame is told when the call goes to HA, as a person can take their time. */
   /** @param {any} m */
   async automation(m) {
     /** @param {string} why */
     const refuse = (why) => this.reply(m.req, false, why);
     if (typeof m.zone !== "string" || !ITEM_ID.test(m.zone) || typeof m.link !== "string" || !LINK_ID.test(m.link) || typeof m.on !== "boolean") return refuse("Not an automation this panel knows.");
-    /** @type {any[]} */
-    const zones = this.config.zones || [];
-    const z = zones.find((x) => x && x.id === m.zone), a = automationLinks(z).find((x) => x.id === m.link);
-    if (!a) return refuse("That zone doesn't link that automation.");
-    const st = this._hass.states[a.entity];
-    if (!st) return refuse(`Home Assistant has no ${a.entity}.`);
-    if (st.state === "unavailable") return refuse("It's unavailable in Home Assistant.");
+    const a = this.linkedAutomation(m.zone, m.link);
+    if (typeof a === "string") return refuse(a);
+    if (!m.on && this.failsafeIn(a.entity).length) {
+      if (this.asking) return refuse(ASKING);
+      if (!(await this.confirmOff(a.entity))) return this.reply(m.req, false, undefined, "kept");
+      /* The setup can change while the question is open, and the yes was only for the automation it named. */
+      const now = this.linkedAutomation(m.zone, m.link);
+      if (typeof now === "string") return refuse(now);
+      if (now.entity !== a.entity) return refuse(UNLINKED);
+    }
+    this.post({ type: "sent", req: m.req });
     try {
       await this._hass.callService("automation", m.on ? "turn_on" : "turn_off", { entity_id: a.entity });
     } catch (err) {
       return refuse(String((err && /** @type {any} */ (err).message) || err));
     }
     this.reply(m.req, true);
+  }
+  /* A zone's automation link by its id, as the stored setup has it now, or why it can't be switched. */
+  /** @param {string} zone @param {string} link */
+  linkedAutomation(zone, link) {
+    const a = automationLinks((this.config.zones || []).find((/** @type {any} */ x) => x && x.id === zone)).find((x) => x.id === link);
+    if (!a) return UNLINKED;
+    const st = this._hass.states[a.entity];
+    if (!st) return `Home Assistant has no ${a.entity}.`;
+    return st.state === "unavailable" ? "It's unavailable in Home Assistant." : a;
+  }
+  /* The zones the stored setup has an automation as a failsafe for. More than one only in a setup from before an
+     automation belonged to one zone. */
+  /** @param {string} entity @returns {string[]} */
+  failsafeIn(entity) {
+    return (this.config.zones || []).filter((/** @type {any} */ z) => automationLinks(z).some((a) => a.entity === entity && a.group === "failsafe")).map((/** @type {any} */ z) => z.id);
   }
   /* A chart's readings: only a mapped sensor's own readings, over a range the panel draws. The backend checks both again
      and buckets them, so a week of 10 second readings never reaches the frame. A chart may also name a zone and a
@@ -737,7 +764,7 @@ class EnvironmentControlPanel extends HTMLElement {
     const added = this.newlyControlled(config);
     if (typeof added === "string") return refuse(added);
     if (added.length) {
-      if (this.asking) return refuse("Home Assistant is already asking you about another change.");
+      if (this.asking) return refuse(ASKING);
       if (!(await this.confirm(added, config))) return refuse("Not allowed, so nothing was saved.");
     }
     try {
@@ -880,41 +907,53 @@ class EnvironmentControlPanel extends HTMLElement {
     const facts = [reg.platform, area].filter(Boolean).map(String).join(", ");
     return { name: String(a.friendly_name || item.entity), facts: facts ? `${facts}.` : "", can, flag, plain: !!item.offset && !item.elsewhere, zones };
   }
-  /** @param {Asked[]} items @param {any} config @returns {Promise<boolean>} */
+  /* The question before a save, listing everything it would let the panel control. */
+  /** @param {Asked[]} items @param {any} config */
   confirm(items, config) {
+    const rows = items.map((it) => ({ it, ...this.describe(it, config) }));
+    const zones = [...new Set(rows.flatMap((r) => r.zones))];
+    /** @param {typeof rows[number]} r */
+    const item = (r) => entry(r.it.entity, make("span", r.facts ? `${r.name}. ${r.facts}` : `${r.name}.`), make("span", r.can), ...(r.flag ? [make(r.plain ? "span" : "strong", r.flag)] : []));
+    /* Devices move hardware, an automation switched off stops doing its job, and an offset is written to whatever
+       number it names, so all three are always listed. Helpers fold away under a count. */
+    const devices = rows.filter((r) => !r.it.helper && !r.it.automation && !r.it.offset), autos = rows.filter((r) => r.it.automation), offsets = rows.filter((r) => r.it.offset), helpers = rows.filter((r) => r.it.helper), list = make("ul");
+    list.append(...[...devices, ...autos, ...offsets].map(item));
+    const fold = make("details"), hlist = make("ul");
+    fold.append(make("summary", `${helpers.length} helper${helpers.length > 1 ? "s" : ""}: values can be changed.`), hlist);
+    hlist.append(...helpers.map(item));
+    /** @param {number} n @param {string} word */
+    const count = (n, word) => (n ? `${n} ${word}${n > 1 ? "s" : ""}` : "");
+    const parts = [count(devices.length, "device"), count(autos.length, "automation"), count(offsets.length, "leaf offset"), count(helpers.length, "helper")].filter(Boolean);
+    return this.question({
+      title: "Allow Environment Control to control these?",
+      text: forZones(zones, "Allow only what you meant to add: once allowed, the panel can control it from now on."),
+      body: [...(list.childElementCount ? [list] : []), ...(helpers.length ? [fold] : [])],
+      no: "Cancel", yes: `Allow ${parts.length > 2 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : parts.join(" and ")}`, look: "allow",
+    });
+  }
+  /* The question before a failsafe goes off: which one, in Home Assistant's own words, and what stops while it's off. */
+  /** @param {string} entity */
+  confirmOff(entity) {
+    const { name, zones } = this.describe({ entity, zones: this.failsafeIn(entity), automation: true }, this.config), list = make("ul");
+    list.append(entry(entity, make("span", `${name}.`), make("strong", "It puts hardware back when something goes wrong. While it's off, Home Assistant won't do that.")));
+    return this.question({ title: "Switch off this failsafe?", text: forZones(zones, "You can switch it on again at any time."), body: [list], no: "Keep it on", yes: "Switch off", look: "leave" });
+  }
+  /* Asks one thing and gives the answer. The yes stays off for ARM_MS after the dialog appears or comes back into view,
+     and only a person's own click on it counts. Closed any other way, the answer is a no. One is open at a time, so a
+     caller looks at `asking` first. */
+  /** @param {{title: string, text: string, body: HTMLElement[], no: string, yes: string, look: string}} q @returns {Promise<boolean>} */
+  question(q) {
     this.asking = true;
     return new Promise((resolve) => {
-      const rows = items.map((it) => ({ it, ...this.describe(it, config) }));
-      const zones = [...new Set(rows.flatMap((r) => r.zones))];
       const t = this.theme(), dlg = /** @type {HTMLDialogElement} */ (make("dialog", undefined, t.mode));
       if (t.colors.primary) { dlg.style.setProperty("--p", t.colors.primary); dlg.style.setProperty("--on-p", onColor(t.colors.primary)); }
       dlg.setAttribute("aria-labelledby", "ec-confirm-title");
-      const style = make("style", DIALOG_CSS), title = make("h2", "Allow Environment Control to control these?");
+      const title = make("h2", q.title);
       title.id = "ec-confirm-title"; title.tabIndex = -1;
-      const sub = make("p", forZones(zones, "Allow only what you meant to add: once allowed, the panel can control it from now on."));
-      /** @param {typeof rows[number]} r */
-      const item = (r) => {
-        const li = make("li");
-        li.append(make("code", r.it.entity), make("span", r.facts ? `${r.name}. ${r.facts}` : `${r.name}.`), make("span", r.can));
-        if (r.flag) li.append(make(r.plain ? "span" : "strong", r.flag));
-        return li;
-      };
-      /* Devices move hardware, an automation switched off stops doing its job, and an offset is written to whatever
-         number it names, so all three are always listed. Helpers fold away under a count. */
-      const devices = rows.filter((r) => !r.it.helper && !r.it.automation && !r.it.offset), autos = rows.filter((r) => r.it.automation), offsets = rows.filter((r) => r.it.offset), helpers = rows.filter((r) => r.it.helper), list = make("ul");
-      devices.forEach((r) => list.append(item(r)));
-      autos.forEach((r) => list.append(item(r)));
-      offsets.forEach((r) => list.append(item(r)));
-      const fold = make("details"), hlist = make("ul");
-      fold.append(make("summary", `${helpers.length} helper${helpers.length > 1 ? "s" : ""}: values can be changed.`), hlist);
-      helpers.forEach((r) => hlist.append(item(r)));
-      /** @param {number} n @param {string} word */
-      const count = (n, word) => (n ? `${n} ${word}${n > 1 ? "s" : ""}` : "");
-      const parts = [count(devices.length, "device"), count(autos.length, "automation"), count(offsets.length, "leaf offset"), count(helpers.length, "helper")].filter(Boolean);
-      const cancel = make("button", "Cancel"), allow = /** @type {HTMLButtonElement} */ (make("button", `Allow ${parts.length > 2 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : parts.join(" and ")}`, "allow"));
+      const cancel = make("button", q.no), allow = /** @type {HTMLButtonElement} */ (make("button", q.yes, q.look));
       cancel.dataset.host = "cancel"; allow.dataset.host = "allow";
       const row = make("div", undefined, "row"); row.append(cancel, allow);
-      dlg.append(style, title, sub, ...(devices.length || autos.length || offsets.length ? [list] : []), ...(helpers.length ? [fold] : []), row);
+      dlg.append(make("style", DIALOG_CSS), title, make("p", q.text), ...q.body, row);
       /** @type {ReturnType<typeof setTimeout> | undefined} */
       let timer;
       const arm = () => { allow.disabled = true; clearTimeout(timer); timer = setTimeout(() => { allow.disabled = false; }, ARM_MS); };
@@ -923,7 +962,10 @@ class EnvironmentControlPanel extends HTMLElement {
       const finish = (yes) => {
         clearTimeout(timer);
         document.removeEventListener("visibilitychange", seen); window.removeEventListener("focus", arm);
-        dlg.close(); dlg.remove(); this.asking = false; resolve(yes);
+        dlg.close(); dlg.remove(); this.asking = false;
+        /* The dialog took the keyboard from the frame, and closing it doesn't give it back. */
+        if (this.frame && !this.stopped) this.frame.focus({ preventScroll: true });
+        resolve(yes);
       };
       allow.addEventListener("click", (e) => { if (e.isTrusted && !allow.disabled) finish(true); });
       cancel.addEventListener("click", () => finish(false));

@@ -1649,7 +1649,7 @@ function statesChanged(states) {
   for (const [e, st] of Object.entries(states)) {
     if (!e.startsWith("automation.")) continue;
     const c = autoCtl[e];
-    if (c && (c.status === "sending" || c.status === "stuck") && st && st.state === c.want) { clearTimeout(c.timer); autoCtl[e] = { status: "done" }; }
+    if (c && ["asking", "sending", "stuck"].includes(c.status) && st && st.state === c.want) { clearTimeout(c.timer); autoCtl[e] = { status: "done" }; }
     redrawAuto(e);
   }
 }
@@ -2142,7 +2142,7 @@ function autoRow(a, z, owner) {
   const now = !st ? "Home Assistant doesn't have it any more." : down ? "Unavailable in Home Assistant." : on ? "On." : "Off.";
   const sub = [now, st ? (last ? `Last triggered ${ranWords(last)}.` : "Never triggered.") : ""].filter(Boolean).join(" ");
   const sw = owner ? `<button class="ctl sw ${on ? "on" : ""}" ${roData("auto", autoName(a), owner)} role="switch" aria-checked="${on}" aria-disabled="true" aria-label="${esc(autoName(a))}" title="${esc(editIn(owner))}"><i></i></button>`
-    : `<button class="ctl sw ${on ? "on" : ""}" data-auto="${a.id}" data-zone="${z.id}" role="switch" aria-checked="${on}" aria-label="${esc(autoName(a))}"${down || c.status === "sending" ? " disabled" : ""}><i></i></button>`;
+    : `<button class="ctl sw ${on ? "on" : ""}" data-auto="${a.id}" data-zone="${z.id}" role="switch" aria-checked="${on}" aria-label="${esc(autoName(a))}"${down || c.status === "asking" || c.status === "sending" ? " disabled" : ""}><i></i></button>`;
   const line = c.text ? `<div class="ctl-status ${c.status}" role="status">${esc(c.text)}</div>` : "";
   return `<div class="dev${owner ? " ro" : ""}" data-autorow="${esc(a.entity)}" data-zone="${z.id}"${owner ? ` data-from="${owner.id}"` : ""}>${ic(AUTO_PAGES[pageOf(a)].icon, on ? "var(--primary)" : "var(--off)")}<div class="dev-text"><div class="dev-name"><span>${esc(autoName(a))}</span></div><div class="dev-sub">${esc(sub)}</div></div><div class="dev-ctl">${sw}</div>${line}</div>`;
 }
@@ -2162,12 +2162,24 @@ function redrawAuto(entity) {
   for (const el of document.querySelectorAll("[data-autochip]")) { const w = chipWords(el.dataset.autochip); el.querySelector(".segn").innerHTML = segnHtml(w); el.setAttribute("aria-label", w.label); }
 }
 async function sendAuto(z, a, on) {
-  const want = on ? "on" : "off", c = { status: "sending", text: `Sent. Waiting for Home Assistant to report it ${want}.`, want };
+  const want = on ? "on" : "off", c = { status: "asking", want };
+  const sent = () => {
+    if (autoCtl[a.entity] !== c || c.status !== "asking") return;
+    Object.assign(c, { status: "sending", text: `Sent. Waiting for Home Assistant to report it ${want}.` });
+    redrawAuto(a.entity);
+    if (asks) refocusAuto(a.entity);
+  };
   autoCtl[a.entity] = c;
   redrawAuto(a.entity);
-  const r = await ask("automation", { zone: z.id, link: a.id, on });
+  /* The host asks a person before a failsafe goes off, by any zone's link, and they can take any time over it. So that
+     counts as sent only once the host says so, and until then the row says nothing. */
+  const asks = !on && zones.some((o) => autosOf(o, "failsafe").some((x) => x.entity === a.entity));
+  if (!asks) sent();
+  const r = await ask("automation", { zone: z.id, link: a.id, on }, sent);
+  /* A failsafe kept on is no error: the row goes back to what HA reports. */
+  if (!r.ok && autoCtl[a.entity] === c) { autoCtl[a.entity] = r.code === "kept" ? { status: "done" } : { status: "error", text: `Not sent. ${r.error}` }; redrawAuto(a.entity); }
+  if (c.status === "asking") refocusAuto(a.entity);
   if (autoCtl[a.entity] !== c) return;
-  if (!r.ok) { autoCtl[a.entity] = { status: "error", text: `Not sent. ${r.error}` }; redrawAuto(a.entity); return; }
   if ((autoSt(a) || {}).state === want) { autoCtl[a.entity] = { status: "done" }; redrawAuto(a.entity); return; }
   c.timer = setTimeout(() => {
     if (autoCtl[a.entity] !== c) return;
@@ -2175,16 +2187,11 @@ async function sendAuto(z, a, on) {
     redrawAuto(a.entity);
   }, CTL_GIVE_UP_MS);
 }
-/* Switching a failsafe off is a safety decision, so it asks first. Switching one on, and alerts and control either way, don't. */
-function tapAuto(z, a) {
-  const on = autoOn(a);
-  if (on && pageOf(a) === "failsafe") {
-    ui.guard = { action: () => sendAuto(z, a, false), title: `Switch off ${autoName(a)}?`, keep: "Keep it on", go: "Switch off",
-      text: "It's a failsafe: it puts hardware back when something goes wrong. While it's off, Home Assistant won't do that. You can switch it on again here." };
-    renderModal();
-    return;
-  }
-  sendAuto(z, a, !on);
+/* The host's question took the focus from the switch that raised it. It goes back there once that's answered, or to the
+   dialog's title while the switch is busy, so it stays in the dialog. */
+function refocusAuto(entity) {
+  const to = document.querySelector(`#modal [data-autorow="${CSS.escape(entity)}"]:not([data-from]) .sw:not(:disabled)`) || $("#autos-title");
+  if (to) to.focus({ preventScroll: true });
 }
 /* Plain text, not a button: nothing in a linked zone takes you to its parent. */
 function parentFailsafeNotice(z) {
@@ -4428,7 +4435,7 @@ document.addEventListener("click", (e) => {
     if (q("[data-uclose]") || !q(".dialog")) { closeAutos(); return; }
     if (q("[data-ureview]")) { openReview(); return; }
     if (q("[data-ufrom]")) { ui.autos.hideFrom = !ui.autos.hideFrom; renderModal(); refocusSel("#modal [data-ufrom]"); return; }
-    if ((el = q("[data-auto]"))) { const z = zoneById(el.dataset.zone), a = z && autosOf(z).find((x) => x.id === el.dataset.auto); if (a) tapAuto(z, a); return; }
+    if ((el = q("[data-auto]"))) { const z = zoneById(el.dataset.zone), a = z && autosOf(z).find((x) => x.id === el.dataset.auto); if (a) sendAuto(z, a, !autoOn(a)); return; }
     /* Another chip drops an alert repeat draft, so it asks first, and focus stays on the chips. */
     if ((el = q("[data-autopage]"))) {
       const page = el.dataset.autopage, { zone, hideFrom } = ui.autos;
@@ -4949,15 +4956,15 @@ async function saveConfig(change) {
 
 /* The frame's only way to the host: the channel the host hands over with init. Only this page holds it, so a page that
    took this one's place in the frame never reaches the host. The host answers each request by number and pushes state
-   changes on it. What's said before it arrives waits for it. */
+   changes on it, and says when an automation's call goes to Home Assistant. What's said before it arrives waits for it. */
 const bridge = { n: 0, waiting: new Map(), port: null, unsent: [] };
 function tell(msg) {
   if (bridge.port) bridge.port.postMessage({ v: 1, ...msg });
   else if (window.parent !== window) bridge.unsent.push(msg);
 }
-function ask(type, body) {
+function ask(type, body, sent) {
   const req = ++bridge.n;
-  return new Promise((resolve) => { bridge.waiting.set(req, resolve); tell({ type, req, ...body }); });
+  return new Promise((answer) => { bridge.waiting.set(req, { answer, sent }); tell({ type, req, ...body }); });
 }
 /* What the host sends: the appearance picked on this device, light or dark, and with Home Assistant picked, HA's own colours
    in place of the panel's. Each colour is checked again here, so only a plain colour ever reaches the style. */
@@ -5009,7 +5016,8 @@ function fromHost(m) {
      takes one step back: a dialog closes, or else a menu does, or else sorting stops, asking first about an order not applied. */
   else if (m.type === "back") { if (topOpen()) closeModal(); else if (ui.autos) closeAutos(); else if (sortDraft() && !document.querySelector(".menu:not([hidden])")) sortDraft().back(); else closeMenus(true); }
   else if (m.type === "theme") { setTheme(m.theme); if (ui.screen === "setup" && $("#appearance") && !ui.guard && !ui.review) render(); else drawChart(); }
-  else if (m.type === "result" && bridge.waiting.has(m.req)) { bridge.waiting.get(m.req)(m); bridge.waiting.delete(m.req); }
+  else if (m.type === "sent" && bridge.waiting.has(m.req)) { const { sent } = bridge.waiting.get(m.req); if (sent) sent(); }
+  else if (m.type === "result" && bridge.waiting.has(m.req)) { bridge.waiting.get(m.req).answer(m); bridge.waiting.delete(m.req); }
 }
 if (window.parent === window) render();
 else parent.postMessage({ v: 1, type: "ready" }, "*");

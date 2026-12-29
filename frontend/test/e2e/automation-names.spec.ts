@@ -1,7 +1,7 @@
 /* A linked automation's own name in the panel, set on Link automations and shown wherever the panel names it. Home
    Assistant's name stays on the row, and the host's own question names only Home Assistant's automation and entity. */
 import { type Frame, type Page, expect, test } from "@playwright/test";
-import { PAGE, app, goTo, hostButton, hostDialogOpen, hostDialogText, panelFrame, zoneMenu } from "./helpers";
+import { PAGE, app, goTo, hostButton, hostDialogOpen, hostDialogText, offQuestion, panelFrame, zoneMenu } from "./helpers";
 
 type Link = { id: string; entity: string; group: string; name?: string };
 type Stored = { revision: number; zones: { id: string; automations?: Link[] }[] };
@@ -49,7 +49,7 @@ async function allow(page: Page): Promise<void> {
 }
 
 test.describe("an automation's own name", () => {
-  test("typed for a ticked row, it's in the review, saved only on Apply, and names the dialog's row and the failsafe-off question", async ({ page }) => {
+  test("typed for a ticked row, it's in the review, saved only on Apply, and names the dialog's row but not the host's question, which goes by Home Assistant's name", async ({ page }) => {
     const frame = await openLinks(page, "Garden");
     const row = rowOf(frame, DEHU);
     await expect(pick(frame, HA_DEHU)).toHaveCount(1);
@@ -74,9 +74,10 @@ test.describe("an automation's own name", () => {
     await autos(frame).getByRole("group", { name: "Automations", exact: true }).getByRole("button", { name: /^Failsafes,/ }).click();
     await expect(autos(frame).getByRole("switch", { name: HA_DEHU, exact: true })).toHaveCount(0);
     await autos(frame).getByRole("switch", { name: "Dehumidifier power", exact: true }).click();
-    const guard = app(frame).getByRole("alertdialog");
-    await expect(guard.getByRole("heading", { name: "Switch off Dehumidifier power?", exact: true })).toBeVisible();
-    await guard.getByRole("button", { name: "Keep it on", exact: true }).click();
+    await expect.poll(() => hostDialogOpen(page)).toBe(true);
+    expect(await hostDialogText(page)).toBe(offQuestion(DEHU, HA_DEHU));
+    await page.keyboard.press("Escape");
+    await expect.poll(() => hostDialogOpen(page)).toBe(false);
   });
 
   test("put back, Home Assistant's name returns and the saved link carries no name at all", async ({ page }) => {

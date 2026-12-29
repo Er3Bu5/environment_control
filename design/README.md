@@ -14,7 +14,7 @@ the UI runs in the host's sandboxed frame with the same no-network CSP the real 
 | File | What it is |
 |---|---|
 | `environment-control-source.html` | The UI, which runs in the sandboxed frame. This is what gets edited |
-| `host.js` | The panel element HA mounts: holds `hass`, forwards mapped states to the frame, runs the v1 write table |
+| `host.js` | The panel element HA mounts: holds `hass`, forwards mapped states to the frame, runs the v1 write table, asks before a failsafe goes off or anything new can be controlled |
 | `fake-ha.js` | Stands in for HA: entities, services, the panel's backend commands, report delays, dropped commands, failsafes |
 | `sample-seed.js` | Faked test data for mock purposes, which the fake HA starts with: stored config, entity states, failsafes |
 | `dev-shell.html` | The page that plays HA, with a sidebar wired like HA's and the Test controls drawer outside the sandbox |

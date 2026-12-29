@@ -63,9 +63,12 @@ control, failsafes, irrigation and power from the panel is for later milestones.
   a failsafe, and an offset that isn't on the same device as its sensor's readings, which the backend
   then refuses. Allow stays disabled for a second after the dialog appears or comes back into view, so a
   tap meant for something else can't land on it, and Cancel saves nothing.
+- **The host asks before a failsafe is switched off,** in a dialog of the same kind, with the same
+  second's wait. What counts as a failsafe is what the stored setup has under Failsafes. Kept on,
+  nothing is sent.
 - **Inside the panel,** a new offset, time, limit or alert repeat window is reviewed before it's
   written, as is a change to a zone's setup. Manual controls and automation switches act on the tap, as
-  Home Assistant's own toggles do, except that switching off a failsafe asks first.
+  Home Assistant's own toggles do, except a failsafe being switched off.
 - **The backend can't move hardware or reach the network:** no service calls, no state writes, no
   external packages, checked on every change. It keeps the panel's setup, and a log of changes to
   limits, in Home Assistant's storage, and reads Home Assistant's registries, recorded history and

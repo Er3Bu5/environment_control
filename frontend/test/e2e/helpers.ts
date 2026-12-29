@@ -113,6 +113,9 @@ export async function hostDialogText(page: Page, tag = "DIALOG"): Promise<string
   await cdp.detach();
   return out.join(" ");
 }
+/* All the host's dialog says before a failsafe is switched off, by hostDialogText. */
+export const offQuestion = (entity: string, name: string, zones = "Garden zone") =>
+  `Switch off this failsafe? For the ${zones}. You can switch it on again at any time. ${entity} ${name}. It puts hardware back when something goes wrong. While it's off, Home Assistant won't do that. Keep it on Switch off`;
 /* A dialog's buttons, leaving first and going on second, sit in a row at the foot of the dialog's own box, at its right,
    and in the window. */
 export async function dialogFoot(box: Locator, names: (string | RegExp)[]): Promise<void> {
