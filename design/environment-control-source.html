@@ -4250,6 +4250,8 @@ const topOpen = () => !!(ui.guard || ui.review || ui.tview || ui.aview);
 /* A question asked from inside the Automations dialog opens over it, and the dialog under it is left as it was, so
    closing the question finds the same chip, the same scroll and the switch that asked. */
 function renderModal() {
+  /* After what the dialog's button does, so a save it makes still goes by the setup the dialog was about. */
+  if (newer) queueMicrotask(() => { if (newer && !editing()) render(); });
   const box = $("#modal"), base = autosOpen(), top = topOpen(), open = base || top, wasOpen = !box.hidden;
   if (open && !wasOpen) modalOpener = document.activeElement;
   box.hidden = !open;
@@ -4312,6 +4314,7 @@ function focusMenuButton(item) {
 
 function render() {
   helpersRedraw = false;
+  if (newer && !editing()) adoptConfig(newer);
   if (ui.sort && (ui.screen !== "overview" || zones.length < 2)) ui.sort = null;
   refreshReadings();
   renderChrome();
@@ -4940,7 +4943,14 @@ function configOf() {
   }
   return { zones: kept, devices: devices.map((d) => { const out = clone(d); if (d.entity) for (const k of DERIVED) delete out[k]; return out; }), room: clone(room) };
 }
+/* The newer setup that came while a page was open for editing, waiting for it to close. */
+let newer = null;
+/* A page being edited, or a question being asked, goes by the setup it opened on. A save is made on the setup held here,
+   so taking on a newer one underneath would let Apply write over what another window saved, where holding it back has the
+   save refused. Link automations and a zone order carry their own changes onto a newer one, so they don't wait. */
+const editing = () => !!(ui.leafw || ui.td || ui.mapw || ui.wiz || (topOpen() && !ui.linkw));
 function adoptConfig(c) {
+  newer = null;
   forgetLimits();
   zones = familyOrder(clone(c.zones));
   devices = clone(c.devices);
@@ -5027,8 +5037,10 @@ function fromHost(m) {
     render();
   } else if (m.type === "config") {
     if (m.revision === configRevision) return;
+    newer = m;
+    if (editing()) return;
     const taken = ui.linkw ? ui.linkw.taken : [];
-    adoptConfig(m); render();
+    render();
     /* A review open on an automation just unticked closes onto the notice, so it's read before anything is applied. One
        already sending can't, and lists only what's left should that be refused. */
     if (ui.review && !ui.review.busy && ui.linkw && ui.linkw.taken.some((e) => !taken.includes(e))) { modalOpener = stayFocus(modalOpener); closeModal(); jumpTo("link-taken"); }

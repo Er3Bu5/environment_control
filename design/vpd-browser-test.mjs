@@ -4493,6 +4493,20 @@ await onHA(`reopenPanel()`); await refindFrame();
 const diskBefore = await onHA(`fakeHA.disk`);
 const junk = await evp(`Promise.all([ask("save",{base:configRevision,config:{zones:clone(zones),devices:[{id:"x",zones:["nowhere"]}]}}),ask("save",{base:configRevision,config:{zones:clone(zones),devices:[{id:"lock",zones:[zones[0].id],entity:"lock.front_door"}]}}),ask("save",{base:"1",config:{}})]).then(r=>r.map(x=>x.ok))`);
 check("Storage: the backend refuses a device in a missing zone, an entity it can't control and a malformed save", same(junk, [false, false, false]) && (await onHA(`fakeHA.disk`)) === diskBefore, junk);
+/* Another window saves, which nothing tells this one, and then this page comes back into view. */
+const otherWindow = (js) => onHA(`(()=>{const {revision,...config}=JSON.parse(fakeHA.disk);${js};return fakeHA.command({type:"environment_control/config/save",revision,config}).then(()=>{document.dispatchEvent(new Event("visibilitychange"))})})()`).then(() => sleep(150));
+await otherWindow(`config.zones[0].name="From the phone"`);
+check("Storage: a setup saved in another window shows when the page comes back into view", same(await names(), ["From the phone"]), await names());
+await rename("Typed here");
+await otherWindow(`config.zones[0].name="From the phone again"`);
+await cClick("[data-rapply]"); await sleep(150);
+check("Storage: one saved during a review has that review's save refused, not written over it", ((await reviewErrors()) || []).some((e) => e.includes("saved from somewhere else")) && same(await onDisk(), ["From the phone again"]), [await reviewErrors(), await onDisk()]);
+await ev(`closeModal();ui.wiz=null;ui.screen="overview";render()`);
+check("Storage: and it shows once the page being edited closes", same(await names(), ["From the phone again"]), await names());
+await onHA(`Object.defineProperty(document,"hidden",{value:true,configurable:true})`); await otherWindow(`config.zones[0].name="Not looked at"`);
+check("Storage: a page out of sight doesn't ask", same(await names(), ["From the phone again"]), await names());
+await onHA(`delete document.hidden`); await onHA(`document.dispatchEvent(new Event("visibilitychange"))`); await sleep(150);
+check("Storage: and does once it's back", same(await names(), ["Not looked at"]), await names());
 
 // ---------- Leaving the page: the frame can't raise the browser's leave prompt, so it tells the host a draft is open
 const leaveAsks = () => onHA(`(()=>{const e=new Event("beforeunload",{cancelable:true});window.dispatchEvent(e);return e.defaultPrevented})()`);
