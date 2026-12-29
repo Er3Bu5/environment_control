@@ -34,7 +34,7 @@ test("a new offset link waits for the host's own dialog, naming the number, what
   const p = withTent(frame, s, [board()]);
   expect(await settle(p)).toBe("waiting");
   const text = await hostDialogText(page);
-  for (const line of [OFFSET, "Leaf offset. esphome.", "A leaf temperature offset. Its value can be set between -5 and 2 °C.", "On the Environment board device in Home Assistant.", "Allow 1 leaf offset", "for the Tent zone.", "once allowed, the panel can control it from now on."]) expect(text).toContain(line);
+  for (const line of [OFFSET, "Leaf offset. esphome.", "A leaf temperature offset. Its value can be set between -5 and 2 °C.", "On the Environment board device in Home Assistant.", "Allow 1 leaf offset", "For the Tent zone.", "once allowed, the panel can control it from now on."]) expect(text).toContain(line);
   /* Its device is the one the sensor's readings are on, so nothing stands out. */
   expect(await hostDialogText(page, "STRONG")).toBe("");
   await page.keyboard.press("Escape");

@@ -1,7 +1,7 @@
 /* The host's own dialog before a save: what it asks about, and that nothing gets past it while it's open. Saves go
    through the panel's own way out to the host, as a raw request whatever its screens would send. */
 import { type Frame, type Page, expect, test } from "@playwright/test";
-import { PAGE, hostButton, hostDialogOpen, hostDialogText, panelFrame } from "./helpers";
+import { PAGE, app, goTo, hostButton, hostDialogOpen, hostDialogText, panelFrame, zoneHeading } from "./helpers";
 
 type Answer = { ok: boolean; error?: string };
 type Stored = { revision: number; zones: Record<string, unknown>[]; devices: Record<string, unknown>[]; room?: Record<string, unknown> };
@@ -50,7 +50,7 @@ test("a save that maps a device and renames its zone to the device's area is ask
   const p = save(frame, s, { zones, devices: [...s.devices, pump("garden")] });
   await expect.poll(() => hostDialogOpen(page)).toBe(true);
   const text = await hostDialogText(page);
-  expect(text).toContain("for the Garden zone.");
+  expect(text).toContain("For the Garden zone.");
   expect(text).toContain("In the Reservoir area in Home Assistant, not in the Garden area.");
   await page.keyboard.press("Escape");
   expect((await p).ok).toBe(false);
@@ -64,7 +64,25 @@ test("a zone new in the save goes by the name the save gives it, as one short li
   for (const [name, shown] of [["Flower tent", "Flower tent"], ["Flower\u202e\n tent", "Flower tent"], ["x".repeat(400), "x".repeat(100)]]) {
     const p = save(frame, s, { zones: [...s.zones, { id: "tent", name, sensors: [] }], devices: [...s.devices, pump("tent")] });
     await expect.poll(() => hostDialogOpen(page)).toBe(true);
-    expect(await hostDialogText(page)).toContain(`Asked for by the panel, for the ${shown} zone. Allow`);
+    expect(await hostDialogText(page)).toContain(`For the ${shown} zone. Allow`);
+    await page.keyboard.press("Escape");
+    expect((await p).ok).toBe(false);
+  }
+});
+
+test("the dialog starts with the zones the save is for, or with none for the room's own helper", async ({ page }) => {
+  await page.goto(PAGE);
+  const frame = await panelFrame(page);
+  const s = await stored(page), rest = "Allow only what you meant to add: once allowed, the panel can control it from now on.";
+  const cases: [Partial<Stored>, string][] = [
+    [{ devices: [...s.devices, pump("garden")] }, `For the Garden zone. ${rest}`],
+    [{ devices: [...s.devices, { ...pump("garden"), zones: ["garden", "veg"] }] }, `For the Garden and Veg zones. ${rest}`],
+    [{ room: { alertRepeat: "input_number.spare_vpd_threshold" } }, rest],
+  ];
+  for (const [change, says] of cases) {
+    const p = save(frame, s, change);
+    await expect.poll(() => hostDialogOpen(page)).toBe(true);
+    expect(await hostDialogText(page, "P")).toBe(says);
     await page.keyboard.press("Escape");
     expect((await p).ok).toBe(false);
   }
@@ -78,7 +96,7 @@ test("a zone and an area of the same name aren't flagged when both hold a charac
   const p = save(frame, s, { zones: [...s.zones, { id: "tent", name, sensors: [] }], devices: [...s.devices, pump("tent")] });
   await expect.poll(() => hostDialogOpen(page)).toBe(true);
   const text = await hostDialogText(page);
-  expect(text).toContain("for the Reservoir zone.");
+  expect(text).toContain("For the Reservoir zone.");
   expect(text).toContain("Reservoir Pump. tuya_local, Reservoir.");
   expect(await hostDialogText(page, "STRONG")).toBe("");
   await page.keyboard.press("Escape");
@@ -97,6 +115,27 @@ test("a click on Allow in the dialog's first second does nothing, and the save k
   expect((await stored(page)).revision).toBe(s.revision);
   await page.keyboard.press("Escape");
   expect((await p).ok).toBe(false);
+});
+
+test("Back closes the dialog as a no, and the next Back reaches the panel again", async ({ page }) => {
+  await page.goto(PAGE);
+  const frame = await panelFrame(page);
+  await goTo(frame, "Garden");
+  /* The history entry the host keeps in front while the panel has somewhere to go back to. */
+  const back = async () => {
+    await expect.poll(() => page.evaluate(() => !!(history.state && (history.state as { ecBack?: boolean }).ecBack))).toBe(true);
+    await page.evaluate(() => history.back());
+  };
+  const s = await stored(page);
+  const p = save(frame, s, { devices: spareInGarden(s) });
+  await expect.poll(() => hostDialogOpen(page)).toBe(true);
+  await back();
+  expect(await p).toEqual(expect.objectContaining({ ok: false, error: "Not allowed, so nothing was saved." }));
+  expect(await hostDialogOpen(page)).toBe(false);
+  await expect(zoneHeading(frame, "Garden")).toBeVisible();
+  expect((await stored(page)).revision).toBe(s.revision);
+  await back();
+  await expect(app(frame).getByRole("heading", { level: 1, name: "Overview", exact: true })).toBeVisible();
 });
 
 test("while the dialog is open, a second save that adds something is refused, and the dialog still lists only the first", async ({ page }) => {

@@ -7,7 +7,9 @@ import {
   REPEAT_LIKELY,
   alertsCardText,
   applyLinks,
+  asksFirst,
   autoAnswered,
+  autoAsk,
   autoGiveUp,
   autoLine,
   autoName,
@@ -33,7 +35,6 @@ import {
   linkNote,
   linksOf,
   linksToSave,
-  offQuestion,
   openLinks,
   ranWords,
   rebaseLinks,
@@ -204,6 +205,7 @@ describe("an automation's row", () => {
   it("is held while a tap waits for its report, and free again once it gives up or is refused", () => {
     const row = (c: Parameters<typeof autoRow>[2]) => autoRow(veg.automations[1], auto("off", "Tent Lights On"), c, now);
     expect(row(autoSend(true)).locked).toBe(true);
+    expect(row(autoAsk(true)).locked).toBe(true);
     expect(row({ status: "stuck", want: "on" }).locked).toBe(false);
     expect(row({ status: "error", error: "No." }).locked).toBe(false);
   });
@@ -223,6 +225,17 @@ describe("a switch after a tap", () => {
   it("says the host's reason when the host refuses, or that HA didn't take it when it gives none", () => {
     expect(autoAnswered(autoSend(true), { ok: false, error: "That zone doesn't link that automation." }, st("off"))).toEqual({ status: "error", error: "That zone doesn't link that automation." });
     expect(autoAnswered(autoSend(true), { ok: false }, st("off"))).toEqual({ status: "error", error: "Home Assistant didn't take it." });
+  });
+
+  it("says nothing while the host asks about it, nor once it's kept on, and a yes then goes on as any other", () => {
+    const c = autoAsk(false);
+    expect(c).toEqual({ status: "asking", want: "off" });
+    expect(autoLine(c, st("on"))).toBeNull();
+    expect(autoAnswered(c, { ok: false, code: "kept" }, st("on"))).toBeUndefined();
+    expect(autoAnswered(c, { ok: false, error: "That zone doesn't link that automation." }, st("on"))).toEqual({ status: "error", error: "That zone doesn't link that automation." });
+    /* It can be switched off somewhere else while the question is open. */
+    expect(autoReported(c, st("on"))).toBe(c);
+    expect(autoReported(c, st("off"))).toBeUndefined();
   });
 
   it("an answer that comes after giving up still counts: a refusal says why, a yes leaves it waiting for the report", () => {
@@ -272,20 +285,18 @@ describe("a switch's line once its link goes", () => {
   });
 });
 
-describe("switching a failsafe off", () => {
-  it("asks first, saying nothing will put the hardware back", () => {
-    expect(offQuestion(veg.automations[0], states["automation.failsafe_tent_lights_recovery"])).toEqual({
-      title: "Switch off Failsafe Tent Lights Recovery?",
-      text: "It's a failsafe: it puts hardware back when something goes wrong. While it's off, Home Assistant won't do that. You can switch it on again here.",
-      keep: "Keep it on",
-      go: "Switch off",
-    });
+describe("whether the host asks before a switch", () => {
+  const recovery = "automation.failsafe_tent_lights_recovery";
+  it("does for a failsafe going off, and not for one going on or for anything else", () => {
+    expect(asksFirst(zones, recovery, false)).toBe(true);
+    expect(asksFirst(zones, recovery, true)).toBe(false);
+    expect(asksFirst(zones, "automation.critical_garden_temperature_high_day", false)).toBe(false);
+    expect(asksFirst(zones, "automation.tent_lights_on", false)).toBe(false);
   });
 
-  it("doesn't ask to switch one on, or anything that isn't a failsafe", () => {
-    expect(offQuestion(garden.automations[3], states["automation.failsafe_garden_lights_recovery"])).toBeNull();
-    expect(offQuestion(garden.automations[0], states["automation.critical_garden_temperature_high_day"])).toBeNull();
-    expect(offQuestion(veg.automations[1], states["automation.tent_lights_on"])).toBeNull();
+  it("goes by any zone that links it, as the host does, for a setup from before an automation had one zone", () => {
+    const both = readZones([{ id: "garden", name: "Garden", automations: [link("a1", "failsafe_tent_lights_recovery", "control")] }, { id: "veg", name: "Veg", automations: [link("a1", "failsafe_tent_lights_recovery", "failsafe")] }]);
+    expect(asksFirst(both, recovery, false)).toBe(true);
   });
 });
 
@@ -731,10 +742,9 @@ describe("a link's own name", () => {
     expect("name" in named.automations[2]).toBe(false);
   });
 
-  it("names the row, the failsafe-off question and the notice", () => {
+  it("names the row and the notice", () => {
     const fs = named.automations[0];
     expect(autoRow(fs, haStates[fs.entity], undefined, Date.now()).name).toBe("Tent lights back on");
-    expect(offQuestion(fs, haStates[fs.entity])?.title).toBe("Switch off Tent lights back on?");
     expect(failsafeNotice(failsafesOff(named, { ...haStates, [fs.entity]: auto("off", "Failsafe Tent Lights Recovery") }))).toBe(
       "A failsafe is off: Tent lights back on. While it's off, nothing puts that hardware back.",
     );

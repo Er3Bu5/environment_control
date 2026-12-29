@@ -54,13 +54,6 @@ export interface AutoChange {
   before: string;
   after: string;
 }
-/* A question the panel's own guard dialog puts before going on. */
-export interface Question {
-  title: string;
-  text: string;
-  keep: string;
-  go: string;
-}
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
@@ -121,17 +114,20 @@ export function linkStanding(d: LinkDraft, zones: Zone[], entity: string): LinkS
 export const otherZoneText = (zone: string) => `This automation is already associated to Zone: ${zone}. Please remove it before associating it with a new zone.`;
 
 /* A switch after a tap. Absent, the row shows what HA reports and says nothing more. A sent command waits for the
-   report however late it comes, after giving up included, and a refused one says why. */
+   report however late it comes, after giving up included, and a refused one says why. While the host asks a person
+   about a failsafe nothing has been sent, so the row says nothing. */
 export type AutoWant = "on" | "off";
-export type AutoCtl = { status: "sending"; want: AutoWant } | { status: "stuck"; want: AutoWant } | { status: "error"; error: string };
+export type AutoCtl = { status: "asking"; want: AutoWant } | { status: "sending"; want: AutoWant } | { status: "stuck"; want: AutoWant } | { status: "error"; error: string };
 
+export const autoAsk = (on: boolean): AutoCtl => ({ status: "asking", want: on ? "on" : "off" });
 export const autoSend = (on: boolean): AutoCtl => ({ status: "sending", want: on ? "on" : "off" });
 
 /* The host's answer. A yes means HA took the call, not that the automation changed, so it goes on waiting unless the
-   report is already in. */
-export function autoAnswered(c: AutoCtl, r: { ok: boolean; error?: string }, st: HaState | undefined): AutoCtl | undefined {
+   report is already in. A failsafe kept on when the host asked is no error: the row goes back to what HA reports. */
+export function autoAnswered(c: AutoCtl, r: { ok: boolean; error?: string; code?: string }, st: HaState | undefined): AutoCtl | undefined {
   /* A refusal that comes after giving up still says why: the switch was never sent. */
   if (c.status === "error") return c;
+  if (!r.ok && r.code === "kept") return undefined;
   if (!r.ok) return { status: "error", error: r.error ?? "Home Assistant didn't take it." };
   return st?.state === c.want ? undefined : c;
 }
@@ -172,7 +168,7 @@ export interface AutoLine {
   tone: "" | "crit";
 }
 export function autoLine(c: AutoCtl | undefined, st: HaState | undefined): AutoLine | null {
-  if (!c) return null;
+  if (!c || c.status === "asking") return null;
   if (c.status === "sending") return { text: `Sent. Waiting for Home Assistant to report it ${c.want}.`, tone: "" };
   if (c.status === "error") return { text: `Not sent. ${c.error}`, tone: "crit" };
   return { text: `Not confirmed. Home Assistant still reports it ${st?.state ?? "missing"}. Try again.`, tone: "crit" };
@@ -183,7 +179,7 @@ export interface AutoRow {
   name: string;
   state: AutoState;
   on: boolean;
-  /* Held while a tap waits for its report, and on anything that can't be switched. */
+  /* Held while a tap waits for the host's question or for its report, and on anything that can't be switched. */
   locked: boolean;
   sub: string;
   line: AutoLine | null;
@@ -196,7 +192,7 @@ export function autoRow(link: AutomationLink, st: HaState | undefined, ctl: Auto
   /* HA says null for one that never ran. Anything else that isn't a time says nothing, rather than claiming that. */
   const when = ran ? `Last triggered ${ran}.` : last === null ? "Never triggered." : "";
   const sub = [STATE_WORDS[state], when].filter(Boolean).join(" ");
-  return { link, name: linkName(link, st), state, on: state === "on", locked: (state !== "on" && state !== "off") || ctl?.status === "sending", sub, line: autoLine(ctl, st), ro: false };
+  return { link, name: linkName(link, st), state, on: state === "on", locked: (state !== "on" && state !== "off") || ctl?.status === "asking" || ctl?.status === "sending", sub, line: autoLine(ctl, st), ro: false };
 }
 /* Nothing from the linked zone is ever sent for it, so it has no command to wait on and nothing to lock. */
 export function roRow(link: AutomationLink, st: HaState | undefined, now: number): AutoRow {
@@ -232,17 +228,9 @@ export function parentFailsafeNotice(parent: string, off: { name: string }[]): s
   return `${what} nothing puts that hardware back. Edit in ${parent}.`;
 }
 
-/* Switching a failsafe off is a safety decision, so it asks first. Switching one on, and alerts and control either way,
-   don't. Asked only while HA reports it on, since that's the only time the tap switches it off. */
-export function offQuestion(link: AutomationLink, st: HaState | undefined): Question | null {
-  if (link.group !== "failsafe" || autoState(st) !== "on") return null;
-  return {
-    title: `Switch off ${linkName(link, st)}?`,
-    text: "It's a failsafe: it puts hardware back when something goes wrong. While it's off, Home Assistant won't do that. You can switch it on again here.",
-    keep: "Keep it on",
-    go: "Switch off",
-  };
-}
+/* Whether the host puts this to a person before it sends it: a failsafe going off, by any zone's stored link, as the host
+   judges it. Switching one on, and alerts and control either way, go straight through. The frame only waits by this. */
+export const asksFirst = (zones: readonly Zone[], entity: string, on: boolean): boolean => !on && zones.some((z) => z.automations.some((a) => a.entity === entity && a.group === "failsafe"));
 
 /* Counts of what HA reports on. Unavailable and gone count in the total, so a dead one isn't hidden from it. */
 export interface AutoCount {

@@ -265,6 +265,8 @@ import {
   applyLinks,
   autoAnswered,
   autoGiveUp,
+  autoAsk,
+  asksFirst,
   autoRow,
   autoSend,
   autoState,
@@ -285,7 +287,6 @@ import {
   linkIssue,
   linkList,
   linkNote,
-  offQuestion,
   openLinks,
   rebaseLinks,
   removeRow,
@@ -560,7 +561,7 @@ export class EcApp extends LitElement {
   declare private repeatBusy: boolean;
   private dialTimers: Record<string, number> = {};
   private nextReq = 1;
-  private waiting = new Map<number, (r: Result) => void>();
+  private waiting = new Map<number, { answer: (r: Result) => void; sent?: () => void }>();
   /* The host's channel, handed over with init. Only this page holds it, so it's the only way anything reaches the host
      once the panel is open: a page that took this one's place in the frame never has it. What's said before it arrives
      waits for it. */
@@ -674,11 +675,11 @@ export class EcApp extends LitElement {
     else this.unsent.push(msg);
   }
 
-  /* The host answers each request by number. */
-  private ask(type: string, body: Record<string, unknown> = {}): Promise<Result> {
+  /* The host answers each request by number, and says when an automation's call goes to Home Assistant. */
+  private ask(type: string, body: Record<string, unknown> = {}, sent?: () => void): Promise<Result> {
     const req = this.nextReq++;
     return new Promise((resolve) => {
-      this.waiting.set(req, resolve);
+      this.waiting.set(req, { answer: resolve, sent });
       this.tell({ type, req, ...body });
     });
   }
@@ -726,10 +727,11 @@ export class EcApp extends LitElement {
       void this.updateComplete.then(() => this.sayBack());
     }
     if (m.type === "init" && !this.catalog) void this.askCatalog();
+    if (m.type === "sent") this.waiting.get(m.req)?.sent?.();
     if (m.type === "result") {
-      const resolve = this.waiting.get(m.req);
+      const request = this.waiting.get(m.req);
       this.waiting.delete(m.req);
-      resolve?.(m);
+      request?.answer(m);
     }
     /* A zone removed elsewhere takes its tab, its guide and its open details with it. */
     if (this.screen === "zone" && !this.zoneById(this.zoneId)) this.go("overview");
@@ -969,8 +971,8 @@ export class EcApp extends LitElement {
     }
     if (this.canGoBack !== this.backSaid) this.sayBack();
     const focus = (sel: string) => (this.shadowRoot?.querySelector(sel) as HTMLElement | null)?.focus({ preventScroll: true });
-    /* A control that asked can be gone, hidden or busy by the time its question closes, a switch sending what was
-       asked: focus then goes to the Automations dialog's title, so it stays in the dialog. */
+    /* A control that asked can be gone, hidden or busy by the time its question closes: focus then goes to the
+       Automations dialog's title, so it stays in the dialog. */
     const usable = (el: Element | null): el is HTMLElement => el instanceof HTMLElement && el.isConnected && !el.hidden && !(el as HTMLButtonElement).disabled;
     if (changed.has("autos") && !!this.autos !== !!changed.get("autos")) {
       if (this.autos) {
@@ -2146,23 +2148,34 @@ export class EcApp extends LitElement {
   /* The frame names a zone and one of its links, never the automation: the host looks it up in the setup it fetched.
      A yes from the host means HA took the call, so the switch waits for HA to report the automation on or off. */
   private async sendAuto(z: Zone, a: AutomationLink, on: boolean): Promise<void> {
-    const c = autoSend(on);
-    let mine = c;
-    this.setAutoCtl(a.entity, c);
-    /* Timed from the send, not the answer: a host that never answers must still end on Not confirmed. */
-    setTimeout(() => {
-      if (this.autoCtl[a.entity] === c) this.setAutoCtl(a.entity, (mine = autoGiveUp(c)));
-    }, CTL_GIVE_UP_MS);
-    const r = await this.ask("automation", { zone: z.id, link: a.id, on });
-    if (this.autoCtl[a.entity] !== mine) return;
-    const next = autoAnswered(mine, r, this.states[a.entity]);
-    if (next !== mine) this.setAutoCtl(a.entity, next);
+    const asks = asksFirst(this.zones, a.entity, on);
+    let mine = autoAsk(on);
+    const sent = () => {
+      if (this.autoCtl[a.entity] !== mine || mine.status !== "asking") return;
+      const c = (mine = autoSend(on));
+      this.setAutoCtl(a.entity, c);
+      /* Timed from the send, not the answer: a host that never answers must still end on Not confirmed. */
+      setTimeout(() => {
+        if (this.autoCtl[a.entity] === c) this.setAutoCtl(a.entity, (mine = autoGiveUp(c)));
+      }, CTL_GIVE_UP_MS);
+      if (asks) this.refocusAuto(a.entity);
+    };
+    this.setAutoCtl(a.entity, mine);
+    /* A person can take any time over the host's question, so then it counts as sent only once the host says so. */
+    if (!asks) sent();
+    const r = await this.ask("automation", { zone: z.id, link: a.id, on }, sent);
+    if (this.autoCtl[a.entity] === mine) {
+      const next = autoAnswered(mine, r, this.states[a.entity]);
+      if (next !== mine) this.setAutoCtl(a.entity, next);
+    }
+    if (mine.status === "asking") this.refocusAuto(a.entity);
   }
 
-  private tapAuto(z: Zone, a: AutomationLink): void {
-    const st = this.states[a.entity], ask = offQuestion(a, st);
-    if (ask) this.modal = { kind: "guard", ...ask, action: () => void this.sendAuto(z, a, false) };
-    else void this.sendAuto(z, a, autoState(st) !== "on");
+  /* The host's question took the focus from the switch that raised it. It goes back there once that's answered, or to
+     the dialog's title while the switch is busy, so it stays in the dialog. */
+  private refocusAuto(entity: string): void {
+    const find = (sel: string) => this.shadowRoot?.querySelector<HTMLElement>(sel);
+    void this.updateComplete.then(() => (find(`[data-auto="${entity}"] .sw:not(:disabled)`) ?? find("#autos-title"))?.focus({ preventScroll: true }));
   }
 
   /* Sort on Overview. The order is a draft until it's applied, as every other edit is, and saving it reorders the stored
@@ -3392,7 +3405,7 @@ export class EcApp extends LitElement {
       repeat: repeatCard(this.room, this.states, a.repeat),
       icon,
       onChip: (c) => this.pickChip(c),
-      onTap: (l) => this.tapAuto(z, l),
+      onTap: (l) => void this.sendAuto(z, l, autoState(this.states[l.entity]) !== "on"),
       repeatChanged: this.repeatChangeList().length > 0,
       covered: !!this.modal,
       onReview: this.repeatReview,

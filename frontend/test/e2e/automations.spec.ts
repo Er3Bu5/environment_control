@@ -2,7 +2,7 @@
    automations from Setup, and the one alert repeat helper on Setup. Against the sample room: Garden links 16 alerts, 3 failsafes
    and 4 control automations, and an automation belongs to one zone. */
 import { type Frame, type Page, expect, test } from "@playwright/test";
-import { PAGE, app, dialogFoot, goTo, hostButton, hostDialogOpen, hostDialogText, leaveAsks, moreButton, panelFrame, zoneHeading, zoneMenu } from "./helpers";
+import { PAGE, app, dialogFoot, goTo, hostButton, hostDialogOpen, hostDialogText, leaveAsks, moreButton, offQuestion, panelFrame, zoneHeading, zoneMenu } from "./helpers";
 
 type Link = { id: string; entity: string; group: string };
 type Stored = { revision: number; zones: { id: string; name: string; automations?: Link[] }[]; devices: unknown[]; room?: { alertRepeat?: string } };
@@ -14,14 +14,16 @@ const setState = (page: Page, entity: string, state: string, attributes: Record<
 /* What's stored, changed as another device would change it, which this page hears when HA comes back. */
 const restartWith = (page: Page, change: string) =>
   page.evaluate(`(() => { fakeHA.knobs.restartMs = 50; const c = JSON.parse(fakeHA.disk); ${change}; fakeHA.disk = JSON.stringify(c); fakeHA.restart(); })()`);
-async function allow(page: Page): Promise<void> {
+async function answer(page: Page, name: "allow" | "cancel"): Promise<void> {
   await expect.poll(() => hostDialogOpen(page)).toBe(true);
-  /* Allow is off for a second after the dialog appears, so a stray tap can't land on it. */
-  await page.waitForTimeout(1100);
-  const button = await hostButton(page, "allow");
+  /* The yes is off for a second after the dialog appears, so a stray tap can't land on it. */
+  if (name === "allow") await page.waitForTimeout(1100);
+  const button = await hostButton(page, name);
   await page.mouse.click(button!.x, button!.y);
   await expect.poll(() => hostDialogOpen(page)).toBe(false);
 }
+const allow = (page: Page) => answer(page, "allow"), keepOn = (page: Page) => answer(page, "cancel");
+const asked = async (page: Page) => { await expect.poll(() => hostDialogOpen(page)).toBe(true); return hostDialogText(page); };
 
 const HIGH = "automation.critical_garden_temperature_high_day";
 const heading = (frame: Frame, name: string) => app(frame).getByRole("heading", { level: 1, name, exact: true });
@@ -224,46 +226,52 @@ test.describe("a zone's Automations dialog", () => {
     await expect(sw(frame, "Garden Lights On")).toBeEnabled();
   });
 
-  test("switching a failsafe off asks first; Keep it on, Escape and Back leave it on, and switching it on doesn't ask", async ({ page }) => {
+  test("switching a failsafe off asks first, in the host's own dialog; Keep it on, Escape and Back leave it on and say nothing, and switching it on doesn't ask", async ({ page }) => {
     await page.goto(PAGE);
     const frame = await panelFrame(page);
-    /* A setup stored before an automation could belong to only one zone links Garden's failsafe in Veg too. Neither the
-       row nor the question speaks of sharing it any more. */
-    await restartWith(page, `c.zones.find((z) => z.id === "veg").automations.push({ id: "a99", entity: "automation.failsafe_dehumidifier_mains_auto_on", group: "failsafe" })`);
+    const name = "Failsafe Dehumidifier Mains Auto On", entity = "automation.failsafe_dehumidifier_mains_auto_on";
+    /* A setup stored before an automation could belong to only one zone links Garden's failsafe in Veg too. The row
+       doesn't speak of sharing it any more, and the question names both zones. */
+    await restartWith(page, `c.zones.find((z) => z.id === "veg").automations.push({ id: "a99", entity: "${entity}", group: "failsafe" })`);
     await goTo(frame, "Veg");
     await zoneMenu(frame, "View automations");
     await chip(frame, "Failsafes").click();
-    const name = "Failsafe Dehumidifier Mains Auto On";
     await expect(row(frame, name).locator(".dev-sub")).toHaveText(/^On\. Last triggered [^.]+\.$/);
+    /* Kept on, the switch is as it was, with the focus, and nothing says that something went wrong. */
+    const asItWas = async () => {
+      await expect.poll(() => hostDialogOpen(page)).toBe(false);
+      await expect(autosTitle(frame, "Veg")).toBeVisible();
+      await expect(sw(frame, name)).toBeFocused();
+      await expect(sw(frame, name)).toHaveAttribute("aria-checked", "true");
+      await expect(row(frame, name).getByRole("status")).toHaveCount(0);
+      expect(await calls(page)).toEqual([]);
+    };
     await sw(frame, name).click();
-    await expect(guard(frame).getByRole("heading", { name: `Switch off ${name}?`, exact: true })).toBeFocused();
-    await expect(guard(frame).locator("#dlg-text")).toHaveText("It's a failsafe: it puts hardware back when something goes wrong. While it's off, Home Assistant won't do that. You can switch it on again here.");
-    await dialogFoot(guard(frame), ["Keep it on", "Switch off"]);
-    await expect(guard(frame).getByRole("button", { name: "Switch off" })).toHaveClass(/danger/);
-    await guard(frame).getByRole("button", { name: "Keep it on" }).click();
+    expect(await asked(page)).toBe(offQuestion(entity, name, "Garden and Veg zones"));
+    /* The host asks, so the panel doesn't as well, and the row says nothing before the answer. */
     await expect(guard(frame)).toHaveCount(0);
-    await expect(sw(frame, name)).toBeFocused();
+    await expect(row(frame, name).getByRole("status")).toHaveCount(0);
+    await expect(sw(frame, name)).toBeDisabled();
+    await keepOn(page);
+    await asItWas();
     await sw(frame, name).click();
-    /* Escape closes the question only, and the dialog stays. */
+    await asked(page);
     await page.keyboard.press("Escape");
-    await expect(guard(frame)).toHaveCount(0);
-    await expect(autosTitle(frame, "Veg")).toBeVisible();
+    await asItWas();
     await sw(frame, name).click();
-    await expect(guard(frame)).toHaveCount(1);
+    await asked(page);
     await back(page);
-    await expect(guard(frame)).toHaveCount(0);
-    await expect(autosTitle(frame, "Veg")).toBeVisible();
-    expect(await calls(page)).toEqual([]);
+    await asItWas();
     await sw(frame, name).click();
-    await guard(frame).getByRole("button", { name: "Switch off" }).click();
+    await allow(page);
     await expect(sw(frame, name)).toHaveAttribute("aria-checked", "false");
-    expect((await calls(page)).map((c) => [c.service, c.data])).toEqual([["turn_off", { entity_id: "automation.failsafe_dehumidifier_mains_auto_on" }]]);
+    expect((await calls(page)).map((c) => [c.service, c.data])).toEqual([["turn_off", { entity_id: entity }]]);
     await sw(frame, name).click();
-    await expect(guard(frame)).toHaveCount(0);
     await expect(sw(frame, name)).toHaveAttribute("aria-checked", "true");
+    expect(await hostDialogOpen(page)).toBe(false);
   });
 
-  test("a question asked from it opens over it, dimmed behind, and closing it finds the same chip, scroll and switch", async ({ page }) => {
+  test("the host's question about a failsafe, once closed, leaves the same chip, scroll and switch", async ({ page }) => {
     await page.goto(PAGE);
     const frame = await panelFrame(page);
     await goTo(frame, "Garden");
@@ -279,16 +287,13 @@ test.describe("a zone's Automations dialog", () => {
     /* Marked, so a dialog drawn again from scratch would show. */
     await autos(frame).evaluate((el) => ((el as HTMLElement & { mark?: number }).mark = 1));
     await sw(frame, name).click();
-    await expect(guard(frame).getByRole("heading", { name: `Switch off ${name}?`, exact: true })).toBeFocused();
-    await expect(app(frame).locator("[data-autosdlg]")).toHaveAttribute("inert", "");
+    expect(await asked(page)).toBe(offQuestion("automation.failsafe_garden_extra_25", name));
     await expect(app(frame).locator("[data-autosdlg]")).toBeInViewport();
-    await guard(frame).getByRole("button", { name: "Keep it on" }).click();
-    await expect(guard(frame)).toHaveCount(0);
+    await keepOn(page);
     await expect(sw(frame, name)).toBeFocused();
     await expect(chip(frame, "Failsafes")).toHaveAttribute("aria-pressed", "true");
     expect(await rowsBox(frame).evaluate((el) => el.scrollTop)).toBe(scrolled);
     expect(await autos(frame).evaluate((el) => (el as HTMLElement & { mark?: number }).mark)).toBe(1);
-    await expect(app(frame).locator("[data-autosdlg]")).not.toHaveAttribute("inert", "");
     expect(await calls(page)).toEqual([]);
   });
 
@@ -297,18 +302,17 @@ test.describe("a zone's Automations dialog", () => {
     await chip(frame, "Failsafes").click();
     const name = "Failsafe Garden Lights Recovery";
     await sw(frame, name).dblclick();
-    await expect(guard(frame)).toHaveCount(1);
-    await expect(guard(frame).getByRole("heading", { name: `Switch off ${name}?`, exact: true })).toBeVisible();
+    expect(await asked(page)).toBe(offQuestion("automation.failsafe_garden_lights_recovery", name));
     await page.waitForTimeout(300);
     expect(await calls(page)).toEqual([]);
-    await guard(frame).getByRole("button", { name: "Keep it on" }).click();
-    await expect(guard(frame)).toHaveCount(0);
+    await keepOn(page);
     await expect(sw(frame, name)).toHaveAttribute("aria-checked", "true");
+    await expect(row(frame, name).getByRole("status")).toHaveCount(0);
     await setState(page, "automation.failsafe_garden_lights_recovery", "off");
     await expect(sw(frame, name)).toHaveAttribute("aria-checked", "false");
     await sw(frame, name).dblclick();
     await expect(sw(frame, name)).toHaveAttribute("aria-checked", "true");
-    await expect(guard(frame)).toHaveCount(0);
+    expect(await hostDialogOpen(page)).toBe(false);
     expect((await calls(page)).map((c) => [c.service, c.data])).toEqual([["turn_on", { entity_id: "automation.failsafe_garden_lights_recovery" }]]);
   });
 
@@ -318,15 +322,11 @@ test.describe("a zone's Automations dialog", () => {
     const first = "Failsafe Garden Lights Recovery", second = "Failsafe Garden Red Lights Recovery";
     const at = (await sw(frame, second).boundingBox())!;
     await sw(frame, first).click();
-    await expect(guard(frame).getByRole("heading", { name: `Switch off ${first}?`, exact: true })).toBeFocused();
+    await asked(page);
     await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
-    /* Nor can the keyboard reach it: Tab stays in the question. */
-    for (let i = 0; i < 4; i++) await page.keyboard.press("Tab");
-    await expect(sw(frame, second)).not.toBeFocused();
-    await expect(guard(frame)).toHaveCount(1);
-    await expect(guard(frame).getByRole("heading", { name: `Switch off ${first}?`, exact: true })).toBeVisible();
+    expect(await asked(page)).toBe(offQuestion("automation.failsafe_garden_lights_recovery", first));
     expect(await calls(page)).toEqual([]);
-    await guard(frame).getByRole("button", { name: "Switch off" }).click();
+    await allow(page);
     await expect(sw(frame, first)).toHaveAttribute("aria-checked", "false");
     expect((await calls(page)).map((c) => [c.service, c.data])).toEqual([["turn_off", { entity_id: "automation.failsafe_garden_lights_recovery" }]]);
     await expect(sw(frame, second)).toHaveAttribute("aria-checked", "true");
@@ -389,8 +389,7 @@ test.describe("a zone's Automations dialog", () => {
     /* A failsafe going off by its tile still asks first. */
     await chip(frame, "Failsafes").click();
     await row(frame, "Failsafe Garden Lights Recovery").locator(".dev-name").click();
-    await expect(guard(frame)).toHaveCount(1);
-    await guard(frame).getByRole("button", { name: "Keep it on" }).click();
+    await keepOn(page);
     await expect(sw(frame, "Failsafe Garden Lights Recovery")).toBeFocused();
     /* Tab goes from switch to switch, never stopping on a tile. */
     for (let i = 0; i < 8; i++) {
