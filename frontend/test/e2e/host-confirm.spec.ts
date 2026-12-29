@@ -70,6 +70,21 @@ test("a zone new in the save goes by the name the save gives it, as one short li
   }
 });
 
+test("a zone and an area of the same name aren't flagged when both hold a character the dialog leaves out", async ({ page }) => {
+  await page.goto(PAGE);
+  const frame = await panelFrame(page);
+  const s = await stored(page), name = "\u200fReservoir";
+  await page.evaluate(`fakeHA.registry.areas.reservoir.name = ${JSON.stringify(name)}; fakeHA.publish()`);
+  const p = save(frame, s, { zones: [...s.zones, { id: "tent", name, sensors: [] }], devices: [...s.devices, pump("tent")] });
+  await expect.poll(() => hostDialogOpen(page)).toBe(true);
+  const text = await hostDialogText(page);
+  expect(text).toContain("for the Reservoir zone.");
+  expect(text).toContain("Reservoir Pump. tuya_local, Reservoir.");
+  expect(await hostDialogText(page, "STRONG")).toBe("");
+  await page.keyboard.press("Escape");
+  expect((await p).ok).toBe(false);
+});
+
 test("a click on Allow in the dialog's first second does nothing, and the save keeps waiting", async ({ page }) => {
   await page.goto(PAGE);
   const frame = await panelFrame(page);
