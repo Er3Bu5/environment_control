@@ -1440,6 +1440,11 @@ await tap('[data-repeatlink="input_number.alert_repeat_window"]'); await sleep(3
 check("Setup: linking it asks in HA's own dialog, saying every alert follows it", dlg.open && dlg.text.includes("Every alert's repeat rate comes from it."), dlg.text);
 await sleep(1100); await hostClick("allow"); await sleep(300);
 check("Setup: and once allowed it's linked for the room", (await onHA(`JSON.parse(fakeHA.disk).room.alertRepeat`)) === "input_number.alert_repeat_window");
+/* A helper a zone links already is asked about again here, since every alert then waits as long as it says. */
+await tap("[data-repeatpick]"); await sleep(300); await tap('[data-repeatlink="input_number.garden_day_temperature_max_threshold"]'); await sleep(300); dlg = await hostDialog();
+check("Setup: a helper a zone links already is asked about again for the room", dlg.open && dlg.text.includes("input_number.garden_day_temperature_max_threshold") && dlg.text.includes("Every alert's repeat rate comes from it."), dlg.text);
+await hostClick("cancel"); await sleep(300); await ev(`ui.repeatPick=false;render()`);
+check("Setup: and Cancel leaves the one that was linked", (await onHA(`JSON.parse(fakeHA.disk).room.alertRepeat`)) === "input_number.alert_repeat_window");
 await ev(`ui.screen="zone";ui.zone="garden";ui.autos=null;render()`); await sleep(30);
 for (const [w, h] of [[390, 844], [320, 640]]) {
   await phone(w, h); await reset(); await goTab("Garden"); await sleep(60);

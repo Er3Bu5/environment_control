@@ -776,7 +776,7 @@ class EnvironmentControlPanel extends HTMLElement {
   }
   /* Entities this save would make controllable, helpers it would link, automations it would let the panel switch, or
      numbers it would let a calibration write, that aren't now. Removing one, or changing only its role or group, adds
-     nothing. */
+     nothing, except that a helper taken for the room's alert repeat rate is asked about again. */
   /** @param {any} config @returns {string | Asked[]} */
   newlyControlled(config) {
     if (!Array.isArray(config.devices) || !Array.isArray(config.zones)) return "That isn't a setup this panel can save.";
@@ -827,9 +827,12 @@ class EnvironmentControlPanel extends HTMLElement {
     if (config.room !== undefined) {
       const r = config.room, repeat = r && typeof r === "object" ? r.alertRepeat : undefined;
       if (repeat !== undefined && !roomHelper(config)) return "The alert repeat rate can only link to a number helper.";
-      if (typeof repeat === "string" && !linked.has(repeat) && !out.some((x) => x.entity === repeat)) {
+      /* Every alert waits as long as this one says, so it's asked about even when a zone links the helper already. */
+      if (typeof repeat === "string" && repeat !== stored) {
         if (!this._hass.states[repeat]) return `Home Assistant has no ${repeat}.`;
-        out.push({ entity: repeat, zones: [], helper: true, room: true });
+        const had = out.find((x) => x.entity === repeat);
+        if (had) had.room = true;
+        else out.push({ entity: repeat, zones: [], helper: true, room: true });
       }
     }
     return out;

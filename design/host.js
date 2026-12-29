@@ -510,9 +510,12 @@
       }
       const repeat = config.room && config.room.alertRepeat;
       if (repeat !== undefined && !roomHelper(config)) return "The alert repeat rate can only link to a number helper.";
-      if (repeat !== undefined && !linked.has(repeat) && !out.some((x) => x.entity === repeat)) {
+      /* Every alert waits as long as this one says, so it's asked about even when a zone links the helper already. */
+      if (repeat !== undefined && repeat !== roomHelper(this.config)) {
         if (!this._hass.states[repeat]) return `Home Assistant has no ${repeat}.`;
-        out.push({ entity: repeat, zones: [], helper: true, room: true });
+        const had = out.find((x) => x.entity === repeat);
+        if (had) had.room = true;
+        else out.push({ entity: repeat, zones: [], helper: true, room: true });
       }
       return out;
     }
