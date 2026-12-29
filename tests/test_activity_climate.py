@@ -181,6 +181,11 @@ def test_a_temperature_vpd_has_no_answer_for_is_no_vpd_reading(glitch) -> None:
     assert got == [(T0 + 20 * MIN, "temperature"), (T0 + 30 * MIN, "temperature")]
 
 
+def test_a_temperature_too_large_for_the_vpd_sum_gives_no_vpd() -> None:
+    # Checked directly: in a zone's Activity, a sum that isn't a number and no reading at all both leave no row.
+    assert climate.calc_vpd(1.7e308, 50, 0) is None
+
+
 @pytest.mark.parametrize("combine", [["mean"], {"by": "mean"}, 3, "average", None])
 def test_a_way_to_combine_the_panel_does_not_know_is_the_average(combine) -> None:
     assert _plan(_config(combine={"env": combine})).method == "mean"
