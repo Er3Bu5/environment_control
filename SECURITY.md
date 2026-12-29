@@ -48,7 +48,8 @@ The security model:
 - The panel's UI runs in a sandboxed frame with its own origin. It can't read your login, Home Assistant's page or
   your browser's storage, and its content security policy stops it fetching or loading anything. It reaches the host
   only over a private channel. A browser gives a page no way to rule out every outbound channel, so the limit of
-  what a compromised frame could leak is what it is shown: the setup and the states of mapped entities.
+  what a compromised frame could leak is what it is shown: the setup, the devices and entities Setup offers with
+  their names, areas and states, and each zone's history and activity.
 - Only a small host element talks to Home Assistant. It treats everything from the frame as untrusted, accepts a
   fixed list of messages and checks every write itself.
 - The backend checks every command again, serves admins only, and never calls a service, sets a state or reaches
