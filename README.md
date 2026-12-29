@@ -110,7 +110,9 @@ The Beta workflow never builds a `patch/` branch. It numbers the next beta of `m
 and makes it at its next scheduled run; until then a beta install is offered 1.0.1 too, without `main`'s newer work.
 
 This needs one setting, made once: a ruleset that holds `patch/*` to what `main`'s does (pull requests only, the five
-checks, no force pushes) without restricting deletion. The `release` environment still accepts `main` only.
+checks, no force pushes) without restricting deletion, and with **Do not require status checks on creation** ticked.
+Without that tick GitHub can refuse to create the branch in step 1, since the tagged commit it starts from needn't have
+passed the checks itself. The `release` environment still accepts `main` only.
 
 ## License
 
