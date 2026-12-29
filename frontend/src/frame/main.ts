@@ -299,6 +299,7 @@ import {
   repeatValue,
   setLinkGroup,
   setLinkName,
+  takenLines,
   otherZoneText,
   toggleLink,
 } from "./automations";
@@ -317,6 +318,8 @@ interface Change {
   label: string;
   before: string;
   after: string;
+  /* Drawn under the label: the automation the change is for, which its name alone may not say. */
+  entity?: string;
 }
 /* Zone details: a new zone has no id until it's saved. fromGuide says where Cancel and Finish go back to. */
 interface Wizard {
@@ -948,7 +951,18 @@ export class EcApp extends LitElement {
     if (this.newer) this.onHost(this.newer);
     if (!changed.has("stored")) return;
     const d = this.linkw, z = d && this.zoneById(d.zoneId);
-    if (d && z) this.linkw = rebaseLinks(d, z.automations);
+    if (d && z) {
+      const now = (this.linkw = rebaseLinks(d, this.zones)), m = this.modal;
+      /* A review open on one just unticked closes onto the notice, so it's read before anything is applied. One already
+         sending can't, and lists only what's left should that be refused. */
+      if (m?.kind === "review" && now.taken.some((e) => !d.taken.includes(e))) {
+        if (m.busy) this.modal = { ...m, changes: this.linkChangeList(now), note: linkNote(now) };
+        else {
+          [this.modal, this.appliedFocus] = [null, true];
+          void this.jumpToTarget("link-taken");
+        }
+      }
+    }
     const ctl = autosLinked(this.autoCtl, this.zones);
     if (ctl) this.autoCtl = ctl;
   }
@@ -1272,8 +1286,8 @@ export class EcApp extends LitElement {
     this.modal = { ...r, busy: true, error: "" };
     const result = await r.apply();
     if (!result.ok) {
-      const changes = r.refresh ? r.refresh() : r.changes;
-      this.modal = changes.length ? { ...r, changes, busy: false, error: result.error ?? "Not saved." } : null;
+      const now = this.modal?.kind === "review" ? this.modal : r, changes = r.refresh ? r.refresh() : now.changes;
+      this.modal = changes.length ? { ...now, changes, busy: false, error: result.error ?? "Not saved." } : null;
       if (!changes.length) this.toast(result.error ?? "Not saved.");
       return;
     }
@@ -2338,11 +2352,9 @@ export class EcApp extends LitElement {
     if (d && z) this.linkw = { ...openLinks(z, d.from), q: d.q, others: d.others };
   };
 
-  /* Another zone's can't be ticked: a tap says so. One ticked before another window linked it elsewhere still unticks,
-     as the mock does; left ticked, its save is refused with the backend's reason. */
+  /* Another zone's can't be ticked: a tap says so. */
   private tickLink(r: LinkRow): void {
-    const d = this.linkw;
-    if (r.other !== null && d && d.pick[r.entity] === undefined) {
+    if (r.other !== null) {
       this.modal = { kind: "guard", title: r.name, text: otherZoneText(r.other), keep: "", go: "OK", only: true, safe: true, action: () => {} };
       return;
     }
@@ -2360,7 +2372,7 @@ export class EcApp extends LitElement {
       note: linkNote(d),
       busy: false,
       error: "",
-      apply: () => this.save((c) => applyLinks(c, d)),
+      apply: () => this.save((c) => applyLinks(c, this.linkw ?? d)),
       /* Applying stays here, so what was linked can be read where it was set (#156). */
       after: () => {
         this.toast(SAID.linksSaved(z.name));
@@ -3435,6 +3447,7 @@ export class EcApp extends LitElement {
       error: this.catalogError,
       q: d.q,
       others: d.others,
+      taken: takenLines(d, this.zones, this.catalog?.automations ?? [], this.states),
       chips: (legend, name, options, current, pick) => this.chips(legend, name, options, current, pick),
       onRetry: this.askCatalog,
       onOthers: () => this.setLink((x) => (x.others = !x.others)),
@@ -5251,7 +5264,7 @@ export class EcApp extends LitElement {
         <div class="review-scroll">
           <div class="review-list">
             ${m.changes.map(
-              (c) => html`<div class="review-row"><strong>${c.label}</strong><span>${c.before} <span aria-hidden="true">&rarr;</span> <b>${c.after}</b></span></div>`,
+              (c) => html`<div class="review-row ${c.entity ? "withid" : ""}"><strong>${c.label}${c.entity ? html`<span class="dev-sub">${c.entity}</span>` : nothing}</strong><span>${c.before} <span aria-hidden="true">&rarr;</span> <b>${c.after}</b></span></div>`,
             )}
           </div>
           ${m.note ? html`<p class="small muted">${m.note}</p>` : nothing}

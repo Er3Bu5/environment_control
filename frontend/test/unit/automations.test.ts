@@ -51,12 +51,14 @@ import {
   setLinkName,
   linkStanding,
   otherZoneText,
+  takenLines,
+  type LinkDraft,
   hiddenWords,
   suggestGroup,
   toggleLink,
 } from "../../src/frame/automations";
 import type { Catalog, CatalogAutomation } from "../../src/frame/messages";
-import { AUTOMATION_GROUPS, type AutomationLink, copyConfig, readZones } from "../../src/frame/model";
+import { AUTOMATION_GROUPS, type AutomationLink, type Zone, copyConfig, readZones } from "../../src/frame/model";
 import type { HaState } from "../../src/frame/readings";
 
 const st = (state: string, attributes: Record<string, unknown> = {}): HaState => ({ state, attributes, at: null });
@@ -553,14 +555,43 @@ describe("Link automations", () => {
     toggleLink(d, "automation.failsafe_tent_lights_recovery");
     setLinkGroup(d, "automation.tent_lights_on", "alert_device");
     expect(linkChanges(d, catalog, states)).toEqual([
-      { label: "Failsafe Tent Lights Recovery", before: "Failsafes", after: "Not linked" },
-      { label: "Tent Lights On", before: "Control", after: "Device alerts" },
-      { label: "Critical Nursery VPD High Day", before: "Not linked", after: "Day alerts" },
+      { label: "Failsafe Tent Lights Recovery", before: "Failsafes", after: "Not linked", entity: "automation.failsafe_tent_lights_recovery" },
+      { label: "Tent Lights On", before: "Control", after: "Device alerts", entity: "automation.tent_lights_on" },
+      { label: "Critical Nursery VPD High Day", before: "Not linked", after: "Day alerts", entity: "automation.critical_nursery_vpd_high_day" },
     ]);
     expect(linkChanges(openLinks(veg, null), catalog, states)).toEqual([]);
     const gone = openLinks(garden, null);
     toggleLink(gone, "automation.critical_garden_temperature_low_night");
-    expect(linkChanges(gone, [], {})).toEqual([{ label: "automation.critical_garden_temperature_low_night", before: "Night alerts", after: "Not linked" }]);
+    expect(linkChanges(gone, [], {})).toEqual([{ label: "automation.critical_garden_temperature_low_night", before: "Night alerts", after: "Not linked", entity: "automation.critical_garden_temperature_low_night" }]);
+  });
+
+  it("carries the entity id on every change, so two automations with the same name can be told apart", () => {
+    const twins = [ha("heat_day", "Heat alarm"), ha("heat_night", "Heat alarm")];
+    const d = openLinks(nursery, null);
+    for (const a of twins) toggleLink(d, a.entity_id);
+    setLinkName(d, "automation.heat_night", "Night heat");
+    expect(linkChanges(d, twins, {}).map((c) => [c.label, c.entity])).toEqual([
+      ["Heat alarm", "automation.heat_day"],
+      ["Heat alarm", "automation.heat_night"],
+      ["Name", "automation.heat_night"],
+    ]);
+  });
+
+  it("calls an automation what the list does: its name in Home Assistant now, else the one it was listed with, else its entity id", () => {
+    const [lights, heat, porch] = ["automation.nursery_lights_on", "automation.failsafe_nursery_fans_auto_on", "automation.porch_light_on"];
+    const now = { ...states, [lights]: auto("on", "Lights, morning"), [heat]: st("on") };
+    const d = openLinks(nursery, null);
+    for (const e of [lights, heat, porch]) toggleLink(d, e);
+    const listed = () => Object.fromEntries(linkList(d, zones, catalog, now).rows.map((r) => [r.entity, r.name]));
+    const named = () => Object.fromEntries(linkChanges(d, catalog, now).map((c) => [c.entity, c.label]));
+    expect(named()).toEqual({ [lights]: "Lights, morning", [heat]: "Failsafe Nursery Fans Auto On", [porch]: "Porch Light On" });
+    expect(listed()).toMatchObject(named());
+    expect(linkChanges(d, [], {}).map((c) => c.label)).toEqual([heat, lights, porch]);
+    toggleLink(d, lights);
+    setLinkName(d, lights, "Mine");
+    expect(linkChanges(d, catalog, now)).toContainEqual({ label: "Name", before: "Lights, morning", after: "Mine", entity: lights });
+    setLinkName(d, lights, " ");
+    expect(linkIssue(d, catalog, now)).toBe("Spaces alone aren't a name. Type one for Lights, morning, or put Home Assistant's back.");
   });
 
   it("says Home Assistant asks first whenever something is newly linked", () => {
@@ -669,7 +700,7 @@ describe("a Link automations draft when the zone's links change elsewhere", () =
     toggleLink(d, "automation.new");
     setLinkGroup(d, "automation.one", "alert_night");
     setLinkName(d, "automation.two", "Second");
-    const now = rebaseLinks(d, [...had, { id: "e-porch", entity: "automation.porch", group: "control", name: "Porch" }]);
+    const now = rebaseLinks(d, [zoneWith([...had, { id: "e-porch", entity: "automation.porch", group: "control", name: "Porch" }])]);
     expect(now.was).toEqual({ "automation.one": "alert_day", "automation.two": "failsafe", "automation.porch": "control" });
     expect(now.pick).toEqual({ "automation.one": "alert_night", "automation.two": "failsafe", "automation.porch": "control", "automation.new": "control" });
     expect(now.names).toEqual({ "automation.two": "Second", "automation.porch": "Porch" });
@@ -685,7 +716,7 @@ describe("a Link automations draft when the zone's links change elsewhere", () =
     const d = openLinks(zoneWith(had), null);
     setLinkGroup(d, "automation.one", "control");
     setLinkName(d, "automation.two", "Second");
-    const now = rebaseLinks(d, []);
+    const now = rebaseLinks(d, [zoneWith([])]);
     expect(now.pick).toEqual({ "automation.one": "control" });
     expect(linkChanges(now, [], {}).map((c) => [c.label, c.before, c.after])).toEqual([["automation.one", "Not linked", "Control"]]);
   });
@@ -693,7 +724,53 @@ describe("a Link automations draft when the zone's links change elsewhere", () =
   it("is left as it is while the zone's links are as it last saw them", () => {
     const d = openLinks(zoneWith(had), null);
     toggleLink(d, "automation.new");
-    expect(rebaseLinks(d, had.map((a) => ({ ...a })))).toBe(d);
+    expect(rebaseLinks(d, [zoneWith(had)])).toBe(d);
+  });
+
+  const garden = (...objects: string[]) => readZones([{ id: "garden", name: "Garden", automations: objects.map((o) => link(`e-${o}`, o, "control")) }])[0];
+  const porch = "automation.porch";
+  const said = (d: LinkDraft, zones: Zone[]) => takenLines(d, zones, [], { [porch]: auto("on", "Porch Light On") });
+
+  it("unticks one that's now another zone's, the name typed for it with it, and says so until it's free again", () => {
+    const d = openLinks(zoneWith(had), null);
+    toggleLink(d, porch);
+    toggleLink(d, "automation.new");
+    setLinkName(d, porch, "Step lamp");
+    const both = [zoneWith(had), garden("porch")], now = rebaseLinks(d, both);
+    expect(now.pick).toEqual({ "automation.one": "alert_day", "automation.two": "failsafe", "automation.new": "control" });
+    expect(now.names).toEqual({ "automation.two": "Two" });
+    expect(linkChanges(now, [], {}).map((c) => c.entity)).toEqual(["automation.new"]);
+    expect(said(now, both)).toEqual(["Porch Light On was just linked to Zone: Garden, so it's no longer ticked here."]);
+    expect(rebaseLinks(now, both)).toBe(now);
+    /* A second one gets a line of its own. */
+    const two = [zoneWith(had), garden("porch", "new")];
+    expect(said(rebaseLinks(now, two), two)).toEqual(["Porch Light On was just linked to Zone: Garden, so it's no longer ticked here.", "automation.new was just linked to Zone: Garden, so it's no longer ticked here."]);
+    const free = rebaseLinks(now, [zoneWith(had), garden()]);
+    expect([free.taken, free.pick[porch]]).toEqual([[], undefined]);
+    /* Linked elsewhere again while it isn't ticked here, it's nothing to do with this draft. */
+    expect(rebaseLinks(free, both).taken).toEqual([]);
+  });
+
+  it("says so too for one this zone had saved and the draft left ticked, once it's moved to another zone", () => {
+    const d = openLinks(zoneWith(had), null), moved = [zoneWith(had.slice(1)), garden("one")];
+    expect(rebaseLinks(d, moved)).toMatchObject({ pick: { "automation.two": "failsafe" }, taken: ["automation.one"] });
+    toggleLink(d, "automation.one");
+    expect(rebaseLinks(d, moved).taken).toEqual([]);
+  });
+
+  it("never unticks a link this zone has saved, though another zone has it too in a setup from before the rule", () => {
+    const d = openLinks(zoneWith(had), null);
+    setLinkGroup(d, "automation.one", "control");
+    expect(rebaseLinks(d, [zoneWith(had), garden("one")])).toBe(d);
+  });
+
+  it("saves none that another zone has by then", () => {
+    const d = openLinks(zoneWith(had), null);
+    toggleLink(d, porch);
+    toggleLink(d, "automation.new");
+    const c = copyConfig([{ id: "veg", name: "Veg", automations: had }, { id: "garden", name: "Garden", automations: [link("e-porch", "porch", "control")] }], []);
+    applyLinks(c, d);
+    expect(c.zones[0].automations).toEqual([...had, { id: "e-new", entity: "automation.new", group: "control" }]);
   });
 });
 
@@ -753,21 +830,22 @@ describe("a link's own name", () => {
     const d = openLinks(named, null);
     setLinkName(d, "automation.tent_lights_on", "  Lights on  ");
     setLinkName(d, "automation.failsafe_tent_lights_recovery", "");
+    const [fs, on, door] = haList.map((a) => a.entity_id);
     expect(linkChanges(d, haList, haStates)).toEqual([
-      { label: "Name", before: "Tent lights back on", after: "Failsafe Tent Lights Recovery" },
-      { label: "Name", before: "Tent Lights On", after: "Lights on" },
+      { label: "Name", before: "Tent lights back on", after: "Failsafe Tent Lights Recovery", entity: fs },
+      { label: "Name", before: "Tent Lights On", after: "Lights on", entity: on },
     ]);
     toggleLink(d, "automation.nursery_door_alert");
     toggleLink(d, "automation.tent_lights_on");
     expect(linkChanges(d, haList, haStates)).toEqual([
-      { label: "Tent Lights On", before: "Control", after: "Not linked" },
-      { label: "Nursery Door Alert", before: "Device alerts", after: "Not linked" },
-      { label: "Name", before: "Tent lights back on", after: "Failsafe Tent Lights Recovery" },
+      { label: "Tent Lights On", before: "Control", after: "Not linked", entity: on },
+      { label: "Nursery Door Alert", before: "Device alerts", after: "Not linked", entity: door },
+      { label: "Name", before: "Tent lights back on", after: "Failsafe Tent Lights Recovery", entity: fs },
     ]);
     const fresh = openLinks(named, null);
     toggleLink(fresh, "automation.new_one");
     setLinkName(fresh, "automation.new_one", "New");
-    expect(linkChanges(fresh, haList, {})).toContainEqual({ label: "Name", before: "automation.new_one", after: "New" });
+    expect(linkChanges(fresh, haList, {})).toContainEqual({ label: "Name", before: "automation.new_one", after: "New", entity: "automation.new_one" });
   });
 
   it("holds the save back for a name of only spaces or past 100 characters", () => {
