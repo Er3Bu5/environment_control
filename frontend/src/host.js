@@ -790,7 +790,7 @@ class EnvironmentControlPanel extends HTMLElement {
   }
   /* Entities this save would make controllable, helpers it would link, automations it would let the panel switch, or
      numbers it would let a calibration write, that aren't now. Removing one, or changing only its role or group, adds
-     nothing. */
+     nothing, except that a helper taken for the room's alert repeat rate is asked about again. */
   /** @param {any} config @returns {string | Asked[]} */
   newlyControlled(config) {
     if (!Array.isArray(config.devices) || !Array.isArray(config.zones)) return "That isn't a setup this panel can save.";
@@ -841,9 +841,12 @@ class EnvironmentControlPanel extends HTMLElement {
     if (config.room !== undefined) {
       const r = config.room, repeat = r && typeof r === "object" ? r.alertRepeat : undefined;
       if (repeat !== undefined && !roomHelper(config)) return "The alert repeat rate can only link to a number helper.";
-      if (typeof repeat === "string" && !linked.has(repeat) && !out.some((x) => x.entity === repeat)) {
+      /* Every alert waits as long as this one says, so it's asked about even when a zone links the helper already. */
+      if (typeof repeat === "string" && repeat !== stored) {
         if (!this._hass.states[repeat]) return `Home Assistant has no ${repeat}.`;
-        out.push({ entity: repeat, zones: [], helper: true, room: true });
+        const had = out.find((x) => x.entity === repeat);
+        if (had) had.room = true;
+        else out.push({ entity: repeat, zones: [], helper: true, room: true });
       }
     }
     return out;
@@ -907,14 +910,16 @@ class EnvironmentControlPanel extends HTMLElement {
         return li;
       };
       /* Devices move hardware, an automation switched off stops doing its job, and an offset is written to whatever
-         number it names, so all three are always listed. Helpers fold away under a count. */
-      const devices = rows.filter((r) => !r.it.helper && !r.it.automation && !r.it.offset), autos = rows.filter((r) => r.it.automation), offsets = rows.filter((r) => r.it.offset), helpers = rows.filter((r) => r.it.helper), list = make("ul");
+         number it names, so all three are always listed. Helpers fold away under a count, since a new zone can bring many,
+         and start open only when one is the room's alert repeat rate, which goes first: every alert follows that one. */
+      const devices = rows.filter((r) => !r.it.helper && !r.it.automation && !r.it.offset), autos = rows.filter((r) => r.it.automation), offsets = rows.filter((r) => r.it.offset), helpers = [...rows.filter((r) => r.it.room), ...rows.filter((r) => r.it.helper && !r.it.room)], list = make("ul");
       devices.forEach((r) => list.append(item(r)));
       autos.forEach((r) => list.append(item(r)));
       offsets.forEach((r) => list.append(item(r)));
-      const fold = make("details"), hlist = make("ul");
+      const fold = /** @type {HTMLDetailsElement} */ (make("details")), hlist = make("ul");
       fold.append(make("summary", `${helpers.length} helper${helpers.length > 1 ? "s" : ""}: values can be changed.`), hlist);
       helpers.forEach((r) => hlist.append(item(r)));
+      fold.open = helpers.some((r) => r.it.room);
       /** @param {number} n @param {string} word */
       const count = (n, word) => (n ? `${n} ${word}${n > 1 ? "s" : ""}` : "");
       const parts = [count(devices.length, "device"), count(autos.length, "automation"), count(offsets.length, "leaf offset"), count(helpers.length, "helper")].filter(Boolean);
