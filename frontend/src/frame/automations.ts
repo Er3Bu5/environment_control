@@ -6,7 +6,7 @@
    what's saved, and the helper's value counts only once HA reports it. This only decides what to draw and what a report
    means; the host is what sends, and it checks every request against the setup it fetched itself. */
 import type { Catalog, CatalogAutomation, Room } from "./messages";
-import { AUTOMATION_GROUPS, type AutomationGroup, type AutomationLink, MAX_LINK_NAME, type RawConfig, type Zone, readLinks } from "./model";
+import { AUTOMATION_GROUPS, type AutomationGroup, type AutomationLink, MAX_LINK_NAME, type RawConfig, type Zone, readLinks, readZones } from "./model";
 import { type HaState, numberOf } from "./readings";
 import { parentOf } from "./family";
 
@@ -392,6 +392,8 @@ export interface LinkDraft {
   /* By automation: the panel's names as saved, and as typed. Only a ticked one's counts. */
   wasNames: Record<string, string>;
   names: Record<string, string>;
+  /* Unticked here because another window just linked them to another zone, for the notice, until they're free again. */
+  taken: string[];
   q: string;
   /* Show automations in other zones: off, they're hidden and counted. It lasts as long as the page. */
   others: boolean;
@@ -403,7 +405,7 @@ const namesByEntity = (links: AutomationLink[]): Record<string, string> => Objec
 const sameRecord = (a: Record<string, string>, b: Record<string, string>) => Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((k) => a[k] === b[k]);
 export function openLinks(z: Zone, from: AutoChip | null): LinkDraft {
   const was = groupsByEntity(z.automations), wasNames = namesByEntity(z.automations);
-  return { zoneId: z.id, was, pick: { ...was }, wasNames, names: { ...wasNames }, q: "", others: false, from };
+  return { zoneId: z.id, was, pick: { ...was }, wasNames, names: { ...wasNames }, taken: [], q: "", others: false, from };
 }
 /* Ticked again, one the zone had saved goes back to its own group; a new one starts in the group its name suggests. */
 export function toggleLink(d: LinkDraft, entity: string): void {
@@ -527,6 +529,14 @@ const haNameOf = (e: string, automations: CatalogAutomation[], states: Record<st
   return now !== e ? now : (automations.find((a) => a.entity_id === e)?.name ?? e);
 };
 
+/* The notice for the ones in taken, a line each, by the name the list has for them. */
+export function takenLines(d: LinkDraft, zones: Zone[], automations: CatalogAutomation[], states: Record<string, HaState>): string[] {
+  return d.taken.flatMap((e) => {
+    const at = linkStanding(d, zones, e);
+    return at.kind === "other" ? [`${haNameOf(e, automations, states)} was just linked to Zone: ${at.zone}, so it's no longer ticked here.`] : [];
+  });
+}
+
 /* Every automation whose group differs from what's saved, Not linked included, then every ticked one whose name does,
    as the review lists them. A group change names the automation as the zone knows it now. A rename reads from the name
    it went by to the one it will, Home Assistant's at either end when the panel has none. */
@@ -572,12 +582,15 @@ export function linksToSave(had: AutomationLink[], pick: Record<string, Automati
   return [...kept, ...fresh];
 }
 
-/* The draft holds edits to the zone's links as saved. Another window can save the zone's links while it's open, so
-   they're carried onto what's saved now: anything the draft didn't change is taken in as saved, and its own changes
-   stay. Otherwise applying would undo a link made elsewhere, with the review never listing it. */
-export function rebaseLinks(d: LinkDraft, links: AutomationLink[]): LinkDraft {
-  const was = groupsByEntity(links), wasNames = namesByEntity(links);
-  if (sameRecord(was, d.was) && sameRecord(wasNames, d.wasNames)) return d;
+/* The draft holds edits to the zone's links as saved. Another window can save links while it's open, so they're carried
+   onto what's saved now: anything the draft didn't change is taken in as saved, and its own changes stay. Otherwise
+   applying would undo a link made elsewhere, with the review never listing it. One ticked here that's now linked to
+   another zone goes, with the name typed for it, since it can't be linked here as well. */
+export function rebaseLinks(d: LinkDraft, zones: Zone[]): LinkDraft {
+  const links = zones.find((z) => z.id === d.zoneId)?.automations ?? [], was = groupsByEntity(links), wasNames = namesByEntity(links);
+  const elsewhere = (e: string) => linkStanding({ ...d, was }, zones, e).kind === "other";
+  const gone = Object.keys(d.pick).filter(elsewhere), taken = [...d.taken.filter(elsewhere), ...gone];
+  if (sameRecord(was, d.was) && sameRecord(wasNames, d.wasNames) && !gone.length && taken.length === d.taken.length) return d;
   const pick = { ...was }, names = { ...wasNames };
   for (const e of new Set([...Object.keys(d.was), ...Object.keys(d.pick)])) {
     if (d.pick[e] === d.was[e]) continue;
@@ -589,7 +602,11 @@ export function rebaseLinks(d: LinkDraft, links: AutomationLink[]): LinkDraft {
     if (d.names[e] === undefined) delete names[e];
     else names[e] = d.names[e];
   }
-  return { ...d, was, pick, wasNames, names };
+  for (const e of gone) {
+    delete pick[e];
+    delete names[e];
+  }
+  return { ...d, was, pick, wasNames, names, taken };
 }
 
 /* Applied to the zone as saved at the moment of saving: the draft's changes and nothing else, so ids come from what's
@@ -597,7 +614,7 @@ export function rebaseLinks(d: LinkDraft, links: AutomationLink[]): LinkDraft {
 export function applyLinks(c: RawConfig, d: LinkDraft): void {
   const z = c.zones.find((x) => x.id === d.zoneId);
   if (!z) return;
-  const had = readLinks(z.automations), now = rebaseLinks(d, had);
+  const had = readLinks(z.automations), now = rebaseLinks(d, readZones(c.zones));
   const links = linksToSave(had, now.pick, now.names);
   if (links.length) z.automations = links;
   else delete z.automations;

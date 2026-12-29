@@ -224,6 +224,8 @@ export interface LinkPageView {
   q: string;
   others: boolean;
   chips: Chips;
+  /* What another window just linked to another zone, so it's no longer ticked here: a line for each. */
+  taken: string[];
   onRetry: () => void;
   onQuery: (q: string) => void;
   onTick: (row: LinkRow) => void;
@@ -306,6 +308,7 @@ export function linkPage(o: LinkPageView) {
       </section>`;
   const { rows, more, elsewhere, hidden } = o.list;
   return html`${head}<section class="card">
+      ${o.taken.length ? html`<div class="notice" id="link-taken" role="status"><div>${o.taken.map((line) => html`<p>${line}</p>`)}</div></div>` : nothing}
       <label class="field" for="link-q"
         >Search Home Assistant<input
           id="link-q"

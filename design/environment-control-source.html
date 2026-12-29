@@ -2298,7 +2298,7 @@ function loadAutomations() {
 function openLinkAutos(id) {
   const z = zoneById(id), was = Object.fromEntries(autosOf(z).map((a) => [a.entity, a.group]));
   const wasNames = Object.fromEntries(autosOf(z).filter((a) => typeof a.name === "string" && a.name.trim()).map((a) => [a.entity, a.name]));
-  ui.linkw = { id, was, pick: { ...was }, wasNames, names: { ...wasNames }, q: "", back: { screen: ui.screen, zone: ui.zone } };
+  ui.linkw = { id, was, pick: { ...was }, wasNames, names: { ...wasNames }, taken: [], q: "", back: { screen: ui.screen, zone: ui.zone } };
   ui.screen = "setup";
 }
 function closeLinkAutos() {
@@ -2344,11 +2344,16 @@ function linkList(lw, z) {
 function linkOthers(lw, z) {
   return linkView(lw, z).elsewhere ? `<button class="chip" data-lothers aria-pressed="${!!lw.others}">Show automations in other zones</button>` : "";
 }
+/* What another window just linked to another zone, so it's no longer ticked here: a line for each, until it's free again. */
+function takenNotice(lw, z) {
+  const lines = lw.taken.map((e) => `<p>${esc(autoTitle((autoCatalog || []).find((x) => x.entity === e) || { entity: e }))} was just linked to Zone: ${esc(autoZoneElsewhere(z, e).name)}, so it's no longer ticked here.</p>`);
+  return lines.length ? `<div class="notice" id="link-taken" role="status"><div>${lines.join("")}</div></div>` : "";
+}
 function renderLinkAutos() {
   const lw = ui.linkw, z = zoneById(lw.id);
   const head = `<div><h1>Link automations: ${esc(z.name)}</h1><p class="muted small">Pick the automations ${esc(z.name)} should switch, and put each in a group. The group is suggested from the automation's name, so change it if yours follow other names. Home Assistant keeps running them either way.</p></div>`;
   if (!autoCatalog) { loadAutomations(); return `<div class="wrap">${head}<p class="muted">Reading Home Assistant's automations.</p><div class="draftbar wizbar" id="pagebar" role="region" aria-label="Page buttons" data-bare><span class="draft-text"></span><button class="draft-discard" data-linkback>Back</button></div></div>`; }
-  return `<div class="wrap">${head}<section class="card"><label class="field" for="link-q">Search Home Assistant<input id="link-q" type="search" value="${esc(lw.q)}" placeholder="Name or entity id"></label><div class="linkopts" id="link-others">${linkOthers(lw, z)}</div><div class="picklist" id="link-list">${linkList(lw, z)}</div></section>
+  return `<div class="wrap">${head}<section class="card">${takenNotice(lw, z)}<label class="field" for="link-q">Search Home Assistant<input id="link-q" type="search" value="${esc(lw.q)}" placeholder="Name or entity id"></label><div class="linkopts" id="link-others">${linkOthers(lw, z)}</div><div class="picklist" id="link-list">${linkList(lw, z)}</div></section>
     <div class="draftbar wizbar" id="pagebar" role="region" aria-label="Page buttons" data-bare><span class="draft-text" id="pagebar-why"></span><button class="draft-discard" data-linkback>Back</button></div></div>`;
 }
 function linkDraft(lw) {
@@ -2359,7 +2364,7 @@ function linkDraft(lw) {
   for (const e of Object.keys(lw.pick)) add("Name", lw.was[e] === undefined ? nameOf(e) : shown(lw.wasNames, e), shown(lw.names, e), e);
   return { zone: z.name, items, skipped: [], bar: true, busy: !!lw.sending, blocked: "",
     note: "Only Environment Control changes, and Home Assistant keeps running every automation as it is. Home Assistant asks you before a newly linked one can be switched from here.",
-    apply: (done) => saveLinks(lw, done), discard: () => { lw.pick = { ...lw.was }; lw.names = { ...lw.wasNames }; render(); }, back: () => guarded(closeLinkAutos) };
+    apply: (done) => saveLinks(lw, done), discard: () => { lw.pick = { ...lw.was }; lw.names = { ...lw.wasNames }; lw.taken = []; render(); }, back: () => guarded(closeLinkAutos) };
 }
 /* The host switches a zone's link by its id, looked up in the setup it fetched, while a frame can still hold an older
    setup. So a new link's id comes from its automation: an id freed by an earlier save only ever comes back naming the
@@ -2372,15 +2377,18 @@ function linkIdFor(entity) {
   for (let i = 0; i < entity.length; i++) h = ((h ^ BigInt(entity.charCodeAt(i))) * 0x100000001b3n) & 0xffffffffffffffffn;
   return `e-${object.slice(0, 45)}-${h.toString(16).padStart(16, "0")}`;
 }
-/* The draft holds edits to the zone's links as saved. Another window can save the zone's links while it's open, so
-   they're carried onto what's saved now: anything the draft didn't change is taken in as saved, and its own changes
-   stay. Otherwise applying would undo a link made elsewhere, with the review never listing it. */
-function rebasedLinks(lw, links) {
-  const was = Object.fromEntries(links.map((a) => [a.entity, a.group])), wasNames = Object.fromEntries(links.filter((a) => a.name).map((a) => [a.entity, a.name]));
+/* The draft holds edits to the zone's links as saved. Another window can save links while it's open, so they're carried
+   onto what's saved now: anything the draft didn't change is taken in as saved, and its own changes stay. Otherwise
+   applying would undo a link made elsewhere, with the review never listing it. One ticked here that's now linked to
+   another zone goes, with the name typed for it, since it can't be linked here as well. */
+function rebasedLinks(lw) {
+  const z = zoneById(lw.id), links = z.automations || [], was = Object.fromEntries(links.map((a) => [a.entity, a.group])), wasNames = Object.fromEntries(links.filter((a) => a.name).map((a) => [a.entity, a.name]));
   const pick = { ...was }, names = { ...wasNames };
   for (const e of new Set([...Object.keys(lw.was), ...Object.keys(lw.pick)])) if (lw.pick[e] !== lw.was[e]) { if (lw.pick[e] === undefined) delete pick[e]; else pick[e] = lw.pick[e]; }
   for (const e of new Set([...Object.keys(lw.wasNames), ...Object.keys(lw.names)])) if (lw.names[e] !== lw.wasNames[e]) { if (lw.names[e] === undefined) delete names[e]; else names[e] = lw.names[e]; }
-  return { was, pick, wasNames, names };
+  const elsewhere = (e) => was[e] === undefined && !!autoZoneElsewhere(z, e), gone = Object.keys(lw.pick).filter(elsewhere);
+  for (const e of gone) { delete pick[e]; delete names[e]; }
+  return { was, pick, wasNames, names, taken: [...lw.taken.filter(elsewhere), ...gone] };
 }
 /* Applied to the zone as saved at the moment of saving: the draft's changes and nothing else, so a link another window
    made in the meantime stays. */
@@ -2388,7 +2396,7 @@ async function saveLinks(lw, done) {
   lw.sending = true;
   draftSync();
   const r = await saveConfig(() => {
-    const z = zoneById(lw.id), had = z.automations || [], now = rebasedLinks(lw, had);
+    const z = zoneById(lw.id), had = z.automations || [], now = rebasedLinks(lw);
     z.automations = Object.entries(now.pick).map(([entity, group]) => {
       const old = had.find((a) => a.entity === entity), name = (now.names[entity] || "").trim().slice(0, 100);
       return { id: old ? old.id : linkIdFor(entity), entity, group, ...(name ? { name } : {}) };
@@ -2397,6 +2405,7 @@ async function saveLinks(lw, done) {
   });
   lw.sending = false;
   if (!r.ok) { done([`Not saved. ${r.error}`]); return; }
+  lw.taken = [];
   toast(`${r.value}'s automations saved.`);
   if (ui.linkw === lw) render();
   done([]);
@@ -4935,8 +4944,7 @@ function adoptConfig(c) {
   if (ui.zone && !zoneById(ui.zone)) ui.zone = zones.length ? zones[0].id : null;
   /* However the setup changed, from a save here or another window's, Link automations' draft is carried onto it, and a
      switch's line goes once no zone links its automation, so linking it again doesn't bring back a Not sent. */
-  const lz = ui.linkw && zoneById(ui.linkw.id);
-  if (lz) Object.assign(ui.linkw, rebasedLinks(ui.linkw, lz.automations || []));
+  if (ui.linkw && zoneById(ui.linkw.id)) Object.assign(ui.linkw, rebasedLinks(ui.linkw));
   const linked = new Set(zones.flatMap((z) => (z.automations || []).map((a) => a.entity)));
   for (const e of Object.keys(autoCtl)) if (!linked.has(e)) { clearTimeout(autoCtl[e].timer); delete autoCtl[e]; }
 }
@@ -5009,7 +5017,14 @@ function fromHost(m) {
     Object.assign(haStates, m.states);
     adoptConfig(m);
     render();
-  } else if (m.type === "config") { if (m.revision !== configRevision) { adoptConfig(m); render(); } }
+  } else if (m.type === "config") {
+    if (m.revision === configRevision) return;
+    const taken = ui.linkw ? ui.linkw.taken : [];
+    adoptConfig(m); render();
+    /* A review open on an automation just unticked closes onto the notice, so it's read before anything is applied. One
+       already sending can't, and lists only what's left should that be refused. */
+    if (ui.review && !ui.review.busy && ui.linkw && ui.linkw.taken.some((e) => !taken.includes(e))) { modalOpener = stayFocus(modalOpener); closeModal(); jumpTo("link-taken"); }
+  }
   else if (m.type === "states") statesChanged(m.states);
   /* The back gesture reaches Home Assistant's page, not this frame, so the panel's host passes it on as this message. It
      takes one step back: a dialog closes, or else a menu does, or else sorting stops, asking first about an order not applied. */

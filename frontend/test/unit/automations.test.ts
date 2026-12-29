@@ -51,12 +51,14 @@ import {
   setLinkName,
   linkStanding,
   otherZoneText,
+  takenLines,
+  type LinkDraft,
   hiddenWords,
   suggestGroup,
   toggleLink,
 } from "../../src/frame/automations";
 import type { Catalog, CatalogAutomation } from "../../src/frame/messages";
-import { AUTOMATION_GROUPS, type AutomationLink, copyConfig, readZones } from "../../src/frame/model";
+import { AUTOMATION_GROUPS, type AutomationLink, type Zone, copyConfig, readZones } from "../../src/frame/model";
 import type { HaState } from "../../src/frame/readings";
 
 const st = (state: string, attributes: Record<string, unknown> = {}): HaState => ({ state, attributes, at: null });
@@ -698,7 +700,7 @@ describe("a Link automations draft when the zone's links change elsewhere", () =
     toggleLink(d, "automation.new");
     setLinkGroup(d, "automation.one", "alert_night");
     setLinkName(d, "automation.two", "Second");
-    const now = rebaseLinks(d, [...had, { id: "e-porch", entity: "automation.porch", group: "control", name: "Porch" }]);
+    const now = rebaseLinks(d, [zoneWith([...had, { id: "e-porch", entity: "automation.porch", group: "control", name: "Porch" }])]);
     expect(now.was).toEqual({ "automation.one": "alert_day", "automation.two": "failsafe", "automation.porch": "control" });
     expect(now.pick).toEqual({ "automation.one": "alert_night", "automation.two": "failsafe", "automation.porch": "control", "automation.new": "control" });
     expect(now.names).toEqual({ "automation.two": "Second", "automation.porch": "Porch" });
@@ -714,7 +716,7 @@ describe("a Link automations draft when the zone's links change elsewhere", () =
     const d = openLinks(zoneWith(had), null);
     setLinkGroup(d, "automation.one", "control");
     setLinkName(d, "automation.two", "Second");
-    const now = rebaseLinks(d, []);
+    const now = rebaseLinks(d, [zoneWith([])]);
     expect(now.pick).toEqual({ "automation.one": "control" });
     expect(linkChanges(now, [], {}).map((c) => [c.label, c.before, c.after])).toEqual([["automation.one", "Not linked", "Control"]]);
   });
@@ -722,7 +724,53 @@ describe("a Link automations draft when the zone's links change elsewhere", () =
   it("is left as it is while the zone's links are as it last saw them", () => {
     const d = openLinks(zoneWith(had), null);
     toggleLink(d, "automation.new");
-    expect(rebaseLinks(d, had.map((a) => ({ ...a })))).toBe(d);
+    expect(rebaseLinks(d, [zoneWith(had)])).toBe(d);
+  });
+
+  const garden = (...objects: string[]) => readZones([{ id: "garden", name: "Garden", automations: objects.map((o) => link(`e-${o}`, o, "control")) }])[0];
+  const porch = "automation.porch";
+  const said = (d: LinkDraft, zones: Zone[]) => takenLines(d, zones, [], { [porch]: auto("on", "Porch Light On") });
+
+  it("unticks one that's now another zone's, the name typed for it with it, and says so until it's free again", () => {
+    const d = openLinks(zoneWith(had), null);
+    toggleLink(d, porch);
+    toggleLink(d, "automation.new");
+    setLinkName(d, porch, "Step lamp");
+    const both = [zoneWith(had), garden("porch")], now = rebaseLinks(d, both);
+    expect(now.pick).toEqual({ "automation.one": "alert_day", "automation.two": "failsafe", "automation.new": "control" });
+    expect(now.names).toEqual({ "automation.two": "Two" });
+    expect(linkChanges(now, [], {}).map((c) => c.entity)).toEqual(["automation.new"]);
+    expect(said(now, both)).toEqual(["Porch Light On was just linked to Zone: Garden, so it's no longer ticked here."]);
+    expect(rebaseLinks(now, both)).toBe(now);
+    /* A second one gets a line of its own. */
+    const two = [zoneWith(had), garden("porch", "new")];
+    expect(said(rebaseLinks(now, two), two)).toEqual(["Porch Light On was just linked to Zone: Garden, so it's no longer ticked here.", "automation.new was just linked to Zone: Garden, so it's no longer ticked here."]);
+    const free = rebaseLinks(now, [zoneWith(had), garden()]);
+    expect([free.taken, free.pick[porch]]).toEqual([[], undefined]);
+    /* Linked elsewhere again while it isn't ticked here, it's nothing to do with this draft. */
+    expect(rebaseLinks(free, both).taken).toEqual([]);
+  });
+
+  it("says so too for one this zone had saved and the draft left ticked, once it's moved to another zone", () => {
+    const d = openLinks(zoneWith(had), null), moved = [zoneWith(had.slice(1)), garden("one")];
+    expect(rebaseLinks(d, moved)).toMatchObject({ pick: { "automation.two": "failsafe" }, taken: ["automation.one"] });
+    toggleLink(d, "automation.one");
+    expect(rebaseLinks(d, moved).taken).toEqual([]);
+  });
+
+  it("never unticks a link this zone has saved, though another zone has it too in a setup from before the rule", () => {
+    const d = openLinks(zoneWith(had), null);
+    setLinkGroup(d, "automation.one", "control");
+    expect(rebaseLinks(d, [zoneWith(had), garden("one")])).toBe(d);
+  });
+
+  it("saves none that another zone has by then", () => {
+    const d = openLinks(zoneWith(had), null);
+    toggleLink(d, porch);
+    toggleLink(d, "automation.new");
+    const c = copyConfig([{ id: "veg", name: "Veg", automations: had }, { id: "garden", name: "Garden", automations: [link("e-porch", "porch", "control")] }], []);
+    applyLinks(c, d);
+    expect(c.zones[0].automations).toEqual([...had, { id: "e-new", entity: "automation.new", group: "control" }]);
   });
 });
 
