@@ -1509,6 +1509,39 @@ check("Link: and the review lists only that change", elsewhereReview.length === 
 await tap("[data-rapply]"); await sleep(400);
 const nurseryNow = (await diskZone("nursery")).automations.map((a) => a.entity);
 check("Link: applying keeps the link saved elsewhere", nurseryNow.includes("automation.porch_light_on") && !nurseryNow.includes("automation.nursery_heat_mat_off"), nurseryNow);
+/* One ticked here that another window links to another zone: heat mat off is free now, and another window has Veg take it. */
+const MAT = "automation.nursery_heat_mat_off", LAMP = "automation.garden_lights_on";
+const vegTakes = () => savedElsewhere(`c.zones.find(z=>z.id==="veg").automations.push({id:"e-mat",entity:"${MAT}",group:"control"})`);
+const vegFrees = () => savedElsewhere(`const v=c.zones.find(z=>z.id==="veg");v.automations=v.automations.filter(a=>a.entity!=="${MAT}")`);
+const takenNow = () => ev(`(()=>{const n=document.querySelector("#link-taken"),r=n&&n.getBoundingClientRect();return n&&{role:n.getAttribute("role"),lines:[...n.querySelectorAll("p")].map(p=>p.textContent),first:n.matches("section.card > :first-child"),seen:r.top>=0&&r.bottom<=innerHeight}})()`);
+const MAT_TAKEN = { role: "status", lines: ["Nursery Heat Mat Off was just linked to Zone: Veg, so it's no longer ticked here."], first: true, seen: true };
+const matHere = () => ev(`[ui.linkw.pick["${MAT}"]||null,ui.linkw.names["${MAT}"]||null,document.querySelector("#draft-count").textContent,!!ui.review||!document.querySelector("#modal").hidden]`);
+const tickMat = async () => { await ev(`ui.linkw.q="heat mat off";render()`); await tap(`[data-lpick="${MAT}"]`); await ev(`ui.linkw.q="";render()`); };
+await reset(); await goTab("Setup"); await tap('[data-zmenu="garden"]'); await tap('#zmenu-garden [data-linkautos="garden"]'); await sleep(300);
+await tickMat(); await ev(`ui.linkw.names["${MAT}"]="Mat"`); await tap(`[data-lpick="${LAMP}"]`);
+check("Link: nothing is said while no other zone has what's ticked", (await takenNow()) === null && same(await matHere(), ["control", "Mat", "3", false]), await matHere());
+await tap("[data-dreview]"); await vegTakes();
+check("Link: one ticked here that another window links to another zone is unticked at once, its typed name with it, and a line at the top of the list says so", same(await takenNow(), MAT_TAKEN) && same((await matHere()).slice(0, 3), [null, null, "1"]), [await takenNow(), await matHere()]);
+check("Link: a review open on it closes, so the line is read before anything is applied", (await matHere())[3] === false, await matHere());
+await shot("autos-link-taken-phone");
+await tap("[data-dreview]");
+const leftReview = await ev(`[...document.querySelectorAll("#review-items .review-row .dev-sub")].map(n=>n.textContent)`);
+check("Link: and the review doesn't offer it", same(leftReview, [LAMP]), leftReview);
+await tap("[data-rback]"); await vegFrees();
+check("Link: free again, the line goes and it stays unticked", (await takenNow()) === null && (await matHere())[0] === null, [await takenNow(), await matHere()]);
+await vegTakes();
+check("Link: one another window links that isn't ticked here is nothing to say", (await takenNow()) === null);
+await vegFrees(); await tickMat(); await vegTakes();
+const beforeDiscard = await takenNow(); await tap("[data-ddiscard]");
+check("Link: Discard clears the line", same(beforeDiscard.lines, MAT_TAKEN.lines) && (await takenNow()) === null, beforeDiscard);
+await vegFrees(); await tickMat(); await tap(`[data-lpick="${LAMP}"]`); await tap("[data-dreview]"); await tap("[data-rapply]"); await sleep(400);
+const askedMat = (await hostDialog()).open; await vegTakes(); await sleep(500); await hostClick("allow"); await sleep(400);
+const leftAfter = await ev(`({rows:[...document.querySelectorAll("#review-items .review-row .dev-sub")].map(n=>n.textContent),why:document.querySelector("#modal .notice.critical")?.textContent||""})`);
+check("Link: one already being saved is refused with the reason, and the review lists only what's left", askedMat && same(leftAfter.rows, [LAMP]) && leftAfter.why.includes("Not saved. Setup was saved from somewhere else"), [askedMat, leftAfter]);
+await tap("[data-rapply]"); await sleep(400);
+const gardenNow = (await diskZone("garden")).automations.map((a) => a.entity);
+check("Link: applying what's left saves only that, and clears the line", !gardenNow.includes(LAMP) && !gardenNow.includes(MAT) && (await diskZone("veg")).automations.some((a) => a.entity === MAT) && (await ev(`!ui.review`)) && (await takenNow()) === null, gardenNow);
+await vegFrees(); await savedElsewhere(`c.zones.find(z=>z.id==="garden").automations.push({id:"e-garden_lights_on",entity:"${LAMP}",group:"control"})`);
 await reset(); await openAutosAt("garden", "alert");
 const helperNow = Number(await ev(`haStates[room.alertRepeat].state`));
 const typeRepeatBox = (v) => ev(`(()=>{const i=document.querySelector("#repeat-in");i.value="${v}";i.dispatchEvent(new Event("input",{bubbles:true}))})()`).then(() => sleep(20));
@@ -2198,14 +2231,42 @@ dlg = await hostDialog();
 check("One zone: the host asks about it, as for any automation newly linked to a zone", dlg.open && dlg.text.includes(TENT_ON) && dlg.text.includes("For the Nursery zone."), dlg.text);
 await sleep(1100); await hostClick("allow"); await sleep(400);
 check("One zone: allowed, it's Nursery's alone", (await diskZone("nursery")).automations.some((a) => a.entity === TENT_ON) && (await diskZone("veg")).automations.every((a) => a.entity !== TENT_ON));
-/* Two people editing: one zone's save can still meet another's link to the same automation, and the review shows why. */
+/* Two people editing: a save can still meet another window's that this one hasn't heard of, and the review shows why. */
 await linkFromSetup("garden"); await linkSearch("porch"); await tap('[data-lpick="automation.porch_light_on"]');
-await ev(`zoneById("veg").automations.push({id:"a99",entity:"automation.porch_light_on",group:"control"})`);
+await onHA(`fakeHA.config.revision++`);
 await tap("[data-dreview]"); await tap("[data-rapply]"); await sleep(300);
 await sleep(1100); await hostClick("allow"); await sleep(400);
-check("One zone: a save the backend refuses for it shows the reason in the review, and stores nothing", (await ev(`document.querySelector("#modal .notice.critical")?.textContent || ""`)).includes("Not saved. An automation can only be linked to one zone.") && (await diskZone("garden")).automations.every((a) => a.entity !== "automation.porch_light_on"), await ev(`document.querySelector("#modal")?.textContent`));
-await ev(`zoneById("veg").automations=zoneById("veg").automations.filter(a=>a.id!=="a99")`);
+check("One zone: a save the backend refuses shows the reason in the review, and stores nothing", (await ev(`document.querySelector("#modal .notice.critical")?.textContent || ""`)).includes("Not saved. Setup was saved from somewhere else since this was opened.") && (await diskZone("garden")).automations.every((a) => a.entity !== "automation.porch_light_on"), await ev(`document.querySelector("#modal")?.textContent`));
+await onHA(`fakeHA.config.revision--`);
 await tap("[data-rback]"); await ev(`ui.linkw.pick={...ui.linkw.was}`); await tap("[data-linkback]");
+/* The review says which automation each change is for (#121): two can have the same name, so its entity id is under it. */
+const REFILL = "automation.reservoir_refill_reminder", PORCH_ON = "automation.porch_light_on", LIGHTS_ON = "automation.garden_lights_on";
+const renameInHA = async (e, name) => { await onHA(`fakeHA.setState("${e}",fakeHA.states["${e}"].state,{friendly_name:"${name}"})`); await sleep(80); };
+/* The list is read once a page, so names changed on HA since show in it only once it's read again. */
+const readAgain = () => ev(`autoCatalog=null;autoCatalogLoading=null`);
+/* wrapped: what changes is on a line of its own, with no room beside the name. off: how far apart the two's middles are,
+   by its text, since its box can be as tall as the row wherever the text sits in it. */
+const reviewRows = () => ev(`[...document.querySelectorAll("#review-items .review-row")].map(r=>{const n=r.querySelector("strong"),i=r.querySelector(".dev-sub"),w=r.querySelector(":scope > span"),g=document.createRange();g.selectNodeContents(w);const a=n.getBoundingClientRect(),b=g.getBoundingClientRect();return {name:n.firstChild.textContent,id:i&&i.textContent,below:!!i&&i.getBoundingClientRect().top>a.top+10,what:w.textContent.replace(/\\s+/g," "),wrapped:b.top>=a.bottom,off:Math.abs((b.top+b.bottom-a.top-a.bottom)/2),spill:r.scrollWidth-r.clientWidth}})`);
+await renameInHA(REFILL, "Evening check"); await renameInHA(PORCH_ON, "Evening check"); await readAgain();
+await linkFromSetup("garden"); await linkSearch("evening check");
+await tap(`[data-lpick="${PORCH_ON}"]`); await tap(`[data-lpick="${REFILL}"]`);
+await ev(`ui.linkw.names["${PORCH_ON}"]="Step lamp";draftSync()`); await tap("[data-dreview]");
+let rr = await reviewRows();
+check("Review: two automations with the same name are told apart by the entity id under each, a rename's too", same(rr.map((r) => [r.name, r.id, r.what]), [["Evening check", PORCH_ON, "Not linked → Control"], ["Evening check", REFILL, "Not linked → Control"], ["Name", PORCH_ON, "Evening check → Step lamp"]]) && rr.every((r) => r.below), rr);
+for (const [size, set] of [["375px", () => phone(375, 812)], ["desktop", () => send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false })]]) {
+  await set(); await sleep(60); rr = await reviewRows();
+  check(`Review ${size}: what changes is level with the middle of the name and entity id beside it, and nothing runs out of its row`, rr.some((r) => !r.wrapped) && rr.every((r) => r.below && (r.wrapped || r.off < 2) && r.spill <= 0), rr);
+  await shot(`autos-review-ids-${size}`);
+}
+await phone(390, 844);
+await tap("[data-rback]"); await ev(`ui.linkw.pick={...ui.linkw.was};ui.linkw.names={...ui.linkw.wasNames}`); await tap("[data-linkback]");
+await renameInHA(REFILL, "Reservoir Refill Reminder"); await renameInHA(PORCH_ON, "Porch Light On"); await readAgain();
+/* And by the name the list has: one renamed in Home Assistant since the list was read goes by its new name in both. */
+await linkFromSetup("garden"); await renameInHA(LIGHTS_ON, "Garden Lights Morning");
+await tap(`[data-lpick="${LIGHTS_ON}"]`); await tap("[data-dreview]"); rr = await reviewRows();
+const newRow = await ev(`document.querySelector('[data-lpick="${LIGHTS_ON}"] strong').textContent`), newBar = await ev(`document.querySelector("#draft-what").textContent`);
+check("Review: one renamed in Home Assistant goes by its new name in the list, the bar and the review", newRow === "Garden Lights Morning" && newBar === "Garden · Garden Lights Morning" && same(rr.map((r) => [r.name, r.id]), [["Garden Lights Morning", LIGHTS_ON]]), [newRow, newBar, rr]);
+await tap("[data-rback]"); await tap(`[data-lpick="${LIGHTS_ON}"]`); await tap("[data-linkback]"); await renameInHA(LIGHTS_ON, "Garden Lights On");
 
 // ---------- Names: a linked automation can carry a name of the panel's own, as a sensor or device can (#152)
 const HUM_LOW = "automation.critical_garden_humidity_low_day";

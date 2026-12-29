@@ -630,7 +630,11 @@ test.describe("Link automations", () => {
     await pick(frame, "Nursery Heat Mat On").getByText("Failsafes", { exact: true }).click();
     await expect(draftBar(frame)).toContainText("3 unsaved changes");
     await draftBar(frame).getByRole("button", { name: "Review and apply" }).click();
-    await expect(review(frame).locator(".review-row")).toHaveText(["Nursery Heat Mat OnControl → Failsafes", "Nursery Heat Mat OffControl → Not linked", "Critical Nursery VPD High DayNot linked → Device alerts"]);
+    await expect(review(frame).locator(".review-row")).toHaveText([
+      "Nursery Heat Mat Onautomation.nursery_heat_mat_onControl → Failsafes",
+      "Nursery Heat Mat Offautomation.nursery_heat_mat_offControl → Not linked",
+      "Critical Nursery VPD High Dayautomation.critical_nursery_vpd_high_dayNot linked → Device alerts",
+    ]);
     await expect(review(frame)).toContainText(
       "Only Environment Control changes, and Home Assistant keeps running every automation as it is. Home Assistant asks you before a newly linked one can be switched from here.",
     );
@@ -663,6 +667,48 @@ test.describe("Link automations", () => {
     await expect.poll(async () => (await calls(page)).map((c) => [c.service, c.data])).toEqual([["turn_off", { entity_id: "automation.critical_nursery_vpd_high_day" }]]);
   });
 
+  test("the review has each automation's entity id under its name, so two with the same name can be told apart, and what changes level with the two", async ({ page }) => {
+    await page.goto(PAGE);
+    for (const e of ["automation.porch_light_on", "automation.reservoir_refill_reminder"]) await setState(page, e, "on", { friendly_name: "Evening check" });
+    const frame = await panelFrame(page);
+    await goTo(frame, "Setup");
+    await app(frame).getByRole("button", { name: "Set up Nursery", exact: true }).click();
+    await app(frame).getByRole("menuitem", { name: "Automations", exact: true }).click();
+    await app(frame).getByRole("searchbox", { name: "Search Home Assistant" }).fill("evening check");
+    await expect(pick(frame, "Evening check")).toHaveCount(2);
+    for (const e of ["porch_light_on", "reservoir_refill_reminder"]) await app(frame).locator(`#lk-automation_${e} .pickrow`).click();
+    await draftBar(frame).getByRole("button", { name: "Review and apply" }).click();
+    const rows = review(frame).locator(".review-row");
+    await expect(rows).toHaveText(["Evening checkautomation.porch_light_onNot linked → Control", "Evening checkautomation.reservoir_refill_reminderNot linked → Control"]);
+    /* On a phone the longer one wraps, with what changes on a line of its own, so only parts on one line are compared. */
+    const boxes = await rows.evaluateAll((rs) =>
+      rs.map((r) => {
+        const [name, id] = ["strong", ".dev-sub"].map((s) => r.querySelector(s)!.getBoundingClientRect());
+        /* Measured by its text, since its box can be as tall as the row wherever the text sits in it. */
+        const text = document.createRange();
+        text.selectNodeContents(r.querySelector(":scope > span")!);
+        const what = text.getBoundingClientRect();
+        return { idBelow: id.top - name.top, wrapped: what.top >= name.bottom, off: (what.top + what.bottom) / 2 - (name.top + name.bottom) / 2, spill: r.scrollWidth - r.clientWidth };
+      }),
+    );
+    expect(boxes.some((b) => !b.wrapped)).toBe(true);
+    for (const b of boxes) {
+      expect(b.idBelow).toBeGreaterThan(10);
+      if (!b.wrapped) expect(Math.abs(b.off)).toBeLessThan(2);
+      expect(b.spill).toBe(0);
+    }
+  });
+
+  test("an automation renamed in Home Assistant while the page is open goes by its new name in the list, the bar and the review", async ({ page }) => {
+    const frame = await openLinks(page, "Nursery");
+    await expect(pick(frame, "Nursery Heat Mat Off")).toHaveCount(1);
+    await setState(page, "automation.nursery_heat_mat_off", "on", { friendly_name: "Heat mat, evening" });
+    await pick(frame, "Heat mat, evening").locator(".pickrow").click();
+    await expect(draftBar(frame)).toContainText("Nursery · Heat mat, evening · nothing changes");
+    await draftBar(frame).getByRole("button", { name: "Review and apply" }).click();
+    await expect(review(frame).locator(".review-row")).toHaveText(["Heat mat, eveningautomation.nursery_heat_mat_offControl → Not linked"]);
+  });
+
   test("a link saved elsewhere while the draft is open is taken in, so the review lists only this draft's changes and applying keeps it", async ({ page }) => {
     const frame = await openLinks(page, "Nursery");
     await pick(frame, "Nursery Heat Mat Off").locator(".pickrow").click();
@@ -672,7 +718,7 @@ test.describe("Link automations", () => {
     await expect(pick(frame, "Nursery Heat Mat Off").locator(".pickrow")).toHaveAttribute("aria-pressed", "false");
     await expect(draftBar(frame)).toContainText("Nursery · Nursery Heat Mat Off · nothing changes");
     await draftBar(frame).getByRole("button", { name: "Review and apply" }).click();
-    await expect(review(frame).locator(".review-row")).toHaveText(["Nursery Heat Mat OffControl → Not linked"]);
+    await expect(review(frame).locator(".review-row")).toHaveText(["Nursery Heat Mat Offautomation.nursery_heat_mat_offControl → Not linked"]);
     await review(frame).getByRole("button", { name: "Apply 1 change" }).click();
     await expect(toast(frame)).toHaveText("Nursery's automations saved.");
     const now = (await stored(page)).zones.find((z) => z.id === "nursery")!.automations!.map((a) => a.entity);
@@ -687,7 +733,7 @@ test.describe("Link automations", () => {
     await pick(frame, "Porch Light On").locator(".pickrow").click();
     await expect(pick(frame, "Porch Light On").getByRole("radio", { name: "Control" })).toBeChecked();
     await draftBar(frame).getByRole("button", { name: "Review and apply" }).click();
-    await expect(review(frame).locator(".review-row")).toHaveText(["Porch Light OnNot linked → Control"]);
+    await expect(review(frame).locator(".review-row")).toHaveText(["Porch Light Onautomation.porch_light_onNot linked → Control"]);
     const before = await stored(page);
     await review(frame).getByRole("button", { name: "Apply 1 change" }).click();
     await expect.poll(() => hostDialogOpen(page)).toBe(true);
@@ -713,7 +759,7 @@ test.describe("Link automations", () => {
     await expect(gone.getByRole("radio", { name: "Night alerts" })).toBeChecked();
     await gone.locator(".pickrow").click();
     await draftBar(frame).getByRole("button", { name: "Review and apply" }).click();
-    await expect(review(frame).locator(".review-row")).toHaveText(["automation.critical_garden_vpd_low_nightNight alerts → Not linked"]);
+    await expect(review(frame).locator(".review-row")).toHaveText(["automation.critical_garden_vpd_low_nightautomation.critical_garden_vpd_low_nightNight alerts → Not linked"]);
     await review(frame).getByRole("button", { name: "Apply 1 change" }).click();
     await expect(toast(frame)).toHaveText("Garden's automations saved.");
     expect((await stored(page)).zones.find((z) => z.id === "garden")!.automations!.map((a) => a.entity)).not.toContain("automation.critical_garden_vpd_low_night");
