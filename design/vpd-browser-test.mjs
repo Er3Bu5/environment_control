@@ -2177,7 +2177,7 @@ check("One zone: a save the backend refuses for it shows the reason in the revie
 await ev(`zoneById("veg").automations=zoneById("veg").automations.filter(a=>a.id!=="a99")`);
 await tap("[data-rback]"); await ev(`ui.linkw.pick={...ui.linkw.was}`); await tap("[data-linkback]");
 /* The review says which automation each change is for (#121): two can have the same name, so its entity id is under it. */
-const REFILL = "automation.reservoir_refill_reminder", PORCH_ON = "automation.porch_light_on";
+const REFILL = "automation.reservoir_refill_reminder", PORCH_ON = "automation.porch_light_on", LIGHTS_ON = "automation.garden_lights_on";
 const renameInHA = async (e, name) => { await onHA(`fakeHA.setState("${e}",fakeHA.states["${e}"].state,{friendly_name:"${name}"})`); await sleep(80); };
 /* The list is read once a page, so names changed on HA since show in it only once it's read again. */
 const readAgain = () => ev(`autoCatalog=null;autoCatalogLoading=null`);
@@ -2198,6 +2198,12 @@ for (const [size, set] of [["375px", () => phone(375, 812)], ["desktop", () => s
 await phone(390, 844);
 await tap("[data-rback]"); await ev(`ui.linkw.pick={...ui.linkw.was};ui.linkw.names={...ui.linkw.wasNames}`); await tap("[data-linkback]");
 await renameInHA(REFILL, "Reservoir Refill Reminder"); await renameInHA(PORCH_ON, "Porch Light On"); await readAgain();
+/* And by the name the list has: one renamed in Home Assistant since the list was read goes by its new name in both. */
+await linkFromSetup("garden"); await renameInHA(LIGHTS_ON, "Garden Lights Morning");
+await tap(`[data-lpick="${LIGHTS_ON}"]`); await tap("[data-dreview]"); rr = await reviewRows();
+const newRow = await ev(`document.querySelector('[data-lpick="${LIGHTS_ON}"] strong').textContent`), newBar = await ev(`document.querySelector("#draft-what").textContent`);
+check("Review: one renamed in Home Assistant goes by its new name in the list, the bar and the review", newRow === "Garden Lights Morning" && newBar === "Garden · Garden Lights Morning" && same(rr.map((r) => [r.name, r.id]), [["Garden Lights Morning", LIGHTS_ON]]), [newRow, newBar, rr]);
+await tap("[data-rback]"); await tap(`[data-lpick="${LIGHTS_ON}"]`); await tap("[data-linkback]"); await renameInHA(LIGHTS_ON, "Garden Lights On");
 
 // ---------- Names: a linked automation can carry a name of the panel's own, as a sensor or device can (#152)
 const HUM_LOW = "automation.critical_garden_humidity_low_day";

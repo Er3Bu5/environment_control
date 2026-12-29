@@ -2308,7 +2308,9 @@ function closeLinkAutos() {
   render();
   window.scrollTo(0, 0);
 }
-const autoTitle = (it) => (it.attributes || {}).friendly_name || it.entity;
+/* Home Assistant's name for an automation, one for the list and the review: the one it reports now, since its list of them
+   is only read once, else the list's, else the entity id. */
+const autoTitle = (it) => [haStates[it.entity], it].map((s) => ((s || {}).attributes || {}).friendly_name).find(Boolean) || it.entity;
 function linkRow(lw, z, it) {
   const g = lw.pick[it.entity], on = g !== undefined, other = autoZoneElsewhere(z, it.entity);
   if (other) return `<div class="pickwrap"><button class="pickrow" data-lpick="${esc(it.entity)}" aria-pressed="false" aria-disabled="true"><span class="tick"></span><span class="pick-text"><strong>${esc(autoTitle(it))}</strong><span class="dev-sub">In Zone: ${esc(other.name)}</span></span><span class="pill plain">${esc(it.state === "on" ? "On" : it.state === "off" ? "Off" : cap(it.state))}</span></button></div>`;
@@ -2351,7 +2353,7 @@ function renderLinkAutos() {
 }
 function linkDraft(lw) {
   const z = zoneById(lw.id), [items, add] = changeList(), label = (g) => (g === undefined ? "Not linked" : AUTO_GROUPS[g][1]);
-  const nameOf = (e) => { const it = (autoCatalog || []).find((x) => x.entity === e); return it ? autoTitle(it) : ((haStates[e] || {}).attributes || {}).friendly_name || e; };
+  const nameOf = (e) => autoTitle((autoCatalog || []).find((x) => x.entity === e) || { entity: e });
   for (const e of new Set([...Object.keys(lw.was), ...Object.keys(lw.pick)])) add(nameOf(e), label(lw.was[e]), label(lw.pick[e]), e);
   const shown = (names, e) => (names[e] || "").trim() || nameOf(e);
   for (const e of Object.keys(lw.pick)) add("Name", lw.was[e] === undefined ? nameOf(e) : shown(lw.wasNames, e), shown(lw.names, e), e);

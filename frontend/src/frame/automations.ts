@@ -475,7 +475,7 @@ export function linkList(d: LinkDraft, zones: Zone[], automations: CatalogAutoma
   const listed = new Set(automations.map((a) => a.entity_id));
   const kept = [...new Set([...Object.keys(d.was), ...Object.keys(d.pick)])].filter((e) => !listed.has(e));
   const items = [
-    ...automations.map((a) => ({ entity: a.entity_id, name: states[a.entity_id] ? autoName(a.entity_id, states[a.entity_id]) : a.name, area: a.area, state: states[a.entity_id]?.state ?? a.state, listed: true })),
+    ...automations.map((a) => ({ entity: a.entity_id, name: haNameOf(a.entity_id, [a], states), area: a.area, state: states[a.entity_id]?.state ?? a.state, listed: true })),
     ...kept.map((e) => ({ entity: e, name: autoName(e, states[e]), area: null, state: states[e]?.state ?? null, listed: false })),
   ].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) || a.entity.localeCompare(b.entity));
   const words = d.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -520,7 +520,12 @@ export const hiddenWords = (n: number) => (n === 1 ? "1 is hidden because anothe
 
 export const linkLabel = (g: AutomationGroup | undefined) => (g === undefined ? "Not linked" : GROUP[g].title);
 
-const haNameOf = (e: string, automations: CatalogAutomation[], states: Record<string, HaState>) => automations.find((a) => a.entity_id === e)?.name ?? autoName(e, states[e]);
+/* Home Assistant's name for an automation, one for the list and the review: the one it reports now, since its list of
+   them is only read as a page opens, else the list's, else the entity id. */
+const haNameOf = (e: string, automations: CatalogAutomation[], states: Record<string, HaState>) => {
+  const now = autoName(e, states[e]);
+  return now !== e ? now : (automations.find((a) => a.entity_id === e)?.name ?? e);
+};
 
 /* Every automation whose group differs from what's saved, Not linked included, then every ticked one whose name does,
    as the review lists them. A group change names the automation as the zone knows it now. A rename reads from the name

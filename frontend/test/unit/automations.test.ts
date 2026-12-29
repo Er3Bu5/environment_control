@@ -575,6 +575,23 @@ describe("Link automations", () => {
     ]);
   });
 
+  it("calls an automation what the list does: its name in Home Assistant now, else the one it was listed with, else its entity id", () => {
+    const [lights, heat, porch] = ["automation.nursery_lights_on", "automation.failsafe_nursery_fans_auto_on", "automation.porch_light_on"];
+    const now = { ...states, [lights]: auto("on", "Lights, morning"), [heat]: st("on") };
+    const d = openLinks(nursery, null);
+    for (const e of [lights, heat, porch]) toggleLink(d, e);
+    const listed = () => Object.fromEntries(linkList(d, zones, catalog, now).rows.map((r) => [r.entity, r.name]));
+    const named = () => Object.fromEntries(linkChanges(d, catalog, now).map((c) => [c.entity, c.label]));
+    expect(named()).toEqual({ [lights]: "Lights, morning", [heat]: "Failsafe Nursery Fans Auto On", [porch]: "Porch Light On" });
+    expect(listed()).toMatchObject(named());
+    expect(linkChanges(d, [], {}).map((c) => c.label)).toEqual([heat, lights, porch]);
+    toggleLink(d, lights);
+    setLinkName(d, lights, "Mine");
+    expect(linkChanges(d, catalog, now)).toContainEqual({ label: "Name", before: "Lights, morning", after: "Mine", entity: lights });
+    setLinkName(d, lights, " ");
+    expect(linkIssue(d, catalog, now)).toBe("Spaces alone aren't a name. Type one for Lights, morning, or put Home Assistant's back.");
+  });
+
   it("says Home Assistant asks first whenever something is newly linked", () => {
     const d = openLinks(nursery, null);
     expect(linkNote(d)).toBe("Only Environment Control changes, and Home Assistant keeps running every automation as it is.");

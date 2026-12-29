@@ -700,6 +700,16 @@ test.describe("Link automations", () => {
     }
   });
 
+  test("an automation renamed in Home Assistant while the page is open goes by its new name in the list, the bar and the review", async ({ page }) => {
+    const frame = await openLinks(page, "Nursery");
+    await expect(pick(frame, "Nursery Heat Mat Off")).toHaveCount(1);
+    await setState(page, "automation.nursery_heat_mat_off", "on", { friendly_name: "Heat mat, evening" });
+    await pick(frame, "Heat mat, evening").locator(".pickrow").click();
+    await expect(draftBar(frame)).toContainText("Nursery · Heat mat, evening · nothing changes");
+    await draftBar(frame).getByRole("button", { name: "Review and apply" }).click();
+    await expect(review(frame).locator(".review-row")).toHaveText(["Heat mat, eveningautomation.nursery_heat_mat_offControl → Not linked"]);
+  });
+
   test("a link saved elsewhere while the draft is open is taken in, so the review lists only this draft's changes and applying keeps it", async ({ page }) => {
     const frame = await openLinks(page, "Nursery");
     await pick(frame, "Nursery Heat Mat Off").locator(".pickrow").click();
