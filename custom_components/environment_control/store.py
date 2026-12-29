@@ -22,6 +22,11 @@ from .validation import helper_number, unlink_removed_parents, validate_config
 _LOGGER = logging.getLogger(__name__)
 
 
+# History reads at once. They share four database threads with Home Assistant's own history and logbook, and Activity
+# reads on one, so two leaves one free; a read past them waits its turn.
+MAX_HISTORY_READS = 2
+
+
 class RevisionConflict(Exception):
     """The save was based on a setup that has since changed."""
 
@@ -41,6 +46,7 @@ class ConfigStore:
         # The write to disk yields, and self.data moves on only after it, so without this a second save at the same
         # revision could pass the check and be judged against the setup the first save replaces, losing the first.
         self._saving = asyncio.Lock()
+        self.history_reads = asyncio.Semaphore(MAX_HISTORY_READS)
 
     async def async_load(self) -> None:
         """Read what's stored. A first install has nothing, and starts with no zones."""
