@@ -24,6 +24,8 @@ const SENSOR = /^sensor\.[a-z0-9_]{1,200}$/;
 const ON_OFF = /^(switch|light|input_boolean)\.[a-z0-9_]{1,200}$/;
 const ENTITY = /^(switch|light|fan|humidifier)\.[a-z0-9_]{1,200}$/;
 const NUMBER = /^number\.[a-z0-9_]{1,200}$/;
+/* Characters a name can't bring into the host's dialog: control characters, and those that turn the text after them. */
+const UNSHOWN = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
 const ITEM_ID = /^[A-Za-z0-9_-]{1,64}$/;
 /* Automations a zone links can be switched on and off, and nothing else: Home Assistant keeps running them. Of an
    automation the UI draws only its name and when it last ran, so nothing else of it is handed over: not its id, and
@@ -831,7 +833,18 @@ class EnvironmentControlPanel extends HTMLElement {
   }
   /** @param {string} entity @returns {string | null} */
   deviceOf(entity) { return ((this._hass.entities || {})[entity] || {}).device_id || null; }
-  /* Everything shown comes from Home Assistant's own state and registries, never from the frame, and is set as text. */
+  /* A zone's name as the dialog says it. A stored zone goes by its stored name, so a save can't word its own question by
+     renaming the zone with it. A zone new in the save has only the name the save gives it. Either is held to one short
+     line that can't turn the text around it. */
+  /** @param {string} id @param {any} config @returns {string | null} */
+  zoneShown(id, config) {
+    /** @param {any} c */
+    const named = (c) => (c.zones || []).find((/** @type {any} */ z) => z && z.id === id);
+    const name = (named(this.config) || named(config) || {}).name;
+    return typeof name === "string" ? name.replace(UNSHOWN, "").slice(0, 100) : null;
+  }
+  /* What an entity is, where it is and what it does comes from Home Assistant's own state and registries, never from the
+     frame. Only a zone's name is the panel's own (`zoneShown`). All of it is set as text. */
   /** @param {Asked} item @param {any} config */
   describe(item, config) {
     const st = this._hass.states[item.entity], reg = (this._hass.entities || {})[item.entity] || {}, areas = this._hass.areas || {};
@@ -839,7 +852,7 @@ class EnvironmentControlPanel extends HTMLElement {
     const areaId = reg.area_id || ((this._hass.devices || {})[reg.device_id] || {}).area_id;
     const area = areaId && areas[areaId] ? areas[areaId].name : null;
     /** @type {string[]} */
-    const zones = item.zones.map((id) => (config.zones.find((/** @type {any} */ z) => z && z.id === id) || {}).name).filter((n) => typeof n === "string");
+    const zones = item.zones.map((id) => this.zoneShown(id, config)).filter((n) => n !== null);
     const domain = item.entity.split(".")[0], a = st.attributes || {};
     /* An offset is named with the device HA has its number on, so a number on any other device shows for what it is. The
        line stands out only when that isn't the device its sensor's readings are on. */

@@ -949,6 +949,12 @@ check("Confirm: the dialog names the real entity, not the name the frame gave it
 check("Confirm: and flags that it's in another area", dlg.text.includes("In the Reservoir area in Home Assistant, not in the Garden area.") && dlg.text.includes("for the Garden zone."), dlg.text);
 await key("Escape", 27); await sleep(150);
 check("Confirm: Escape is a no", (await sneaky) === false && (await hostDialog()).open === false && (await onHA(`JSON.parse(fakeHA.disk).devices.some(d=>d.entity==="switch.reservoir_pump")`)) === false);
+/* A save that renames the zone to the device's own area can't take the flag away, or word the question by it. */
+const renaming = evp(`saveConfig(()=>{zoneById("garden").name="Reservoir";devices.push({id:"heater-2",name:"Heater 2",type:"Heater",icon:"thermo",ctl:"switch",zones:["garden"],entity:"switch.reservoir_pump"})}).then(r=>r.ok)`);
+await sleep(300); dlg = await hostDialog();
+check("Confirm: a zone renamed in the same save is asked about under its stored name", dlg.open && dlg.text.includes("In the Reservoir area in Home Assistant, not in the Garden area.") && dlg.text.includes("for the Garden zone."), dlg.text);
+await key("Escape", 27); await sleep(150);
+check("Confirm: and Escape keeps its name too", (await renaming) === false && (await onHA(`JSON.parse(fakeHA.disk).zones.find(z=>z.id==="garden").name`)) === "Garden");
 /* A zone's lights are only read, so one it already follows is no device yet: mapping it as one still asks. */
 const follows = await evp(`saveConfig(()=>{const z=zoneById("garden");z.lights=[...(z.lights||[]),"switch.reservoir_pump"]}).then(r=>r.ok)`); await sleep(100);
 check("Confirm: following a switch for day and night asks nothing", follows === true && (await hostDialog()).open === false);
