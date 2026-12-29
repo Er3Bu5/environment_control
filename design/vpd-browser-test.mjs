@@ -898,6 +898,7 @@ async function hostDialog() {
     const html = (await rawSend("DOM.getOuterHTML", { nodeId: out.node })).result.outerHTML.replace(/<style>.*?<\/style>/s, "");
     out.text = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
     out.lines = [...html.matchAll(/<(p|span|strong|summary)\b[^>]*>([^<]*)<\/\1>/g)].map((x) => x[2].trim());
+    out.strong = [...html.matchAll(/<strong\b[^>]*>([^<]*)<\/strong>/g)].map((x) => x[1].trim());
   }
   return out;
 }
@@ -1829,6 +1830,7 @@ const linkSpare = () => evp(`saveConfig(()=>{zoneById("garden").sensors.push(${s
 const spareStored = () => onHA(`JSON.parse(fakeHA.disk).zones.find(z=>z.id==="garden").sensors.some(s=>s.id==="x-board")`);
 let offsetLink = linkSpare(); await sleep(300); let offsetDlg = await hostDialog();
 check("Offset link: a new one waits for HA's own dialog, naming the number, what it can be set to and its device", offsetDlg.open && offsetDlg.text.includes("number.spare_board_leaf_offset") && offsetDlg.lines.includes("Spare board leaf offset. esphome.") && offsetDlg.lines.includes("A leaf temperature offset. Its value can be set between -5 and 2 °C.") && offsetDlg.lines.includes("On the Spare board device in Home Assistant.") && offsetDlg.text.includes("Allow 1 leaf offset"), offsetDlg.lines);
+check("Offset link: the device its sensor's readings are on is said plainly, and nothing stands out", offsetDlg.open && same(offsetDlg.strong, []) && offsetDlg.text.includes("once allowed, the panel can control it from now on."), offsetDlg);
 check("Offset link: every sentence in it ends in a full stop", offsetDlg.open && offsetDlg.lines.every((l) => l.endsWith(".")), offsetDlg.lines);
 await key("Escape", 27); await sleep(150);
 check("Offset link: Escape stores nothing", (await offsetLink) === false && (await spareStored()) === false);
@@ -1843,6 +1845,16 @@ const elsewhere = await offsetRefusal(`Object.assign(${under},{leafEntity:"numbe
 check("Offset link: nor can a sensor whose own device isn't the one its number is on", same(elsewhere, [false, "number.spare_board_leaf_offset isn't on the same device as that sensor's readings", false]), elsewhere);
 const twice = await offsetRefusal(`const z=zoneById("garden");z.sensors.push({...z.sensors.find(s=>s.id==="g-left")})`);
 check("Offset link: one sensor listed twice in a zone is refused, saying what to do", same(twice, [false, "Environment left is in Zone: Garden twice. Take it out of Garden in Device identification, then add it back.", false]), twice);
+/* A number on another device than the readings it's linked with: the line naming that device is the one that stands out. */
+await onHA(`(()=>{const n="number.boiler_flow_setpoint";
+  fakeHA.states[n]={entity_id:n,state:"40",attributes:{friendly_name:"Boiler flow setpoint",min:20,max:80,step:1,unit_of_measurement:"°C"},context:{user_id:null,parent_id:null}};
+  fakeHA.registry.entities[n]={entity_id:n,platform:"heating",area_id:null,device_id:"boiler"};
+  fakeHA.registry.devices.boiler={id:"boiler",name:"Boiler",area_id:null};fakeHA.publish()})()`);
+const boilerLink = evp(`saveConfig(()=>{Object.assign(${under},{leafEntity:"number.boiler_flow_setpoint",entities:{temperature:"sensor.spare_board_air_temp"}})}).then(r=>r.ok)`);
+await sleep(300); const boilerDlg = await hostDialog();
+check("Offset link: a number on another device than its sensor's readings has that device stand out", boilerDlg.open && same(boilerDlg.strong, ["On the Boiler device in Home Assistant."]), boilerDlg);
+await key("Escape", 27); await sleep(150);
+check("Offset link: and Escape on it stores nothing", (await boilerLink) === false && (await onHA(`fakeHA.disk.includes("number.boiler_flow_setpoint")`)) === false);
 await evp(`saveConfig(()=>{const z=zoneById("garden");z.sensors=z.sensors.filter(s=>s.id!=="x-board")})`); await sleep(100);
 check("Offset link: taking the sensor out asks nothing", (await hostDialog()).open === false && (await spareStored()) === false);
 

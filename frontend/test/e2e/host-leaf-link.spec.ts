@@ -34,7 +34,9 @@ test("a new offset link waits for the host's own dialog, naming the number, what
   const p = withTent(frame, s, [board()]);
   expect(await settle(p)).toBe("waiting");
   const text = await hostDialogText(page);
-  for (const line of [OFFSET, "Leaf offset. esphome.", "A leaf temperature offset. Its value can be set between -5 and 2 °C.", "On the Environment board device in Home Assistant.", "Allow 1 leaf offset", "for the Tent zone."]) expect(text).toContain(line);
+  for (const line of [OFFSET, "Leaf offset. esphome.", "A leaf temperature offset. Its value can be set between -5 and 2 °C.", "On the Environment board device in Home Assistant.", "Allow 1 leaf offset", "for the Tent zone.", "once allowed, the panel can control it from now on."]) expect(text).toContain(line);
+  /* Its device is the one the sensor's readings are on, so nothing stands out. */
+  expect(await hostDialogText(page, "STRONG")).toBe("");
   await page.keyboard.press("Escape");
   expect(await p).toEqual(expect.objectContaining({ ok: false, error: "Not allowed, so nothing was saved." }));
   expect(await stored(page)).toEqual(s);
@@ -65,7 +67,7 @@ test("once allowed, an offset link is stored and written to, and is asked about 
   expect((await back).ok).toBe(false);
 });
 
-test("a number on a device the setup names as a sensor is shown with that device, and the backend refuses it after Allow; nothing is written", async ({ page }) => {
+test("a number on a device the setup names as a sensor is shown with that device standing out, and the backend refuses it after Allow; nothing is written", async ({ page }) => {
   await page.goto(PAGE);
   const frame = await panelFrame(page);
   const SETPOINT = "number.boiler_flow_setpoint";
@@ -85,7 +87,7 @@ test("a number on a device the setup names as a sensor is shown with that device
     expect(await settle(p)).toBe("waiting");
     const text = await hostDialogText(page);
     expect(text).toContain("A leaf temperature offset. Its value can be set between 20 and 80 °C.");
-    expect(text).toContain("On the Boiler device in Home Assistant.");
+    expect(await hostDialogText(page, "STRONG")).toBe("On the Boiler device in Home Assistant.");
     await allow(page);
     expect(await p).toEqual(expect.objectContaining({ ok: false, error: why }));
   }

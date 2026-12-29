@@ -191,7 +191,7 @@ const DIALOG_CSS = `dialog{max-width:min(560px,calc(100vw - 32px));max-height:ca
   button.leave{color:#D32F2F;border-color:#D32F2F}dialog.dark button.leave{color:#EF9A9A;border-color:#EF9A9A}button:disabled{opacity:.45;cursor:default}`;
 
 /* Something a save would let the panel move, switch or set, which a person is asked about first. */
-/** @typedef {{entity: string, zones: string[], helper?: boolean, automation?: boolean, failsafe?: boolean, room?: boolean, offset?: boolean}} Asked */
+/** @typedef {{entity: string, zones: string[], helper?: boolean, automation?: boolean, failsafe?: boolean, room?: boolean, offset?: boolean, elsewhere?: boolean}} Asked */
 
 class EnvironmentControlPanel extends HTMLElement {
   constructor() {
@@ -798,7 +798,8 @@ class EnvironmentControlPanel extends HTMLElement {
       out.push({ entity: a.entity, zones: [z.id], automation: true, failsafe: a.group === "failsafe" });
     }
     /* A sensor's offset link decides which number a calibration writes, and the setup names the sensor, so the number is
-       asked about by its own name and device the first time any sensor links it. */
+       asked about by its own name and device the first time any sensor links it. It's elsewhere unless every sensor linking
+       it has its id and all its readings on the number's own device, which is what the backend goes on to hold it to. */
     const offsets = new Set(offsetLinks(this.config));
     for (const z of config.zones) for (const x of z && typeof z === "object" && Array.isArray(z.sensors) ? z.sensors : []) {
       if (!x || typeof x.leafEntity !== "string" || x.leafUnused) continue;
@@ -806,9 +807,11 @@ class EnvironmentControlPanel extends HTMLElement {
       if (!NUMBER.test(e)) return "That isn't a leaf temperature offset this panel can set.";
       if (offsets.has(e)) continue;
       if (!this._hass.states[e]) return `Home Assistant has no ${e}.`;
+      const on = this.deviceOf(e), readings = Object.values(x.entities && typeof x.entities === "object" ? x.entities : {}).filter((r) => typeof r === "string");
+      const elsewhere = !on || on !== x.id || !readings.length || readings.some((r) => this.deviceOf(r) !== on);
       const had = out.find((o) => o.entity === e);
-      if (had) { if (!had.zones.includes(z.id)) had.zones.push(z.id); continue; }
-      out.push({ entity: e, zones: [z.id], offset: true });
+      if (had) { if (!had.zones.includes(z.id)) had.zones.push(z.id); if (elsewhere) had.elsewhere = true; continue; }
+      out.push({ entity: e, zones: [z.id], offset: true, elsewhere });
     }
     const stored = roomHelper(this.config), linked = new Set([...this.config.zones.flatMap(helperLinks), ...(stored ? [stored] : [])]);
     for (const z of config.zones) for (const e of z && typeof z === "object" ? helperLinks(z) : []) {
@@ -826,6 +829,8 @@ class EnvironmentControlPanel extends HTMLElement {
     }
     return out;
   }
+  /** @param {string} entity @returns {string | null} */
+  deviceOf(entity) { return ((this._hass.entities || {})[entity] || {}).device_id || null; }
   /* Everything shown comes from Home Assistant's own state and registries, never from the frame, and is set as text. */
   /** @param {Asked} item @param {any} config */
   describe(item, config) {
@@ -836,7 +841,8 @@ class EnvironmentControlPanel extends HTMLElement {
     /** @type {string[]} */
     const zones = item.zones.map((id) => (config.zones.find((/** @type {any} */ z) => z && z.id === id) || {}).name).filter((n) => typeof n === "string");
     const domain = item.entity.split(".")[0], a = st.attributes || {};
-    /* An offset is named with the device HA has its number on, so a number on any other device shows for what it is. */
+    /* An offset is named with the device HA has its number on, so a number on any other device shows for what it is. The
+       line stands out only when that isn't the device its sensor's readings are on. */
     const device = item.offset ? (this._hass.devices || {})[reg.device_id] : null, deviceName = device && (device.name_by_user || device.name);
     const range = Number.isFinite(a.min) && Number.isFinite(a.max) ? `Its value can be set between ${a.min} and ${a.max}${a.unit_of_measurement ? ` ${a.unit_of_measurement}` : ""}.` : "Its value can be set.";
     const can = item.offset ? `A leaf temperature offset. ${range}` : item.room ? "Its value can be changed. Every alert's repeat rate comes from it." : item.helper ? "Its value can be changed."
@@ -848,7 +854,7 @@ class EnvironmentControlPanel extends HTMLElement {
     const flag = item.offset ? (deviceName ? `On the ${deviceName} device in Home Assistant.` : device ? "On a device with no name in Home Assistant." : "Isn't on a device in Home Assistant.")
       : item.automation ? (item.failsafe ? "Linked as a failsafe. Once allowed, the panel can switch it off." : "") : item.helper ? "" : !area ? "Has no area in Home Assistant." : zones.some((z) => z.toLowerCase() === area.toLowerCase()) ? "" : `In the ${area} area in Home Assistant, not in the ${zones.join(" or ")} area${zones.length > 1 ? "s" : ""}.`;
     const facts = [reg.platform, area].filter(Boolean).map(String).join(", ");
-    return { name: String(a.friendly_name || item.entity), facts: facts ? `${facts}.` : "", can, flag, zones };
+    return { name: String(a.friendly_name || item.entity), facts: facts ? `${facts}.` : "", can, flag, plain: !!item.offset && !item.elsewhere, zones };
   }
   /** @param {Asked[]} items @param {any} config @returns {Promise<boolean>} */
   confirm(items, config) {
@@ -861,12 +867,12 @@ class EnvironmentControlPanel extends HTMLElement {
       dlg.setAttribute("aria-labelledby", "ec-confirm-title");
       const style = make("style", DIALOG_CSS), title = make("h2", "Allow Environment Control to control these?");
       title.id = "ec-confirm-title"; title.tabIndex = -1;
-      const sub = make("p", `Asked for by the panel${zones.length ? `, for the ${zones.join(" and ")} zone${zones.length > 1 ? "s" : ""}` : ""}. Allow only what you meant to add: once allowed, the panel can switch it from now on.`);
+      const sub = make("p", `Asked for by the panel${zones.length ? `, for the ${zones.join(" and ")} zone${zones.length > 1 ? "s" : ""}` : ""}. Allow only what you meant to add: once allowed, the panel can control it from now on.`);
       /** @param {typeof rows[number]} r */
       const item = (r) => {
         const li = make("li");
         li.append(make("code", r.it.entity), make("span", r.facts ? `${r.name}. ${r.facts}` : `${r.name}.`), make("span", r.can));
-        if (r.flag) li.append(make("strong", r.flag));
+        if (r.flag) li.append(make(r.plain ? "span" : "strong", r.flag));
         return li;
       };
       /* Devices move hardware, an automation switched off stops doing its job, and an offset is written to whatever
