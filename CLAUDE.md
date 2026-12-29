@@ -18,7 +18,8 @@ hardware or reach the network.
 - **The backend never calls a service or sets a state,** never reads a config entry's `data` or `options`, and has
   no `requirements`. `scripts/check_backend_safety.py` enforces it.
 - **The frame's sandbox is exactly `allow-scripts`.** Never add `allow-same-origin`: with `allow-scripts` it undoes
-  the sandbox. The frame's CSP allows no network.
+  the sandbox. The frame's CSP lets it fetch and load nothing. It can't stop the frame replacing its own page, so the
+  host removes the frame if that happens.
 - **Only the host calls services,** and only for the write table in the plan. Each new write path raises
   `HOST_CALL_SERVICE_SITES` in `scripts/check_frontend_safety.py` in the same change as its tests.
 - **The host ships exactly as written:** `frontend/src/host.js` is copied, never bundled or minified, so what was
