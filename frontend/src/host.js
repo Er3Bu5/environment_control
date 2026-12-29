@@ -4,7 +4,7 @@
    Assistant. It talks only to the page it built, over a channel that page alone holds, and removes the frame if that
    page is replaced. It hands the frame the stored setup, the states of mapped entities with allowlisted attributes, HA's
    theme colours, each checked to be a plain colour, and, when Setup asks, the backend's catalog of what HA has, which
-   carries no identifiers, addresses or serials. Anything the frame sends that isn't on the allowlist is dropped.
+   carries no hardware identifiers, addresses or serials. Anything the frame sends that isn't on the allowlist is dropped.
 
    It saves Setup to the integration's own storage through the backend, and asks you first, in a dialog it draws itself,
    before a save makes any device controllable, links a helper, links an automation or links a number as a sensor's leaf
@@ -24,6 +24,11 @@ const SENSOR = /^sensor\.[a-z0-9_]{1,200}$/;
 const ON_OFF = /^(switch|light|input_boolean)\.[a-z0-9_]{1,200}$/;
 const ENTITY = /^(switch|light|fan|humidifier)\.[a-z0-9_]{1,200}$/;
 const NUMBER = /^number\.[a-z0-9_]{1,200}$/;
+/* Characters a name can't bring into the host's dialog: control characters, and those that turn the text after them. */
+const UNSHOWN = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+/* A zone's or an area's name as the dialog compares and says it: without those. */
+/** @param {any} name @returns {string | null} */
+const shownName = (name) => (typeof name === "string" ? name.replace(UNSHOWN, "") : null);
 const ITEM_ID = /^[A-Za-z0-9_-]{1,64}$/;
 /* Automations a zone links can be switched on and off, and nothing else: Home Assistant keeps running them. Of an
    automation the UI draws only its name and when it last ran, so nothing else of it is handed over: not its id, and
@@ -393,7 +398,7 @@ class EnvironmentControlPanel extends HTMLElement {
   mapped() {
     const out = new Set();
     for (const d of this.config.devices || []) if (d && typeof d.entity === "string" && Array.isArray(d.zones) && d.zones.length) out.add(d.entity);
-    for (const z of this.config.zones || []) for (const x of z.sensors || []) if (x && typeof x.leafEntity === "string" && !x.leafUnused) out.add(x.leafEntity);
+    for (const z of this.config.zones || []) for (const x of z.sensors || []) if (x && typeof x.leafEntity === "string" && NUMBER.test(x.leafEntity) && !x.leafUnused) out.add(x.leafEntity);
     for (const e of this.readings()) out.add(e);
     for (const z of this.config.zones || []) for (const e of [...((z && z.lights) || []), ...((z && z.redLights) || [])]) if (typeof e === "string" && ON_OFF.test(e)) out.add(e);
     for (const z of this.config.zones || []) for (const e of helperLinks(z)) out.add(e);
@@ -831,15 +836,27 @@ class EnvironmentControlPanel extends HTMLElement {
   }
   /** @param {string} entity @returns {string | null} */
   deviceOf(entity) { return ((this._hass.entities || {})[entity] || {}).device_id || null; }
-  /* Everything shown comes from Home Assistant's own state and registries, never from the frame, and is set as text. */
+  /* A zone's name as the dialog says it. A stored zone goes by its stored name, so a save can't word its own question by
+     renaming the zone with it. A zone new in the save has only the name the save gives it. Either is held to one line
+     that can't turn the text around it. */
+  /** @param {string} id @param {any} config @returns {string | null} */
+  zoneShown(id, config) {
+    /** @param {any} c */
+    const named = (c) => (c.zones || []).find((/** @type {any} */ z) => z && z.id === id);
+    return shownName((named(this.config) || named(config) || {}).name);
+  }
+  /* What an entity is, where it is and what it does comes from Home Assistant's own state and registries, never from the
+     frame. Only a zone's name is the panel's own (`zoneShown`). All of it is set as text. */
   /** @param {Asked} item @param {any} config */
   describe(item, config) {
     const st = this._hass.states[item.entity], reg = (this._hass.entities || {})[item.entity] || {}, areas = this._hass.areas || {};
     /* An entity with no area of its own is in its device's area, which is where HA keeps it for most hardware. */
     const areaId = reg.area_id || ((this._hass.devices || {})[reg.device_id] || {}).area_id;
-    const area = areaId && areas[areaId] ? areas[areaId].name : null;
+    const area = areaId && areas[areaId] ? shownName(areas[areaId].name) : null;
+    /* A zone is matched to the area by its whole name, and said by the first 100 characters of it. */
     /** @type {string[]} */
-    const zones = item.zones.map((id) => (config.zones.find((/** @type {any} */ z) => z && z.id === id) || {}).name).filter((n) => typeof n === "string");
+    const names = item.zones.map((id) => this.zoneShown(id, config)).filter((n) => n !== null);
+    const zones = names.map((n) => n.slice(0, 100));
     const domain = item.entity.split(".")[0], a = st.attributes || {};
     /* An offset is named with the device HA has its number on, so a number on any other device shows for what it is. The
        line stands out only when that isn't the device its sensor's readings are on. */
@@ -852,7 +869,7 @@ class EnvironmentControlPanel extends HTMLElement {
     /* An automation rarely has an area, so none is flagged for that. One linked as a failsafe is said to be one, since
        switching it off stops it protecting hardware. That group is the panel's word; the entity and its name are HA's. */
     const flag = item.offset ? (deviceName ? `On the ${deviceName} device in Home Assistant.` : device ? "On a device with no name in Home Assistant." : "Isn't on a device in Home Assistant.")
-      : item.automation ? (item.failsafe ? "Linked as a failsafe. Once allowed, the panel can switch it off." : "") : item.helper ? "" : !area ? "Has no area in Home Assistant." : zones.some((z) => z.toLowerCase() === area.toLowerCase()) ? "" : `In the ${area} area in Home Assistant, not in the ${zones.join(" or ")} area${zones.length > 1 ? "s" : ""}.`;
+      : item.automation ? (item.failsafe ? "Linked as a failsafe. Once allowed, the panel can switch it off." : "") : item.helper ? "" : !area ? "Has no area in Home Assistant." : names.some((n) => n.toLowerCase() === area.toLowerCase()) ? "" : `In the ${area} area in Home Assistant, not in the ${zones.join(" or ")} area${zones.length > 1 ? "s" : ""}.`;
     const facts = [reg.platform, area].filter(Boolean).map(String).join(", ");
     return { name: String(a.friendly_name || item.entity), facts: facts ? `${facts}.` : "", can, flag, plain: !!item.offset && !item.elsewhere, zones };
   }

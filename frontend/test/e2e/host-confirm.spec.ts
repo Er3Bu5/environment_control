@@ -42,6 +42,49 @@ for (const [list, zone] of [["lights", "garden"], ["redLights", "veg"]] as const
   });
 }
 
+test("a save that maps a device and renames its zone to the device's area is asked about under the zone's stored name, and still flagged", async ({ page }) => {
+  await page.goto(PAGE);
+  const frame = await panelFrame(page);
+  const s = await stored(page);
+  const zones = s.zones.map((z) => (z.id === "garden" ? { ...z, name: "Reservoir" } : z));
+  const p = save(frame, s, { zones, devices: [...s.devices, pump("garden")] });
+  await expect.poll(() => hostDialogOpen(page)).toBe(true);
+  const text = await hostDialogText(page);
+  expect(text).toContain("for the Garden zone.");
+  expect(text).toContain("In the Reservoir area in Home Assistant, not in the Garden area.");
+  await page.keyboard.press("Escape");
+  expect((await p).ok).toBe(false);
+  expect(await stored(page)).toEqual(s);
+});
+
+test("a zone new in the save goes by the name the save gives it, as one short line", async ({ page }) => {
+  await page.goto(PAGE);
+  const frame = await panelFrame(page);
+  const s = await stored(page);
+  for (const [name, shown] of [["Flower tent", "Flower tent"], ["Flower\u202e\n tent", "Flower tent"], ["x".repeat(400), "x".repeat(100)]]) {
+    const p = save(frame, s, { zones: [...s.zones, { id: "tent", name, sensors: [] }], devices: [...s.devices, pump("tent")] });
+    await expect.poll(() => hostDialogOpen(page)).toBe(true);
+    expect(await hostDialogText(page)).toContain(`Asked for by the panel, for the ${shown} zone. Allow`);
+    await page.keyboard.press("Escape");
+    expect((await p).ok).toBe(false);
+  }
+});
+
+test("a zone and an area of the same name aren't flagged when both hold a character the dialog leaves out", async ({ page }) => {
+  await page.goto(PAGE);
+  const frame = await panelFrame(page);
+  const s = await stored(page), name = "\u200fReservoir";
+  await page.evaluate(`fakeHA.registry.areas.reservoir.name = ${JSON.stringify(name)}; fakeHA.publish()`);
+  const p = save(frame, s, { zones: [...s.zones, { id: "tent", name, sensors: [] }], devices: [...s.devices, pump("tent")] });
+  await expect.poll(() => hostDialogOpen(page)).toBe(true);
+  const text = await hostDialogText(page);
+  expect(text).toContain("for the Reservoir zone.");
+  expect(text).toContain("Reservoir Pump. tuya_local, Reservoir.");
+  expect(await hostDialogText(page, "STRONG")).toBe("");
+  await page.keyboard.press("Escape");
+  expect((await p).ok).toBe(false);
+});
+
 test("a click on Allow in the dialog's first second does nothing, and the save keeps waiting", async ({ page }) => {
   await page.goto(PAGE);
   const frame = await panelFrame(page);
