@@ -34,6 +34,8 @@
   const automationLinks = (z) => (Array.isArray(z.automations) ? z.automations : []).filter((a) => a && typeof a.entity === "string" && AUTOMATION.test(a.entity));
   /* The groups an automation can be linked in, by the names the panel shows them under. */
   const GROUPS = new Map([["alert_day", "Day alerts"], ["alert_night", "Night alerts"], ["alert_device", "Device alerts"], ["failsafe", "Failsafes"], ["control", "Control"]]);
+  /* A name that says an automation is a failsafe, looked for in its entity id and in Home Assistant's name for it. */
+  const FAILSAFE_NAME = /fail[ _-]?safe/i;
   const UNLINKED = "That zone doesn't link that automation.";
   /* The room's own settings: the one helper every alert's repeat rate comes from. */
   const roomHelper = (config) => { const e = config && config.room && config.room.alertRepeat; return typeof e === "string" && /^input_number\.[a-z0-9_]{1,200}$/.test(e) ? e : null; };
@@ -516,7 +518,7 @@
         if (!this._hass.states[a.entity]) return `Home Assistant has no ${a.entity}.`;
         const had = out.find((x) => x.entity === a.entity);
         if (had) { had.zones.push(z.id); continue; }
-        out.push({ entity: a.entity, zones: [z.id], automation: true, failsafe: a.group === "failsafe" });
+        out.push({ entity: a.entity, zones: [z.id], automation: true, failsafe: a.group === "failsafe", to: GROUPS.get(a.group) });
       }
       /* A sensor's offset link decides which number a calibration writes, and the setup names the sensor, so the number is
          asked about by its own name and device the first time any sensor links it. It's elsewhere unless every sensor
@@ -582,9 +584,10 @@
       const can = item.offset ? `A leaf temperature offset. ${range}` : item.room ? "Its value can be changed. Every alert's repeat rate comes from it." : item.helper ? "Its value can be changed." : item.automation ? "Can be switched on and off. While it's off, Home Assistant doesn't run it." : domain === "light" && !(a.supported_color_modes || []).some((c) => c !== "onoff") ? CAN.switch : CAN[domain];
       /* Zone names are the user's own and can be a single letter, so each is named as an area or zone, and every line ends in
          a full stop, so a short name never reads as text cut off. */
-      /* Automations rarely have an area, so only a failsafe is flagged, because switching one off stops it protecting hardware. */
+      /* Automations rarely have an area, so only a failsafe is flagged, because switching one off stops it protecting hardware,
+         and one only its name says is a failsafe, because it would go off with no question. */
       const flag = item.offset ? (deviceName ? `On the ${deviceName} device in Home Assistant.` : device ? "On a device with no name in Home Assistant." : "Isn't on a device in Home Assistant.")
-        : item.automation ? (item.failsafe ? "Linked as a failsafe. Once allowed, the panel can switch it off." : "") : item.helper ? "" : !area ? "Has no area in Home Assistant." : names.some((n) => n.toLowerCase() === area.toLowerCase()) ? "" : `In the ${area} area in Home Assistant, not in the ${zones.join(" or ")} area${zones.length > 1 ? "s" : ""}.`;
+        : item.automation ? (item.failsafe ? "Linked as a failsafe. Once allowed, the panel can switch it off." : FAILSAFE_NAME.test(`${item.entity} ${a.friendly_name}`) ? "Its name says it's a failsafe, but it isn't going under Failsafes. It could then be switched off without a question." : "") : item.helper ? "" : !area ? "Has no area in Home Assistant." : names.some((n) => n.toLowerCase() === area.toLowerCase()) ? "" : `In the ${area} area in Home Assistant, not in the ${zones.join(" or ")} area${zones.length > 1 ? "s" : ""}.`;
       const facts = [reg.platform, area].filter(Boolean).map(String).join(", ");
       return { name: String(a.friendly_name || item.entity), facts: facts ? `${facts}.` : "", can, flag, plain: !!item.offset && !item.elsewhere, zones };
     }
@@ -592,7 +595,7 @@
     confirm(items, config) {
       const rows = items.map((it) => ({ it, ...this.describe(it, config) }));
       const zones = [...new Set(rows.flatMap((r) => r.zones))];
-      const item = (r) => entry(r.it.entity, make("span", r.facts ? `${r.name}. ${r.facts}` : `${r.name}.`), make("span", r.can), ...(r.flag ? [make(r.plain ? "span" : "strong", r.flag)] : []));
+      const item = (r) => entry(r.it.entity, make("span", r.facts ? `${r.name}. ${r.facts}` : `${r.name}.`), ...(r.it.to ? [make("span", `Goes under ${r.it.to}.`)] : []), make("span", r.can), ...(r.flag ? [make(r.plain ? "span" : "strong", r.flag)] : []));
       /* Devices move hardware, an automation switched off stops doing its job, and an offset is written to whatever
          number it names, so all three are always listed. Helpers fold away under a count. */
       const devices = rows.filter((r) => !r.it.helper && !r.it.automation && !r.it.offset), autos = rows.filter((r) => r.it.automation), offsets = rows.filter((r) => r.it.offset), helpers = rows.filter((r) => r.it.helper), list = make("ul");

@@ -1367,9 +1367,14 @@ check("Link: and Nursery's Alerts chip counts it", same((await autoChipsNow()).c
 await ev(`ui.autos=null;renderModal()`);
 const sneakyAuto = evp(`saveConfig(()=>{zoneById("nursery").automations.push({id:"a99",entity:"automation.porch_light_on",group:"failsafe"})}).then(r=>r.ok)`);
 await sleep(300); dlg = await hostDialog();
-check("Link: the dialog names the real automation, and flags a failsafe as one", dlg.text.includes("Porch Light On") && dlg.text.includes("Linked as a failsafe. Once allowed, the panel can switch it off."), dlg.text);
+check("Link: the dialog names the real automation, and flags a failsafe as one", dlg.text.includes("Porch Light On.") && dlg.text.includes("Goes under Failsafes. Can be") && dlg.text.includes("Linked as a failsafe. Once allowed, the panel can switch it off."), dlg.text);
 await key("Escape", 27); await sleep(150);
 check("Link: Escape is a no", (await sneakyAuto) === false && !(await diskZone("nursery")).automations.some((a) => a.entity === "automation.porch_light_on"));
+await onHA(`fakeHA.setState("automation.failsafe_tank","on",{friendly_name:"Failsafe Tank"})`);
+const misplaced = evp(`saveConfig(()=>{zoneById("nursery").automations.push({id:"a99",entity:"automation.failsafe_tank",group:"control"},{id:"a98",entity:"automation.porch_light_on",group:"control"})}).then(r=>r.ok)`);
+await sleep(300); dlg = await hostDialog();
+check("Link: the dialog says which group each goes under, and flags only the one named a failsafe that isn't going under Failsafes", dlg.text.split("Goes under Control. Can be switched on and off.").length === 3 && same(dlg.strong, ["Its name says it's a failsafe, but it isn't going under Failsafes. It could then be switched off without a question."]), dlg.text);
+await key("Escape", 27); await sleep(150); await misplaced;
 const takeOut = () => evp(`saveConfig(()=>{zoneById("garden").automations.find(a=>a.entity==="automation.failsafe_garden_lights_recovery").group="control"}).then(r=>r.ok)`);
 const groupNow = async () => (await diskZone("garden")).automations.find((a) => a.entity === "automation.failsafe_garden_lights_recovery").group;
 let taken = takeOut(); await sleep(300); dlg = await hostDialog();

@@ -58,9 +58,10 @@ control, failsafes, irrigation and power from the panel is for later milestones.
 - **The host asks before the panel can control anything new,** in a dialog it draws itself, outside the
   frame, from Home Assistant's own records. A save that maps a new device to a zone, links a helper,
   links an automation or links a number as a sensor's leaf temperature offset lists each one with its
-  name, integration, area and what the panel will be able to do with it, and an offset with the device
-  it's on. It flags a device with no area or in an area not named like its zone, an automation linked as
-  a failsafe, and an offset that isn't on the same device as its sensor's readings, which the backend
+  name, integration, area and what the panel will be able to do with it, an automation with the group it
+  goes under, and an offset with the device it's on. It flags a device with no area or in an area not
+  named like its zone, an automation linked as a failsafe, one named a failsafe that's going under
+  another group, and an offset that isn't on the same device as its sensor's readings, which the backend
   then refuses. Allow stays disabled for a second after the dialog appears or comes back into view, so a
   tap meant for something else can't land on it, and Cancel saves nothing.
 - **The host asks before a failsafe is switched off,** and before a save takes one out of Failsafes,

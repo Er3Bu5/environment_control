@@ -195,6 +195,7 @@ test.describe("the automation switch", () => {
     const text = await hostDialogText(page);
     expect(text).toContain("automation.porch_light_on");
     expect(text).toContain("Porch Light On.");
+    expect(text).toContain("Goes under Failsafes.");
     expect(text).toContain("Can be switched on and off. While it's off, Home Assistant doesn't run it.");
     expect(text).toContain("Linked as a failsafe. Once allowed, the panel can switch it off.");
     expect(text).toContain("For the Nursery zone.");
@@ -204,6 +205,31 @@ test.describe("the automation switch", () => {
     expect((await stored(page)).revision).toBe(before.revision);
     expect((await automation(frame, { zone: "nursery", link: "a99", on: false })).error).toContain("doesn't link that automation");
     expect(await serviceCalls(page)).toBe(0);
+  });
+
+  test("the dialog says which group a new link goes under, and flags one named a failsafe that isn't going under Failsafes", async ({ page }) => {
+    await page.goto(PAGE);
+    const frame = await panelFrame(page);
+    const before = await stored(page);
+    const linked = "Linked as a failsafe. Once allowed, the panel can switch it off.";
+    const named = "Its name says it's a failsafe, but it isn't going under Failsafes. It could then be switched off without a question.";
+    const cases: [string, string, string, string, string][] = [
+      ["automation.tank_watch", "Tank Watch", "control", "Control", ""],
+      ["automation.failsafe_tank", "Tank Watch", "alert_day", "Day alerts", named],
+      ["automation.fail_safe_tank", "Tank Watch", "alert_night", "Night alerts", named],
+      ["automation.tank_watch", "Fail-Safe Tank", "alert_device", "Device alerts", named],
+      ["automation.tank_watch", "Tank fail safe", "control", "Control", named],
+      ["automation.failsafe_tank", "Failsafe Tank", "failsafe", "Failsafes", linked],
+    ];
+    for (const [entity, name, group, goes, flag] of cases) {
+      await page.evaluate(`fakeHA.setState(${JSON.stringify(entity)}, "on", { friendly_name: ${JSON.stringify(name)} })`);
+      const zones = before.zones.map((z) => (z.id === "nursery" ? { ...z, automations: [...(z.automations ?? []), { id: "a99", entity, group }] } : z));
+      const answer = save(frame, { zones, devices: before.devices }, before.revision);
+      expect(await asked(page)).toContain(`${name}. Goes under ${goes}. Can be switched on and off.`);
+      expect(await hostDialogText(page, "STRONG")).toBe(flag);
+      await page.keyboard.press("Escape");
+      expect((await answer).ok).toBe(false);
+    }
   });
 
   test("once you allow it, the link is stored and the automation can be switched", async ({ page }) => {
