@@ -10,6 +10,7 @@ import {
   mapIssues,
   nameIt,
   openMap,
+  optionLabel,
   removeVirtual,
   seedSlots,
   sensorCandidates,
@@ -90,6 +91,13 @@ describe("candidates", () => {
     const left = sensorCandidates(catalog)[0];
     expect(left.slots.light[0].reading).toBe(`${new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 }).format(14849.5224609375)} lx`);
     expect(left.slots.temperature[0].reading).toBe(`${new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(24.1)} °C`);
+  });
+
+  it("offers a sensor as its name and reading, and one with nothing to show as its name and the colon", () => {
+    const board = (state: string | null) => ({ ...catalog.devices[0], entities: [ent("sensor.left_temp", { name: "Left temp", device_class: "temperature", unit: "°C", state: "24" }), ent("sensor.left_ip", { name: "IP address", state })] });
+    const labels = (state: string | null) => sensorCandidates({ ...catalog, devices: [board(state)] })[0].all.map(optionLabel);
+    expect(labels(null)).toEqual(["Left temp: 24 °C", "IP address:"]);
+    expect(labels("unavailable")).toEqual(["Left temp: 24 °C", "IP address: unavailable"]);
   });
 
   it("lists every switch, light, fan and humidifier, filling the role only where HA says what it is", () => {

@@ -1948,6 +1948,7 @@ check("Map: one left counted hides it", (await ev(`document.querySelectorAll(".c
 await mChange('[data-mavg="g-under"]', false);
 await ev(`document.querySelector('[data-msensor="x-pulse"]').click()`); await sleep(40);
 check("Map: any other sensor on the device can be put to a reading, on request", (await ev(`document.querySelector('[data-mmore="x-pulse:humidity"]').textContent.trim()`)) === "From this device: 3 more sensors ›", await ev(`document.querySelector('[data-mmore="x-pulse:humidity"]').textContent.trim()`));
+check("Map: a sensor is offered as its name, a colon and its reading", /^sensor\.air_monitor_air_temp: [0-9.]+ °C$/.test(await ev(`document.querySelector('[data-mmetric="x-pulse:temperature"]').closest("label").textContent.trim()`)), await ev(`document.querySelector('[data-mmetric="x-pulse:temperature"]').closest("label").textContent.trim()`));
 for (const k of ["temperature", "humidity", "vpd", "light"]) await mChange(`[data-mmetric="x-pulse:${k}"]`, "none");
 check("Map: a sensor with every reading Not used stops Next", (await ev(`mapIssues(ui.mapw).some(i=>i.text==="Air monitor: pick at least one reading, or leave this sensor out.") && document.querySelector('[data-mstep="next"]').disabled`)) === true, await ev(`mapIssues(ui.mapw).map(i=>i.text)`));
 await ev(`document.querySelector('[data-msensor="x-pulse"]').click()`); await sleep(40);
