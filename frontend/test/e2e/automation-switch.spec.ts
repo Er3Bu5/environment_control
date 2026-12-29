@@ -219,7 +219,7 @@ test.describe("the automation switch", () => {
     await expect.poll(() => state(page, PORCH)).toBe("off");
   });
 
-  test("changing only a group doesn't ask again", async ({ page }) => {
+  test("changing only the group of one that isn't a failsafe doesn't ask again", async ({ page }) => {
     await page.goto(PAGE);
     const frame = await panelFrame(page);
     const before = await stored(page);
@@ -227,6 +227,64 @@ test.describe("the automation switch", () => {
     expect((await save(frame, { zones, devices: before.devices }, before.revision)).ok).toBe(true);
     expect(await hostDialogOpen(page)).toBe(false);
     expect((await stored(page)).revision).toBe(before.revision + 1);
+  });
+
+  /* Garden's links in the sample room with some put in another group: a17 to a19 are its failsafes. */
+  const regrouped = (s: Stored, groups: Record<string, string>) => s.zones.map((z) => (z.id === "garden" ? { ...z, automations: (z.automations ?? []).map((a) => (groups[a.id] ? { ...a, group: groups[a.id] } : a)) } : z));
+  const MOVED = "Once moved, it can be switched off without this question.";
+  test("taking a failsafe out of Failsafes asks first, a no leaves it there, and after a yes it switches off on the tap", async ({ page }) => {
+    await page.goto(PAGE);
+    const frame = await panelFrame(page);
+    const before = await stored(page), zones = regrouped(before, { a17: "control" });
+    const kept = save(frame, { zones, devices: before.devices }, before.revision);
+    expect(await asked(page)).toBe(`Take this out of Failsafes? For the Garden zone. ${RECOVERY} ${RECOVERY_NAME}. Moves from Failsafes to Control. ${MOVED} Keep it there Take it out`);
+    await press(page, "allow");
+    expect(await hostDialogOpen(page)).toBe(true);
+    await press(page, "cancel");
+    expect(await kept).toEqual(expect.objectContaining({ ok: false, error: "Not allowed, so nothing was saved." }));
+    expect(await stored(page)).toEqual(before);
+    const moved = save(frame, { zones, devices: before.devices }, before.revision);
+    await allow(page);
+    expect((await moved).ok).toBe(true);
+    expect((await automation(frame, recoveryOff)).ok).toBe(true);
+    expect(await hostDialogOpen(page)).toBe(false);
+    await expect.poll(() => state(page, RECOVERY)).toBe("off");
+  });
+
+  test("several taken out at once are one question, and one put in or unlinked isn't in it", async ({ page }) => {
+    await page.goto(PAGE);
+    const frame = await panelFrame(page);
+    const before = await stored(page);
+    const zones = regrouped(before, { a1: "failsafe", a17: "alert_night", a18: "control" }).map((z) => ({ ...z, automations: (z.automations ?? []).filter((a) => z.id !== "garden" || a.id !== "a19") }));
+    const answer = save(frame, { zones, devices: before.devices }, before.revision);
+    const text = await asked(page);
+    expect(text).toMatch(/^Take these out of Failsafes\? For the Garden zone\. .* Keep them there Take them out$/);
+    expect(text).toContain("Moves from Failsafes to Night alerts.");
+    expect(text).toContain("Moves from Failsafes to Control.");
+    expect(text.split(MOVED)).toHaveLength(3);
+    await page.keyboard.press("Escape");
+    expect((await answer).ok).toBe(false);
+    expect(await stored(page)).toEqual(before);
+  });
+
+  test("a failsafe is taken out only by a yes, whatever id its link is given", async ({ page }) => {
+    await page.goto(PAGE);
+    const frame = await panelFrame(page);
+    const before = await stored(page);
+    const zones = before.zones.map((z) => (z.id === "garden" ? { ...z, automations: (z.automations ?? []).map((a) => (a.id === "a17" ? { id: "a99", entity: a.entity, group: "control" } : a)) } : z));
+    const answer = save(frame, { zones, devices: before.devices }, before.revision);
+    expect(await asked(page)).toContain("Take this out of Failsafes?");
+    await page.keyboard.press("Escape");
+    expect((await answer).ok).toBe(false);
+  });
+
+  test("a group the panel doesn't know is refused without asking", async ({ page }) => {
+    await page.goto(PAGE);
+    const frame = await panelFrame(page);
+    const before = await stored(page);
+    expect((await save(frame, { zones: regrouped(before, { a17: "other" }), devices: before.devices }, before.revision)).error).toBe("That puts an automation in a group this panel doesn't know.");
+    expect(await hostDialogOpen(page)).toBe(false);
+    expect(await stored(page)).toEqual(before);
   });
 
   /* An automation belongs to one zone. The host still asks, as for any automation new to a zone, and the backend's

@@ -8,11 +8,11 @@
 
    It saves Setup to the integration's own storage through the backend, and asks you first, in a dialog it draws itself,
    before a save makes any device controllable, links a helper, links an automation or links a number as a sensor's leaf
-   offset. It asks the same way before a failsafe is switched off. It is the only code that calls a
-   service, and only for its fixed write table: a mapped device on or off, its brightness, mode or target humidity; a
-   sensor's leaf temperature offset; a zone's linked helper, or the room's; a zone's linked automation on or off. Each
-   is checked here against the setup this element fetched itself and
-   HA's own state, never the frame's copy, and the frame never names an entity or a service.
+   offset. It asks the same way before a failsafe is switched off, and before a save takes one out of Failsafes. It is
+   the only code that calls a service, and only for its fixed write table: a mapped device on or off, its brightness,
+   mode or target humidity; a sensor's leaf temperature offset; a zone's linked helper, or the room's; a zone's linked
+   automation on or off. Each is checked here against the setup this element fetched itself and HA's own state, never the
+   frame's copy, and the frame never names an entity or a service.
    Kept small and dependency-free on purpose, because it runs with full trust, and shipped exactly as written. */
 import FRAME_HTML from "./frame.js";
 
@@ -39,6 +39,9 @@ const LINK_ID = /^[a-z0-9_-]{1,64}$/;
 const NUMBER_HELPER = /^input_number\.[a-z0-9_]{1,200}$/;
 /** @param {any} z @returns {{id: string, entity: string, group?: unknown}[]} */
 const automationLinks = (z) => (z && Array.isArray(z.automations) ? z.automations : []).filter((/** @type {any} */ a) => a && typeof a.id === "string" && LINK_ID.test(a.id) && typeof a.entity === "string" && AUTOMATION.test(a.entity));
+/* The groups an automation can be linked in, by the names the panel shows them under. */
+/** @type {Map<unknown, string>} */
+const GROUPS = new Map([["alert_day", "Day alerts"], ["alert_night", "Night alerts"], ["alert_device", "Device alerts"], ["failsafe", "Failsafes"], ["control", "Control"]]);
 const UNLINKED = "That zone doesn't link that automation.";
 /* The room's own setting: the number helper every alert's repeat rate comes from. */
 /** @param {any} config @returns {string | null} */
@@ -205,7 +208,7 @@ const DIALOG_CSS = `dialog{max-width:min(560px,calc(100vw - 32px));max-height:ca
   button.leave{color:#D32F2F;border-color:#D32F2F}dialog.dark button.leave{color:#EF9A9A;border-color:#EF9A9A}button:disabled{opacity:.45;cursor:default}`;
 
 /* Something a save would let the panel move, switch or set, which a person is asked about first. */
-/** @typedef {{entity: string, zones: string[], helper?: boolean, automation?: boolean, failsafe?: boolean, room?: boolean, offset?: boolean, elsewhere?: boolean}} Asked */
+/** @typedef {{entity: string, zones: string[], helper?: boolean, automation?: boolean, failsafe?: boolean, room?: boolean, offset?: boolean, elsewhere?: boolean, to?: string}} Asked */
 
 class EnvironmentControlPanel extends HTMLElement {
   constructor() {
@@ -763,10 +766,10 @@ class EnvironmentControlPanel extends HTMLElement {
     /* A mapping decides what a button moves, so a device becomes controllable only once a person says yes here, outside the frame. */
     const added = this.newlyControlled(config);
     if (typeof added === "string") return refuse(added);
-    if (added.length) {
-      if (this.asking) return refuse(ASKING);
-      if (!(await this.confirm(added, config))) return refuse("Not allowed, so nothing was saved.");
-    }
+    /* Out of its group, a failsafe goes off with no question, so taking one out is asked about here too. */
+    const moved = this.takenOut(config);
+    if ((added.length || moved.length) && this.asking) return refuse(ASKING);
+    if ((added.length && !(await this.confirm(added, config))) || (moved.length && !(await this.confirmOut(moved)))) return refuse("Not allowed, so nothing was saved.");
     try {
       this.config = await this._hass.connection.sendMessagePromise({ type: "environment_control/config/save", revision: m.base, config });
     } catch (err) {
@@ -810,7 +813,7 @@ class EnvironmentControlPanel extends HTMLElement {
   }
   /* Entities this save would make controllable, helpers it would link, automations it would let the panel switch, or
      numbers it would let a calibration write, that aren't now. Removing one, or changing only its role or group, adds
-     nothing. */
+     nothing; a failsafe changing group is asked about apart (`takenOut`). */
   /** @param {any} config @returns {string | Asked[]} */
   newlyControlled(config) {
     if (!Array.isArray(config.devices) || !Array.isArray(config.zones)) return "That isn't a setup this panel can save.";
@@ -830,6 +833,7 @@ class EnvironmentControlPanel extends HTMLElement {
     const switched = new Set((this.config.zones || []).flatMap((/** @type {any} */ z) => automationLinks(z).map((a) => `${z.id} ${a.entity}`)));
     for (const z of config.zones) for (const a of z && typeof z === "object" && Array.isArray(z.automations) ? z.automations : []) {
       if (!a || typeof a.entity !== "string" || !AUTOMATION.test(a.entity)) return "That isn't an automation this panel can switch.";
+      if (!GROUPS.has(a.group)) return "That puts an automation in a group this panel doesn't know.";
       if (switched.has(`${z.id} ${a.entity}`)) continue;
       if (!this._hass.states[a.entity]) return `Home Assistant has no ${a.entity}.`;
       const had = out.find((x) => x.entity === a.entity);
@@ -868,6 +872,19 @@ class EnvironmentControlPanel extends HTMLElement {
     }
     return out;
   }
+  /* Automations the stored setup has as failsafes that this save links in any other group, with the zones each is a
+     failsafe for and the group it goes to. Judged by the automation, not the link, so a new id or another zone changes
+     nothing. One the save unlinks isn't among them: the panel can't switch it any more. */
+  /** @param {any} config @returns {Asked[]} */
+  takenOut(config) {
+    /** @type {Asked[]} */
+    const out = [];
+    for (const z of config.zones) for (const a of automationLinks(z)) {
+      const zones = a.group === "failsafe" || out.some((x) => x.entity === a.entity) ? [] : this.failsafeIn(a.entity);
+      if (zones.length) out.push({ entity: a.entity, zones, automation: true, to: GROUPS.get(a.group) });
+    }
+    return out;
+  }
   /** @param {string} entity @returns {string | null} */
   deviceOf(entity) { return ((this._hass.entities || {})[entity] || {}).device_id || null; }
   /* A zone's name as the dialog says it. A stored zone goes by its stored name, so a save can't word its own question by
@@ -891,7 +908,7 @@ class EnvironmentControlPanel extends HTMLElement {
     /** @type {string[]} */
     const names = item.zones.map((id) => this.zoneShown(id, config)).filter((n) => n !== null);
     const zones = names.map((n) => n.slice(0, 100));
-    const domain = item.entity.split(".")[0], a = st.attributes || {};
+    const domain = item.entity.split(".")[0], a = (st && st.attributes) || {};
     /* An offset is named with the device HA has its number on, so a number on any other device shows for what it is. The
        line stands out only when that isn't the device its sensor's readings are on. */
     const device = item.offset ? (this._hass.devices || {})[reg.device_id] : null, deviceName = device && (device.name_by_user || device.name);
@@ -937,6 +954,13 @@ class EnvironmentControlPanel extends HTMLElement {
     const { name, zones } = this.describe({ entity, zones: this.failsafeIn(entity), automation: true }, this.config), list = make("ul");
     list.append(entry(entity, make("span", `${name}.`), make("strong", "It puts hardware back when something goes wrong. While it's off, Home Assistant won't do that.")));
     return this.question({ title: "Switch off this failsafe?", text: forZones(zones, "You can switch it on again at any time."), body: [list], no: "Keep it on", yes: "Switch off", look: "leave" });
+  }
+  /* The question before a save takes failsafes out of their group, after which they switch off with no question. */
+  /** @param {Asked[]} items */
+  confirmOut(items) {
+    const rows = items.map((it) => ({ it, ...this.describe(it, this.config) })), list = make("ul"), one = items.length === 1;
+    list.append(...rows.map((r) => entry(r.it.entity, make("span", `${r.name}.`), make("span", `Moves from Failsafes to ${r.it.to}.`), make("strong", "Once moved, it can be switched off without this question."))));
+    return this.question({ title: `Take ${one ? "this" : "these"} out of Failsafes?`, text: forZones([...new Set(rows.flatMap((r) => r.zones))]), body: [list], no: `Keep ${one ? "it" : "them"} there`, yes: `Take ${one ? "it" : "them"} out`, look: "leave" });
   }
   /* Asks one thing and gives the answer. The yes stays off for ARM_MS after the dialog appears or comes back into view,
      and only a person's own click on it counts. Closed any other way, the answer is a no. One is open at a time, so a

@@ -4,8 +4,8 @@
    Assistant. It talks only to the page it built, over a channel that page alone holds, and removes the frame if that
    page is replaced. It hands the frame the states of
    mapped entities and runs the few actions in the v1 write table (devices, calibration, settings and automation switches), looking every entity up in the config it fetched
-   itself. It asks a person first, in a dialog it draws itself, before a save lets the panel control anything new and
-   before a failsafe is switched off. The frame sends ids, never an entity or a service, and anything not on the allowlist is dropped. The one list
+   itself. It asks a person first, in a dialog it draws itself, before a save lets the panel control anything new,
+   before a failsafe is switched off and before a save takes one out of Failsafes. The frame sends ids, never an entity or a service, and anything not on the allowlist is dropped. The one list
    it hands over beyond mapped entities is HA's number and time helpers, read only, so Setup can offer them to link.
    It also hands over HA's theme colours, each checked to be a plain colour, so the panel can match your theme.
    Kept small and dependency-free on purpose, because it runs with full trust. */
@@ -32,6 +32,8 @@
   const ACTIVITY_CODES = ["unauthorized", "not_found", "invalid_format", "busy", "no_logbook", "timeout"];
   const HISTORY_METRICS = ["temperature", "humidity", "vpd", "light"], HISTORY_HOURS = [6, 24, 72, 168];
   const automationLinks = (z) => (Array.isArray(z.automations) ? z.automations : []).filter((a) => a && typeof a.entity === "string" && AUTOMATION.test(a.entity));
+  /* The groups an automation can be linked in, by the names the panel shows them under. */
+  const GROUPS = new Map([["alert_day", "Day alerts"], ["alert_night", "Night alerts"], ["alert_device", "Device alerts"], ["failsafe", "Failsafes"], ["control", "Control"]]);
   const UNLINKED = "That zone doesn't link that automation.";
   /* The room's own settings: the one helper every alert's repeat rate comes from. */
   const roomHelper = (config) => { const e = config && config.room && config.room.alertRepeat; return typeof e === "string" && /^input_number\.[a-z0-9_]{1,200}$/.test(e) ? e : null; };
@@ -477,10 +479,10 @@
       /* A mapping decides what a button moves, so a device becomes controllable only once a person says yes here, outside the frame. */
       const added = this.newlyControlled(config);
       if (typeof added === "string") return refuse(added);
-      if (added.length) {
-        if (this.asking) return refuse(ASKING);
-        if (!(await this.confirm(added, config))) return refuse("Not allowed, so nothing was saved.");
-      }
+      /* Out of its group, a failsafe goes off with no question, so taking one out is asked about here too. */
+      const moved = this.takenOut(config);
+      if ((added.length || moved.length) && this.asking) return refuse(ASKING);
+      if ((added.length && !(await this.confirm(added, config))) || (moved.length && !(await this.confirmOut(moved)))) return refuse("Not allowed, so nothing was saved.");
       try {
         this.config = await this._hass.connection.sendMessagePromise({ type: "environment_control/config/save", revision: m.base, config });
       } catch (err) {
@@ -490,7 +492,8 @@
       this.forward();
     }
 
-    /* Entities this save would make controllable that aren't now. Removing one, or changing only its role, adds nothing. */
+    /* Entities this save would make controllable that aren't now. Removing one, or changing only its role or group,
+       adds nothing; a failsafe changing group is asked about apart (`takenOut`). */
     newlyControlled(config) {
       if (!Array.isArray(config.devices) || !Array.isArray(config.zones)) return "That isn't a setup this panel can save.";
       /* Only a stored device spares an entity the question. A zone's lights are read, never switched, so one a zone already
@@ -507,6 +510,7 @@
       const switched = new Set(this.config.zones.flatMap((z) => automationLinks(z).map((a) => `${z.id} ${a.entity}`)));
       for (const z of config.zones) for (const a of z && typeof z === "object" && Array.isArray(z.automations) ? z.automations : []) {
         if (!a || typeof a.entity !== "string") return "That isn't an automation this panel can switch.";
+        if (!GROUPS.has(a.group)) return "That puts an automation in a group this panel doesn't know.";
         if (switched.has(`${z.id} ${a.entity}`)) continue;
         if (!AUTOMATION.test(a.entity)) return "That isn't an automation this panel can switch.";
         if (!this._hass.states[a.entity]) return `Home Assistant has no ${a.entity}.`;
@@ -544,6 +548,17 @@
       }
       return out;
     }
+    /* Automations the stored setup has as failsafes that this save links in any other group, with the zones each is a
+       failsafe for and the group it goes to. Judged by the automation, not the link, so a new id or another zone changes
+       nothing. One the save unlinks isn't among them: the panel can't switch it any more. */
+    takenOut(config) {
+      const out = [];
+      for (const z of config.zones) for (const a of automationLinks(z)) {
+        const zones = a.group === "failsafe" || out.some((x) => x.entity === a.entity) ? [] : this.failsafeIn(a.entity);
+        if (zones.length) out.push({ entity: a.entity, zones, automation: true, to: GROUPS.get(a.group) });
+      }
+      return out;
+    }
     deviceOf(entity) { return ((this._hass.entities || {})[entity] || {}).device_id || null; }
     /* A zone's name as the dialog says it. A stored zone goes by its stored name, so a save can't word its own question
        by renaming the zone with it. A zone new in the save has only the name the save gives it. Either is held to one line
@@ -559,7 +574,7 @@
       const area = reg.area_id && areas[reg.area_id] ? shownName(areas[reg.area_id].name) : null;
       /* A zone is matched to the area by its whole name, and said by the first 100 characters of it. */
       const names = item.zones.map((id) => this.zoneShown(id, config)).filter((n) => n !== null), zones = names.map((n) => n.slice(0, 100));
-      const domain = item.entity.split(".")[0], a = st.attributes || {};
+      const domain = item.entity.split(".")[0], a = (st && st.attributes) || {};
       /* An offset is named with the device HA has its number on, so a number on any other device shows for what it is. The
          line stands out only when that isn't the device its sensor's readings are on. */
       const device = item.offset ? (this._hass.devices || {})[reg.device_id] : null, deviceName = device && (device.name_by_user || device.name);
@@ -599,6 +614,12 @@
       const { name, zones } = this.describe({ entity, zones: this.failsafeIn(entity), automation: true }, this.config), list = make("ul");
       list.append(entry(entity, make("span", `${name}.`), make("strong", "It puts hardware back when something goes wrong. While it's off, Home Assistant won't do that.")));
       return this.question({ title: "Switch off this failsafe?", text: forZones(zones, "You can switch it on again at any time."), body: [list], no: "Keep it on", yes: "Switch off", look: "leave" });
+    }
+    /* The question before a save takes failsafes out of their group, after which they switch off with no question. */
+    confirmOut(items) {
+      const rows = items.map((it) => ({ it, ...this.describe(it, this.config) })), list = make("ul"), one = items.length === 1;
+      list.append(...rows.map((r) => entry(r.it.entity, make("span", `${r.name}.`), make("span", `Moves from Failsafes to ${r.it.to}.`), make("strong", "Once moved, it can be switched off without this question."))));
+      return this.question({ title: `Take ${one ? "this" : "these"} out of Failsafes?`, text: forZones([...new Set(rows.flatMap((r) => r.zones))]), body: [list], no: `Keep ${one ? "it" : "them"} there`, yes: `Take ${one ? "it" : "them"} out`, look: "leave" });
     }
     /* Asks one thing and gives the answer. The yes stays off for ARM_MS after the dialog appears or comes back into view,
        and only a person's own click on it counts. Closed any other way, the answer is a no. One is open at a time, so a
