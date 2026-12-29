@@ -154,7 +154,7 @@
     mapped() {
       const out = new Set();
       for (const d of this.config.devices) if (d.entity && d.zones.length) out.add(d.entity);
-      for (const z of this.config.zones) for (const x of z.sensors || []) if (x && typeof x.leafEntity === "string" && !x.leafUnused) out.add(x.leafEntity);
+      for (const z of this.config.zones) for (const x of z.sensors || []) if (x && typeof x.leafEntity === "string" && /^number\.[a-z0-9_]{1,200}$/.test(x.leafEntity) && !x.leafUnused) out.add(x.leafEntity);
       for (const z of this.config.zones) for (const e of helperLinks(z)) out.add(e);
       for (const z of this.config.zones) for (const a of automationLinks(z)) out.add(a.entity);
       if (roomHelper(this.config)) out.add(roomHelper(this.config));

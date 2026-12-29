@@ -4,7 +4,7 @@
    Assistant. It talks only to the page it built, over a channel that page alone holds, and removes the frame if that
    page is replaced. It hands the frame the stored setup, the states of mapped entities with allowlisted attributes, HA's
    theme colours, each checked to be a plain colour, and, when Setup asks, the backend's catalog of what HA has, which
-   carries no identifiers, addresses or serials. Anything the frame sends that isn't on the allowlist is dropped.
+   carries no hardware identifiers, addresses or serials. Anything the frame sends that isn't on the allowlist is dropped.
 
    It saves Setup to the integration's own storage through the backend, and asks you first, in a dialog it draws itself,
    before a save makes any device controllable, links a helper, links an automation or links a number as a sensor's leaf
@@ -395,7 +395,7 @@ class EnvironmentControlPanel extends HTMLElement {
   mapped() {
     const out = new Set();
     for (const d of this.config.devices || []) if (d && typeof d.entity === "string" && Array.isArray(d.zones) && d.zones.length) out.add(d.entity);
-    for (const z of this.config.zones || []) for (const x of z.sensors || []) if (x && typeof x.leafEntity === "string" && !x.leafUnused) out.add(x.leafEntity);
+    for (const z of this.config.zones || []) for (const x of z.sensors || []) if (x && typeof x.leafEntity === "string" && NUMBER.test(x.leafEntity) && !x.leafUnused) out.add(x.leafEntity);
     for (const e of this.readings()) out.add(e);
     for (const z of this.config.zones || []) for (const e of [...((z && z.lights) || []), ...((z && z.redLights) || [])]) if (typeof e === "string" && ON_OFF.test(e)) out.add(e);
     for (const z of this.config.zones || []) for (const e of helperLinks(z)) out.add(e);
