@@ -42,7 +42,12 @@ hardware or reach the network.
   environment, which has no reviewer, when something that ships has changed since the newest release. Both
   environments accept `main` only, `publish.yml` refuses anything but a beta version outside `release`, and
   `scripts/check_workflows.py` holds all of that in place. The scheduled run leaves a merge alone until `main` has been
-  quiet for five minutes. Validate runs on every pull request, into `dev` or `main`, not on merges: its last job
-  records the git tree it passed on, and Beta and Release build only a commit whose tree passed. For `main` that
-  record comes from the `dev` to `main` pull request (Beta runs Validate itself when `main` moved after that pull
-  request's last run).
+  quiet for five minutes. Validate runs on every pull request, into `dev`, `main` or a `patch/` branch, not on
+  merges: its last job records the git tree it passed on, and Beta and Release build only a commit whose tree
+  passed. For `main` that record comes from the `dev` to `main` pull request (Beta runs Validate itself when `main`
+  moved after that pull request's last run).
+- **A fix to the stable release** goes out as the next patch from a short-lived `patch/<version>` branch made from
+  the stable release's tag, and the same fix goes to `dev` as usual: the README's "Fixing a released version" has the
+  steps. Release still runs from `main`, with patch ticked, and `scripts/release_branch.py` checks the branch before it
+  is built. A `patch/` branch is published, like `main`, so it is the owner's: an agent may open the fix's pull request
+  into it when asked, and never merges anything into it.
