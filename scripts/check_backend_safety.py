@@ -22,7 +22,7 @@ from pathlib import Path
 ALLOWED_IMPORTS = {
     "__future__": {"annotations"},
     # Not its streams, subprocesses or event loop.
-    "asyncio": {"CancelledError", "Lock", "Task", "wait"},
+    "asyncio": {"CancelledError", "Lock", "Semaphore", "Task", "wait"},
     "bisect": {"bisect_right"},
     "collections": {"Counter"},
     "collections.abc": {"Callable", "Iterable", "Sequence"},

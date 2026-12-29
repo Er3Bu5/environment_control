@@ -213,7 +213,7 @@ test.describe("overview layout", () => {
     await app(frame).getByRole("button", { name: "Device identification", exact: true }).click();
     await row("Environment board").getByRole("button").first().click();
     await row("Two probe board").getByRole("button").first().click();
-    await row("Two probe board").getByLabel(/^Top temp,/).check();
+    await row("Two probe board").getByLabel(/^Top temp:/).check();
     for (let i = 0; i < 3; i++) await app(frame).getByRole("button", { name: /^(Next|Review and apply|Finish)$/ }).click();
     await dialog.getByRole("button", { name: /^Apply \d+ changes$/ }).click();
     await goTo(frame, "Overview");

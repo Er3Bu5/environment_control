@@ -60,9 +60,10 @@ export interface ControlCandidate {
   detected: Role | "";
 }
 
-/* A reading as a person would say it: rounded to what the size of the number deserves. */
+/* A reading as a person would say it: rounded to what the size of the number deserves. Empty where the catalog has none,
+   as for a sensor that reports text, which it leaves out. */
 function reading(e: CatalogEntity): string {
-  if (e.state === null || e.state === "unknown" || e.state === "unavailable") return e.state ?? "no reading";
+  if (e.state === null || e.state === "unknown" || e.state === "unavailable") return e.state ?? "";
   const x = Number(e.state);
   const value = Number.isFinite(x) && e.state.trim() !== ""
     ? new Intl.NumberFormat(undefined, { maximumFractionDigits: Math.abs(x) >= 100 ? 0 : Math.abs(x) >= 10 ? 1 : 2 }).format(x)
@@ -70,6 +71,8 @@ function reading(e: CatalogEntity): string {
   return e.unit ? `${value} ${e.unit}` : value;
 }
 const option = (e: CatalogEntity): Option => ({ entity: e.entity_id, name: e.name, reading: reading(e) });
+/* A sensor as a choice for a reading. One with nothing to show keeps the colon, so it still reads as one of them. */
+export const optionLabel = (o: Option): string => (o.reading ? `${o.name}: ${o.reading}` : `${o.name}:`);
 
 /* Which reading HA's device class and unit suggest an entity for. A suggestion only: any sensor can be picked for any. */
 function slotOf(e: CatalogEntity): Slot | null {

@@ -63,7 +63,7 @@ import {
   type SensorClass,
   classSlots,
   METHODS,
-  type Option,
+  optionLabel,
   type Method,
   ROLES,
   type Role,
@@ -3738,13 +3738,12 @@ export class EcApp extends LitElement {
      so any of them can be put to any reading. A pick from that list stays in view once it closes. */
   private slotChoice(m: MapDraft, s: SensorCandidate, k: Slot) {
     const cur = m.sensors[s.id][k], key = `${s.id}:${k}`, open = this.moreOpen.has(key);
-    const label = (o: Option) => `${o.name}, ${o.reading}`;
     const shown = [...s.slots[k]];
     const picked = s.all.find((o) => o.entity === cur);
     if (picked && !shown.some((o) => o.entity === cur)) shown.push(picked);
     const more = s.all.filter((o) => !shown.some((x) => x.entity === o.entity));
-    const options = [...shown.map((o) => ({ value: o.entity, label: label(o) })), { value: "none", label: "Not used" }];
-    if (open) options.push(...more.map((o) => ({ value: o.entity, label: label(o) })));
+    const options = [...shown.map((o) => ({ value: o.entity, label: optionLabel(o) })), { value: "none", label: "Not used" }];
+    if (open) options.push(...more.map((o) => ({ value: o.entity, label: optionLabel(o) })));
     return html`${this.chips(`${SLOT_NAME[k]}${cur === "" ? ", pick one" : ""}`, `${s.id}-${k}`, options, cur, (v) => {
         this.setMap((d) => (d.sensors[s.id][k] = v));
         this.toggleMore(key, false);
