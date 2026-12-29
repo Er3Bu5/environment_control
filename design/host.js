@@ -91,6 +91,11 @@
          page that replaced it has none of the built page's policy, so the first load is the only one this element serves. */
       this.loads = 0;
       this.onLoad = () => { if (++this.loads > 1) this.stop(); };
+      /* Nothing tells this page when another window saves, and what may be switched or written goes by the setup held
+         here. So what's stored is read again when the page comes back into view, and once a minute while it's in view,
+         for a screen that was left on. */
+      this.onSeen = () => { if (this.ready && !document.hidden) this.reload(true); };
+      this.seenTimer = undefined;
       this.onMessage = this.onMessage.bind(this);
       this.onPort = this.onPort.bind(this);
       /* A real HA can take many seconds over a day of logbook, but past this the frame offers a retry rather than spin on. */
@@ -127,6 +132,8 @@
       window.removeEventListener("click", this.onClick, true);
       this.draftOpen = false;
       if (this.onReady) this._hass.connection.removeEventListener("ready", this.onReady);
+      document.removeEventListener("visibilitychange", this.onSeen);
+      clearInterval(this.seenTimer);
     }
 
     async start() {
@@ -152,6 +159,8 @@
       window.addEventListener("click", this.onClick, true);
       this.shadow.append(style, this.frame);
       this.frame.addEventListener("load", this.onLoad);
+      document.addEventListener("visibilitychange", this.onSeen);
+      this.seenTimer = setInterval(this.onSeen, 60000);
     }
 
     mapped() {
@@ -234,10 +243,14 @@
       this.shadow.append(make("style", ":host{display:block;padding:24px 16px;font:15px/1.45 Roboto,system-ui,sans-serif}p{margin:0 0 12px}button{font:inherit;font-size:14px;min-height:40px;padding:0 16px;border-radius:20px;border:1px solid rgba(128,128,128,.5);background:none;color:inherit;cursor:pointer}"), note, reload);
     }
     stored() { return { revision: this.config.revision, zones: this.config.zones, devices: this.config.devices, room: this.config.room || {} }; }
-    async reload() {
+    /* With moved, only a setup saved since is taken on; without it, whatever is stored is. */
+    async reload(moved) {
       if (this.stopped) return;
       if (!this.frame) { this.start(); return; }
-      try { this.config = await this._hass.connection.sendMessagePromise({ type: "environment_control/config" }); } catch { return; }
+      let now;
+      try { now = await this._hass.connection.sendMessagePromise({ type: "environment_control/config" }); } catch { return; }
+      if (moved && now.revision === this.config.revision) return;
+      this.config = now;
       if (this.ready) { this.post({ type: "config", ...this.stored() }); this.forward(); }
     }
     forward() {

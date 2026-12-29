@@ -567,6 +567,8 @@ export class EcApp extends LitElement {
   private port: MessagePort | null = null;
   private unsent: Record<string, unknown>[] = [];
   private draftHeld = false;
+  /* The newer setup that came while a page was open for editing, offered again on each update until it's taken. */
+  private newer: unknown = null;
   private modalOpener: Element | null = null;
   private autosOpener: Element | null = null;
   private toastTimer: ReturnType<typeof setTimeout> | undefined;
@@ -698,7 +700,14 @@ export class EcApp extends LitElement {
   private onHost = (data: unknown): void => {
     const m = readHostMessage(data);
     if (!m) return;
-    if (m.type === "init" || m.type === "config") this.stored = { revision: m.revision, zones: familyOrder(m.zones), devices: m.devices, ...(m.room ? { room: m.room } : {}) };
+    if (m.type === "config" && m.revision !== this.stored?.revision && this.waits(m.zones)) {
+      this.newer = data;
+      return;
+    }
+    if (m.type === "init" || m.type === "config") {
+      this.newer = null;
+      this.stored = { revision: m.revision, zones: familyOrder(m.zones), devices: m.devices, ...(m.room ? { room: m.room } : {}) };
+    }
     if (m.type === "init" || m.type === "states") {
       const next: Record<string, HaState> = m.type === "init" ? {} : { ...this.states };
       for (const [e, raw] of Object.entries(m.states)) {
@@ -922,9 +931,21 @@ export class EcApp extends LitElement {
     return 0;
   }
 
+  /* A page being edited, or a question being asked, goes by the setup it opened on. A save is made on the setup held
+     here, so taking on a newer one underneath would let Apply write over what another window saved, where holding it back
+     has the save refused. Link automations and a zone order carry their own changes onto a newer one, so they don't
+     wait, and a zone removed elsewhere takes the page editing it with it. */
+  private waits(zones: unknown[]): boolean {
+    if (this.modal) return !this.linkw;
+    if (this.wiz && !this.wiz.id) return true;
+    const id = this.wiz?.id ?? (this.mapw ?? this.lay ?? this.leafw ?? this.sched)?.zoneId;
+    return !!id && readZones(zones).some((z) => z.id === id);
+  }
+
   /* However the setup changed, from a save here or another window's, Link automations' draft is carried onto it and a
      switch's line goes with its link. */
   protected willUpdate(changed: PropertyValues): void {
+    if (this.newer) this.onHost(this.newer);
     if (!changed.has("stored")) return;
     const d = this.linkw, z = d && this.zoneById(d.zoneId);
     if (d && z) this.linkw = rebaseLinks(d, z.automations);
