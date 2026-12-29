@@ -1,5 +1,8 @@
 """Setting up and removing the integration, and the panel it adds."""
 
+import copy
+
+import pytest
 from homeassistant.components.frontend import DATA_PANELS
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
@@ -41,6 +44,51 @@ async def test_unload_removes_the_panel_and_keeps_storage(hass: HomeAssistant, h
     await hass.async_block_till_done()
     assert PANEL_URL_PATH not in hass.data[DATA_PANELS]
     assert hass_storage[DOMAIN]["data"]["revision"] == 3
+
+
+ZONE, DEVICE = {"id": "tent", "name": "Tent"}, {"id": "fan", "zones": ["tent"]}
+
+
+def _on_disk(data) -> dict:
+    return {"version": 1, "minor_version": 1, "key": DOMAIN, "data": copy.deepcopy(data)}
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        [],
+        "setup",
+        {},
+        {"revision": 3, "zones": [ZONE]},
+        {"revision": 3, "zones": "tent", "devices": []},
+        {"revision": 3, "zones": [ZONE, "tent"], "devices": []},
+        {"revision": 3, "zones": [], "devices": [None]},
+    ],
+    ids=str,
+)
+async def test_a_damaged_setup_is_said_and_never_replaced(hass: HomeAssistant, hass_storage, data) -> None:
+    hass_storage[DOMAIN] = _on_disk(data)
+    entry = MockConfigEntry(domain=DOMAIN, title="Environment Control")
+    entry.add_to_hass(hass)
+    assert not await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert "stored setup is damaged" in entry.reason
+    assert hass_storage[DOMAIN]["data"] == data
+
+
+@pytest.mark.parametrize("revision", [None, "3", True], ids=str)
+async def test_a_setup_without_its_revision_is_kept_and_counts_from_0(
+    hass: HomeAssistant, hass_storage, revision
+) -> None:
+    kept = {"zones": [ZONE], "devices": [DEVICE]}
+    hass_storage[DOMAIN] = _on_disk(kept if revision is None else {**kept, "revision": revision})
+    entry = await _setup(hass)
+    store = entry.runtime_data
+    assert store.data == {**kept, "revision": 0}
+    assert (await store.async_save(0, copy.deepcopy(kept)))["revision"] == 1
+    await hass.async_block_till_done()
+    assert hass_storage[DOMAIN]["data"] == {**kept, "revision": 1}
 
 
 async def test_setup_again_after_unload(hass: HomeAssistant) -> None:
