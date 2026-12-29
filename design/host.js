@@ -72,6 +72,8 @@
     return url.pathname + url.search + url.hash === location.pathname + location.search + location.hash ? null : a;
   };
   const make = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; };
+  /* What a dialog says under its title: the zones it's about, if any, then the rest. The room's own helper is about none. */
+  const forZones = (zones, rest) => [zones.length ? `For the ${zones.join(" and ")} zone${zones.length > 1 ? "s" : ""}.` : "", rest].filter(Boolean).join(" ");
   const DIALOG_CSS = `dialog{max-width:min(560px,calc(100vw - 32px));max-height:calc(100dvh - 32px);box-sizing:border-box;border:0;border-radius:16px;padding:20px;font:15px/1.45 Roboto,system-ui,sans-serif;background:#FFFFFF;color:#212121;box-shadow:0 12px 40px rgba(0,0,0,.35)}
     dialog.dark{background:#1C1C1C;color:#E1E1E1}dialog::backdrop{background:rgba(0,0,0,.55)}
     h2{margin:0 0 6px;font-size:19px;font-weight:500;outline:none}p{margin:0 0 12px;opacity:.8;font-size:14px}
@@ -555,7 +557,7 @@
         dlg.setAttribute("aria-labelledby", "ec-confirm-title");
         const style = make("style", DIALOG_CSS), title = make("h2", "Allow Environment Control to control these?");
         title.id = "ec-confirm-title"; title.tabIndex = -1;
-        const sub = make("p", `Asked for by the panel${zones.length ? `, for the ${zones.join(" and ")} zone${zones.length > 1 ? "s" : ""}` : ""}. Allow only what you meant to add: once allowed, the panel can control it from now on.`);
+        const sub = make("p", forZones(zones, "Allow only what you meant to add: once allowed, the panel can control it from now on."));
         const item = (r) => {
           const li = make("li");
           li.append(make("code", r.it.entity), make("span", r.facts ? `${r.name}. ${r.facts}` : `${r.name}.`), make("span", r.can));

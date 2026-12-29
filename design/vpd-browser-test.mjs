@@ -946,13 +946,13 @@ check("Confirm: removing a device never asks", r2 === true && (await hostDialog(
 const sneaky = evp(`saveConfig(()=>{devices.push({id:"heater-2",name:"Heater 2",type:"Heater",icon:"thermo",ctl:"switch",zones:["garden"],entity:"switch.reservoir_pump"})}).then(r=>r.ok)`);
 await sleep(300); dlg = await hostDialog();
 check("Confirm: the dialog names the real entity, not the name the frame gave it", dlg.open && dlg.text.includes("switch.reservoir_pump") && dlg.text.includes("Reservoir Pump") && !dlg.text.includes("Heater 2"), dlg.text);
-check("Confirm: and flags that it's in another area", dlg.text.includes("In the Reservoir area in Home Assistant, not in the Garden area.") && dlg.text.includes("for the Garden zone."), dlg.text);
+check("Confirm: and flags that it's in another area", dlg.text.includes("In the Reservoir area in Home Assistant, not in the Garden area.") && dlg.text.includes("For the Garden zone."), dlg.text);
 await key("Escape", 27); await sleep(150);
 check("Confirm: Escape is a no", (await sneaky) === false && (await hostDialog()).open === false && (await onHA(`JSON.parse(fakeHA.disk).devices.some(d=>d.entity==="switch.reservoir_pump")`)) === false);
 /* A save that renames the zone to the device's own area can't take the flag away, or word the question by it. */
 const renaming = evp(`saveConfig(()=>{zoneById("garden").name="Reservoir";devices.push({id:"heater-2",name:"Heater 2",type:"Heater",icon:"thermo",ctl:"switch",zones:["garden"],entity:"switch.reservoir_pump"})}).then(r=>r.ok)`);
 await sleep(300); dlg = await hostDialog();
-check("Confirm: a zone renamed in the same save is asked about under its stored name", dlg.open && dlg.text.includes("In the Reservoir area in Home Assistant, not in the Garden area.") && dlg.text.includes("for the Garden zone."), dlg.text);
+check("Confirm: a zone renamed in the same save is asked about under its stored name", dlg.open && dlg.text.includes("In the Reservoir area in Home Assistant, not in the Garden area.") && dlg.text.includes("For the Garden zone."), dlg.text);
 await key("Escape", 27); await sleep(150);
 check("Confirm: and Escape keeps its name too", (await renaming) === false && (await onHA(`JSON.parse(fakeHA.disk).zones.find(z=>z.id==="garden").name`)) === "Garden");
 /* A zone's lights are only read, so one it already follows is no device yet: mapping it as one still asks. */
@@ -1417,7 +1417,7 @@ await tap('#alert-repeat [data-go="setup"]');
 check("Repeat: and its Link it on Setup closes the dialog and goes there", (await ev(`!ui.autos && document.querySelector("#modal").hidden && ui.screen==="setup"`)) === true); await tap("[data-repeatpick]"); await sleep(300);
 check("Setup: the picker offers number helpers, the repeat one first", (await ev(`document.querySelector("[data-repeatlink]").dataset.repeatlink`)) === "input_number.alert_repeat_window");
 await tap('[data-repeatlink="input_number.alert_repeat_window"]'); await sleep(300); dlg = await hostDialog();
-check("Setup: linking it asks in HA's own dialog, saying every alert follows it", dlg.open && dlg.text.includes("Every alert's repeat rate comes from it."), dlg.text);
+check("Setup: linking it asks in HA's own dialog, naming no zone and saying every alert follows it", dlg.open && dlg.lines[0].startsWith("Allow only what you meant to add:") && dlg.text.includes("Every alert's repeat rate comes from it."), dlg.text);
 await sleep(1100); await hostClick("allow"); await sleep(300);
 check("Setup: and once allowed it's linked for the room", (await onHA(`JSON.parse(fakeHA.disk).room.alertRepeat`)) === "input_number.alert_repeat_window");
 await ev(`ui.screen="zone";ui.zone="garden";ui.autos=null;render()`); await sleep(30);
@@ -2145,7 +2145,7 @@ await tap(`[data-lpick="${TENT_ON}"]`);
 check("One zone: and ticking it asks nothing in the panel", (await okAsk()) === null && (await ev(`ui.linkw.pick["${TENT_ON}"]`)) === "control");
 await tap("[data-dreview]"); await tap("[data-rapply]"); await sleep(400);
 dlg = await hostDialog();
-check("One zone: the host asks about it, as for any automation newly linked to a zone", dlg.open && dlg.text.includes(TENT_ON) && dlg.text.includes("for the Nursery zone"), dlg.text);
+check("One zone: the host asks about it, as for any automation newly linked to a zone", dlg.open && dlg.text.includes(TENT_ON) && dlg.text.includes("For the Nursery zone."), dlg.text);
 await sleep(1100); await hostClick("allow"); await sleep(400);
 check("One zone: allowed, it's Nursery's alone", (await diskZone("nursery")).automations.some((a) => a.entity === TENT_ON) && (await diskZone("veg")).automations.every((a) => a.entity !== TENT_ON));
 /* Two people editing: one zone's save can still meet another's link to the same automation, and the review shows why. */

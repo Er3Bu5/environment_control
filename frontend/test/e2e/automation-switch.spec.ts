@@ -114,7 +114,7 @@ test.describe("the automation switch", () => {
     expect(text).toContain("Porch Light On.");
     expect(text).toContain("Can be switched on and off. While it's off, Home Assistant doesn't run it.");
     expect(text).toContain("Linked as a failsafe. Once allowed, the panel can switch it off.");
-    expect(text).toContain("for the Nursery zone");
+    expect(text).toContain("For the Nursery zone.");
     expect(text).toContain("Allow 1 automation");
     await page.keyboard.press("Escape");
     expect(await answer).toEqual(expect.objectContaining({ ok: false, error: "Not allowed, so nothing was saved." }));
@@ -159,7 +159,7 @@ test.describe("the automation switch", () => {
     await expect.poll(() => hostDialogOpen(page)).toBe(true);
     const text = await hostDialogText(page);
     expect(text).toContain(TENT_ON);
-    expect(text).toContain("for the Garden zone");
+    expect(text).toContain("For the Garden zone.");
     await allow(page);
     expect(await answer).toEqual(expect.objectContaining({ ok: false, error: "An automation can only be linked to one zone." }));
     expect(await stored(page)).toEqual(before);
