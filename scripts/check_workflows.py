@@ -61,6 +61,15 @@ def triggers(spec: dict) -> set[str]:
     return {on} if isinstance(on, str) else set(on or [])
 
 
+def may_restore_cache(step: dict) -> bool:
+    """Whether a step restores a cache or may start to: setup-node caches by itself, unless told not to, once a
+    package.json at the root names npm as its package manager."""
+    uses, given = str(step.get("uses")).lower(), step.get("with") or {}
+    if "cache" in given or "actions/cache" in uses:
+        return True
+    return uses.startswith("actions/setup-node@") and given.get("package-manager-cache") is not False
+
+
 def pinned_workflows(workflows: Path) -> list[str]:
     """Problems with what the workflows are, against WORKFLOWS: files, triggers, grants, actions and caches."""
     out = []
@@ -86,11 +95,8 @@ def pinned_workflows(workflows: Path) -> list[str]:
             for uses in [str(step["uses"]) for step in steps if "uses" in step]:
                 if not PINNED_ACTION.match(uses):
                     out.append(f"{name} job '{job_id}' uses {uses}, which isn't an action pinned to a commit")
-            cached = any(
-                "cache" in (step.get("with") or {}) or "actions/cache" in str(step.get("uses")) for step in steps
-            )
-            if name in NO_CACHE and cached:
-                out.append(f"{name} job '{job_id}' restores a cache, which a test job on main can write")
+            if name in NO_CACHE and any(may_restore_cache(step) for step in steps):
+                out.append(f"{name} job '{job_id}' may restore a cache, which a test job on main can write")
     return out
 
 

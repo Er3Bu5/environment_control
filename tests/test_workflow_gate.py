@@ -49,8 +49,12 @@ def grant(name, scope, level):
     return lambda spec: spec["jobs"][name]["permissions"].update({scope: level})
 
 
-def setup_node_cache(spec):
-    next(s for s in spec["jobs"]["build"]["steps"] if "setup-node" in s.get("uses", ""))["with"]["cache"] = "npm"
+def setup_node(key, value):
+    def change(spec):
+        step = next(s for s in spec["jobs"]["build"]["steps"] if "setup-node" in s.get("uses", ""))
+        step["with"] = {k: v for k, v in step["with"].items() if k != key} | ({} if value is None else {key: value})
+
+    return change
 
 
 RELEASE_ON_PUSH = {
@@ -89,7 +93,13 @@ REFUSED = {
     "a local action": edit("validate.yml", first_checkout("./.github/actions/setup")),
     "a docker action": edit("validate.yml", first_checkout("docker://alpine:3")),
     "a negated main-only guard": edit("beta.yml", job("plan", "if", "${{ github.ref != 'refs/heads/main' || true }}")),
-    "the release build restoring an npm cache": edit("publish.yml", setup_node_cache),
+    "the release build restoring an npm cache": edit("publish.yml", setup_node("cache", "npm")),
+    "the release build leaving setup-node to cache by itself": edit(
+        "publish.yml", setup_node("package-manager-cache", None)
+    ),
+    "the release build asking setup-node to cache by itself": edit(
+        "publish.yml", setup_node("package-manager-cache", True)
+    ),
 }
 
 
