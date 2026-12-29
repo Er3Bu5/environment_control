@@ -176,3 +176,17 @@ test("Link automations takes a newer setup at once and keeps its own change", as
   await expect(tick("Critical Garden Temperature High Day")).toHaveAttribute("aria-pressed", "false");
   await expect(tick("Garden Lights On")).toHaveAttribute("aria-pressed", "false");
 });
+
+test("one ticked in Link automations that another window linked is unticked with its notice, without a restart", async ({ page }) => {
+  await page.goto(PAGE);
+  const frame = await panelFrame(page);
+  await goTo(frame, "Setup");
+  await app(frame).getByRole("button", { name: "Set up Garden", exact: true }).click();
+  await app(frame).getByRole("menuitem", { name: "Automations", exact: true }).click();
+  await app(frame).getByRole("searchbox", { name: "Search Home Assistant" }).fill("porch");
+  await app(frame).locator(".pickwrap", { has: frame.locator(".pick-text strong", { hasText: /^Porch Light On$/ }) }).locator(".pickrow").click();
+  await expect(app(frame).locator("#link-taken")).toHaveCount(0);
+  await savedElsewhere(page, (c) => { zone(c, "veg").automations = [...(zone(c, "veg").automations ?? []), { id: "porch", entity: "automation.porch_light_on", group: "control" }]; });
+  await seen(page);
+  await expect(app(frame).locator("#link-taken")).toContainText("Porch Light On was just linked to Zone: Veg, so it's no longer ticked here.");
+});
