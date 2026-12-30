@@ -1,7 +1,8 @@
-/* The UI, inside the host's sandboxed frame. It has its own origin and no network, so all it can do is draw and send the
-   host one of the few messages the host accepts. Screens follow the design mock, rebuilt here: Overview, a tab per zone,
-   Devices and Setup, where zones are added, named, followed through their setup and removed. Editing only ever changes a
-   draft; nothing is saved until it has been reviewed and applied, and leaving with a draft open asks first. */
+/* The UI, inside the host's sandboxed frame. It has its own origin and a policy that lets it fetch and load nothing, so
+   all it can do is draw and send the host, over the channel the host hands it, one of the few messages the host accepts.
+   Screens follow the design mock, rebuilt here: Overview, a tab per zone, Devices and Setup, where zones are added,
+   named, followed through their setup and removed. Editing only ever changes a draft; nothing is saved until it has been
+   reviewed and applied, and leaving with a draft open asks first. */
 import { LitElement, type PropertyValues, html, nothing, svg, type TemplateResult } from "lit";
 import { live } from "lit/directives/live.js";
 import { repeat } from "lit/directives/repeat.js";
@@ -62,7 +63,7 @@ import {
   type SensorClass,
   classSlots,
   METHODS,
-  type Option,
+  optionLabel,
   type Method,
   ROLES,
   type Role,
@@ -264,9 +265,12 @@ import {
   applyLinks,
   autoAnswered,
   autoGiveUp,
+  autoAsk,
+  asksFirst,
   autoRow,
   autoSend,
   autoState,
+  autosLinked,
   autosReported,
   chipViews,
   autoName,
@@ -283,18 +287,20 @@ import {
   linkIssue,
   linkList,
   linkNote,
-  offQuestion,
   openLinks,
+  rebaseLinks,
   removeRow,
   repeatCard,
   repeatChanges,
   repeatHelperOptions,
+  repeatKept,
   repeatNote,
   repeatRefused,
   repeatStuck,
   repeatValue,
   setLinkGroup,
   setLinkName,
+  takenLines,
   otherZoneText,
   toggleLink,
 } from "./automations";
@@ -313,6 +319,8 @@ interface Change {
   label: string;
   before: string;
   after: string;
+  /* Drawn under the label: the automation the change is for, which its name alone may not say. */
+  entity?: string;
 }
 /* Zone details: a new zone has no id until it's saved. fromGuide says where Cancel and Finish go back to. */
 interface Wizard {
@@ -556,8 +564,15 @@ export class EcApp extends LitElement {
   declare private repeatBusy: boolean;
   private dialTimers: Record<string, number> = {};
   private nextReq = 1;
-  private waiting = new Map<number, (r: Result) => void>();
+  private waiting = new Map<number, { answer: (r: Result) => void; sent?: () => void }>();
+  /* The host's channel, handed over with init. Only this page holds it, so it's the only way anything reaches the host
+     once the panel is open: a page that took this one's place in the frame never has it. What's said before it arrives
+     waits for it. */
+  private port: MessagePort | null = null;
+  private unsent: Record<string, unknown>[] = [];
   private draftHeld = false;
+  /* The newer setup that came while a page was open for editing, offered again on each update until it's taken. */
+  private newer: unknown = null;
   private modalOpener: Element | null = null;
   private autosOpener: Element | null = null;
   private toastTimer: ReturnType<typeof setTimeout> | undefined;
@@ -623,7 +638,8 @@ export class EcApp extends LitElement {
     window.addEventListener("resize", this.onResize);
     /* Staleness and "reported ago" move with time even when nothing new arrives. */
     this.clock = setInterval(() => (this.now = Date.now()), 15_000);
-    parent.postMessage({ v: 1, type: "ready" }, "*");
+    /* The one thing said to the host's window: everything after goes over the channel init brings. */
+    if (!this.port) parent.postMessage({ v: 1, type: "ready" }, "*");
   }
 
   disconnectedCallback(): void {
@@ -658,20 +674,44 @@ export class EcApp extends LitElement {
     return this.zones.find((z) => z.id === id);
   }
 
-  /* The frame's only way out. The host answers each request by number. */
-  private ask(type: string, body: Record<string, unknown> = {}): Promise<Result> {
+  /* The frame's only way to the host. */
+  private tell(msg: Record<string, unknown>): void {
+    if (this.port) this.port.postMessage({ v: 1, ...msg });
+    else this.unsent.push(msg);
+  }
+
+  /* The host answers each request by number, and says when an automation's call goes to Home Assistant. */
+  private ask(type: string, body: Record<string, unknown> = {}, sent?: () => void): Promise<Result> {
     const req = this.nextReq++;
     return new Promise((resolve) => {
-      this.waiting.set(req, resolve);
-      parent.postMessage({ v: 1, type, req, ...body }, "*");
+      this.waiting.set(req, { answer: resolve, sent });
+      this.tell({ type, req, ...body });
     });
   }
 
+  /* The window is heard once, for init and the channel it carries; the host says everything after over the channel. */
   private onMessage = (e: MessageEvent): void => {
-    if (e.source !== parent) return;
-    const m = readHostMessage(e.data);
+    if (e.source !== parent || this.port) return;
+    const port = e.ports[0], m = readHostMessage(e.data);
+    if (!port || m?.type !== "init") return;
+    window.removeEventListener("message", this.onMessage);
+    this.port = port;
+    port.onmessage = (p: MessageEvent) => this.onHost(p.data);
+    this.onHost(e.data);
+    for (const msg of this.unsent.splice(0)) this.tell(msg);
+  };
+
+  private onHost = (data: unknown): void => {
+    const m = readHostMessage(data);
     if (!m) return;
-    if (m.type === "init" || m.type === "config") this.stored = { revision: m.revision, zones: familyOrder(m.zones), devices: m.devices, ...(m.room ? { room: m.room } : {}) };
+    if (m.type === "config" && m.revision !== this.stored?.revision && this.waits(m.zones)) {
+      this.newer = data;
+      return;
+    }
+    if (m.type === "init" || m.type === "config") {
+      this.newer = null;
+      this.stored = { revision: m.revision, zones: familyOrder(m.zones), devices: m.devices, ...(m.room ? { room: m.room } : {}) };
+    }
     if (m.type === "init" || m.type === "states") {
       const next: Record<string, HaState> = m.type === "init" ? {} : { ...this.states };
       for (const [e, raw] of Object.entries(m.states)) {
@@ -681,6 +721,8 @@ export class EcApp extends LitElement {
       }
       const helpers = m.type === "init" ? null : limitEntities(this.stored?.zones ?? []);
       const helperMoved = !helpers || Object.keys(m.states).some((e) => helpers.has(e) && numberOf(this.states[e]) !== numberOf(next[e]));
+      const repeat = this.autos ? repeatKept(this.room, this.states, next, this.autos.repeat) : undefined;
+      if (this.autos && repeat !== this.autos.repeat) this.autos = { ...this.autos, repeat };
       [this.states, this.now] = [next, Date.now()];
       if (helperMoved) this.keepLimitsInOrder();
     }
@@ -697,10 +739,11 @@ export class EcApp extends LitElement {
       void this.updateComplete.then(() => this.sayBack());
     }
     if (m.type === "init" && !this.catalog) void this.askCatalog();
+    if (m.type === "sent") this.waiting.get(m.req)?.sent?.();
     if (m.type === "result") {
-      const resolve = this.waiting.get(m.req);
+      const request = this.waiting.get(m.req);
       this.waiting.delete(m.req);
-      resolve?.(m);
+      request?.answer(m);
     }
     /* A zone removed elsewhere takes its tab, its guide and its open details with it. */
     if (this.screen === "zone" && !this.zoneById(this.zoneId)) this.go("overview");
@@ -893,6 +936,39 @@ export class EcApp extends LitElement {
     return 0;
   }
 
+  /* A page being edited, or a question being asked, goes by the setup it opened on. A save is made on the setup held
+     here, so taking on a newer one underneath would let Apply write over what another window saved, where holding it back
+     has the save refused. Link automations and a zone order carry their own changes onto a newer one, so they don't
+     wait, and a zone removed elsewhere takes the page editing it with it. */
+  private waits(zones: unknown[]): boolean {
+    if (this.modal) return !this.linkw;
+    if (this.wiz && !this.wiz.id) return true;
+    const id = this.wiz?.id ?? (this.mapw ?? this.lay ?? this.leafw ?? this.sched)?.zoneId;
+    return !!id && readZones(zones).some((z) => z.id === id);
+  }
+
+  /* However the setup changed, from a save here or another window's, Link automations' draft is carried onto it and a
+     switch's line goes with its link. */
+  protected willUpdate(changed: PropertyValues): void {
+    if (this.newer) this.onHost(this.newer);
+    if (!changed.has("stored")) return;
+    const d = this.linkw, z = d && this.zoneById(d.zoneId);
+    if (d && z) {
+      const now = (this.linkw = rebaseLinks(d, this.zones)), m = this.modal;
+      /* A review open on one just unticked closes onto the notice, so it's read before anything is applied. One already
+         sending can't, and lists only what's left should that be refused. */
+      if (m?.kind === "review" && now.taken.some((e) => !d.taken.includes(e))) {
+        if (m.busy) this.modal = { ...m, changes: this.linkChangeList(now), note: linkNote(now) };
+        else {
+          [this.modal, this.appliedFocus] = [null, true];
+          void this.jumpToTarget("link-taken");
+        }
+      }
+    }
+    const ctl = autosLinked(this.autoCtl, this.zones);
+    if (ctl) this.autoCtl = ctl;
+  }
+
   /* The frame can't raise the browser's leave prompt or stop HA's sidebar, so it tells the host whether leaving now would
      lose anything, and only when that changes. */
   protected updated(changed: PropertyValues): void {
@@ -926,12 +1002,12 @@ export class EcApp extends LitElement {
     this.classList.toggle("typing", this.typing);
     if (held !== this.draftHeld) {
       this.draftHeld = held;
-      parent.postMessage({ v: 1, type: "draft", open: held }, "*");
+      this.tell({ type: "draft", open: held });
     }
     if (this.canGoBack !== this.backSaid) this.sayBack();
     const focus = (sel: string) => (this.shadowRoot?.querySelector(sel) as HTMLElement | null)?.focus({ preventScroll: true });
-    /* A control that asked can be gone, hidden or busy by the time its question closes, a switch sending what was
-       asked: focus then goes to the Automations dialog's title, so it stays in the dialog. */
+    /* A control that asked can be gone, hidden or busy by the time its question closes: focus then goes to the
+       Automations dialog's title, so it stays in the dialog. */
     const usable = (el: Element | null): el is HTMLElement => el instanceof HTMLElement && el.isConnected && !el.hidden && !(el as HTMLButtonElement).disabled;
     if (changed.has("autos") && !!this.autos !== !!changed.get("autos")) {
       if (this.autos) {
@@ -1212,8 +1288,8 @@ export class EcApp extends LitElement {
     this.modal = { ...r, busy: true, error: "" };
     const result = await r.apply();
     if (!result.ok) {
-      const changes = r.refresh ? r.refresh() : r.changes;
-      this.modal = changes.length ? { ...r, changes, busy: false, error: result.error ?? "Not saved." } : null;
+      const now = this.modal?.kind === "review" ? this.modal : r, changes = r.refresh ? r.refresh() : now.changes;
+      this.modal = changes.length ? { ...now, changes, busy: false, error: result.error ?? "Not saved." } : null;
       if (!changes.length) this.toast(result.error ?? "Not saved.");
       return;
     }
@@ -1614,7 +1690,7 @@ export class EcApp extends LitElement {
 
   private sayBack(): void {
     this.backSaid = this.canGoBack;
-    parent.postMessage({ v: 1, type: "nav", back: this.backSaid }, "*");
+    this.tell({ type: "nav", back: this.backSaid });
   }
 
   private leafExit = (): void => {
@@ -2107,23 +2183,34 @@ export class EcApp extends LitElement {
   /* The frame names a zone and one of its links, never the automation: the host looks it up in the setup it fetched.
      A yes from the host means HA took the call, so the switch waits for HA to report the automation on or off. */
   private async sendAuto(z: Zone, a: AutomationLink, on: boolean): Promise<void> {
-    const c = autoSend(on);
-    let mine = c;
-    this.setAutoCtl(a.entity, c);
-    /* Timed from the send, not the answer: a host that never answers must still end on Not confirmed. */
-    setTimeout(() => {
-      if (this.autoCtl[a.entity] === c) this.setAutoCtl(a.entity, (mine = autoGiveUp(c)));
-    }, CTL_GIVE_UP_MS);
-    const r = await this.ask("automation", { zone: z.id, link: a.id, on });
-    if (this.autoCtl[a.entity] !== mine) return;
-    const next = autoAnswered(mine, r, this.states[a.entity]);
-    if (next !== mine) this.setAutoCtl(a.entity, next);
+    const asks = asksFirst(this.zones, a.entity, on);
+    let mine = autoAsk(on);
+    const sent = () => {
+      if (this.autoCtl[a.entity] !== mine || mine.status !== "asking") return;
+      const c = (mine = autoSend(on));
+      this.setAutoCtl(a.entity, c);
+      /* Timed from the send, not the answer: a host that never answers must still end on Not confirmed. */
+      setTimeout(() => {
+        if (this.autoCtl[a.entity] === c) this.setAutoCtl(a.entity, (mine = autoGiveUp(c)));
+      }, CTL_GIVE_UP_MS);
+      if (asks) this.refocusAuto(a.entity);
+    };
+    this.setAutoCtl(a.entity, mine);
+    /* A person can take any time over the host's question, so then it counts as sent only once the host says so. */
+    if (!asks) sent();
+    const r = await this.ask("automation", { zone: z.id, link: a.id, on }, sent);
+    if (this.autoCtl[a.entity] === mine) {
+      const next = autoAnswered(mine, r, this.states[a.entity]);
+      if (next !== mine) this.setAutoCtl(a.entity, next);
+    }
+    if (mine.status === "asking") this.refocusAuto(a.entity);
   }
 
-  private tapAuto(z: Zone, a: AutomationLink): void {
-    const st = this.states[a.entity], ask = offQuestion(a, st);
-    if (ask) this.modal = { kind: "guard", ...ask, action: () => void this.sendAuto(z, a, false) };
-    else void this.sendAuto(z, a, autoState(st) !== "on");
+  /* The host's question took the focus from the switch that raised it. It goes back there once that's answered, or to
+     the dialog's title while the switch is busy, so it stays in the dialog. */
+  private refocusAuto(entity: string): void {
+    const find = (sel: string) => this.shadowRoot?.querySelector<HTMLElement>(sel);
+    void this.updateComplete.then(() => (find(`[data-auto="${entity}"] .sw:not(:disabled)`) ?? find("#autos-title"))?.focus({ preventScroll: true }));
   }
 
   /* Sort on Overview. The order is a draft until it's applied, as every other edit is, and saving it reorders the stored
@@ -2278,11 +2365,9 @@ export class EcApp extends LitElement {
     if (d && z) this.linkw = { ...openLinks(z, d.from), q: d.q, others: d.others };
   };
 
-  /* Another zone's can't be ticked: a tap says so. One ticked before another window linked it elsewhere still unticks,
-     as the mock does; left ticked, its save is refused with the backend's reason. */
+  /* Another zone's can't be ticked: a tap says so. */
   private tickLink(r: LinkRow): void {
-    const d = this.linkw;
-    if (r.other !== null && d && d.pick[r.entity] === undefined) {
+    if (r.other !== null) {
       this.modal = { kind: "guard", title: r.name, text: otherZoneText(r.other), keep: "", go: "OK", only: true, safe: true, action: () => {} };
       return;
     }
@@ -2300,7 +2385,7 @@ export class EcApp extends LitElement {
       note: linkNote(d),
       busy: false,
       error: "",
-      apply: () => this.save((c) => applyLinks(c, d.zoneId, d.pick, d.names)),
+      apply: () => this.save((c) => applyLinks(c, this.linkw ?? d)),
       /* Applying stays here, so what was linked can be read where it was set (#156). */
       after: () => {
         this.toast(SAID.linksSaved(z.name));
@@ -2348,7 +2433,7 @@ export class EcApp extends LitElement {
         <hr />
         ${item("Devices", "devices")}${item("Setup", "setup")}
         ${this.narrow
-          ? html`<hr /><button role="menuitem" aria-label="Open Home Assistant's sidebar" @click=${() => { this.menu = null; parent.postMessage({ v: 1, type: "sidebar" }, "*"); }}>Home Assistant</button>`
+          ? html`<hr /><button role="menuitem" aria-label="Open Home Assistant's sidebar" @click=${() => { this.menu = null; this.tell({ type: "sidebar" }); }}>Home Assistant</button>`
           : nothing}
       </div>
     </nav>`;
@@ -3340,7 +3425,7 @@ export class EcApp extends LitElement {
       chip: a.chip,
       chips: chipViews(z, this.states, this.zones),
       from: p
-        ? { name: p.name, links: parentLinks(this.zones, z, a.chip), starred: parentHasAutos(this.zones, z), hidden: !!a.hideFrom, row: (l) => roRow(l, this.states[l.entity], this.now) }
+        ? { name: p.name, links: parentLinks(this.zones, z, a.chip, this.states), starred: parentHasAutos(this.zones, z), hidden: !!a.hideFrom, row: (l) => roRow(l, this.states[l.entity], this.now) }
         : null,
       onFromToggle: () => (this.autos = this.autos && { ...this.autos, hideFrom: !this.autos.hideFrom }),
       /* The one-button dialog Link automations answers with: it never sends, and never takes you to the parent. */
@@ -3353,7 +3438,7 @@ export class EcApp extends LitElement {
       repeat: repeatCard(this.room, this.states, a.repeat),
       icon,
       onChip: (c) => this.pickChip(c),
-      onTap: (l) => this.tapAuto(z, l),
+      onTap: (l) => void this.sendAuto(z, l, autoState(this.states[l.entity]) !== "on"),
       repeatChanged: this.repeatChangeList().length > 0,
       covered: !!this.modal,
       onReview: this.repeatReview,
@@ -3375,6 +3460,7 @@ export class EcApp extends LitElement {
       error: this.catalogError,
       q: d.q,
       others: d.others,
+      taken: takenLines(d, this.zones, this.catalog?.automations ?? [], this.states),
       chips: (legend, name, options, current, pick) => this.chips(legend, name, options, current, pick),
       onRetry: this.askCatalog,
       onOthers: () => this.setLink((x) => (x.others = !x.others)),
@@ -3699,13 +3785,12 @@ export class EcApp extends LitElement {
      so any of them can be put to any reading. A pick from that list stays in view once it closes. */
   private slotChoice(m: MapDraft, s: SensorCandidate, k: Slot) {
     const cur = m.sensors[s.id][k], key = `${s.id}:${k}`, open = this.moreOpen.has(key);
-    const label = (o: Option) => `${o.name}, ${o.reading}`;
     const shown = [...s.slots[k]];
     const picked = s.all.find((o) => o.entity === cur);
     if (picked && !shown.some((o) => o.entity === cur)) shown.push(picked);
     const more = s.all.filter((o) => !shown.some((x) => x.entity === o.entity));
-    const options = [...shown.map((o) => ({ value: o.entity, label: label(o) })), { value: "none", label: "Not used" }];
-    if (open) options.push(...more.map((o) => ({ value: o.entity, label: label(o) })));
+    const options = [...shown.map((o) => ({ value: o.entity, label: optionLabel(o) })), { value: "none", label: "Not used" }];
+    if (open) options.push(...more.map((o) => ({ value: o.entity, label: optionLabel(o) })));
     return html`${this.chips(`${SLOT_NAME[k]}${cur === "" ? ", pick one" : ""}`, `${s.id}-${k}`, options, cur, (v) => {
         this.setMap((d) => (d.sensors[s.id][k] = v));
         this.toggleMore(key, false);
@@ -5192,7 +5277,7 @@ export class EcApp extends LitElement {
         <div class="review-scroll">
           <div class="review-list">
             ${m.changes.map(
-              (c) => html`<div class="review-row"><strong>${c.label}</strong><span>${c.before} <span aria-hidden="true">&rarr;</span> <b>${c.after}</b></span></div>`,
+              (c) => html`<div class="review-row ${c.entity ? "withid" : ""}"><strong>${c.label}${c.entity ? html`<span class="dev-sub">${c.entity}</span>` : nothing}</strong><span>${c.before} <span aria-hidden="true">&rarr;</span> <b>${c.after}</b></span></div>`,
             )}
           </div>
           ${m.note ? html`<p class="small muted">${m.note}</p>` : nothing}

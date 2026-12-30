@@ -219,6 +219,10 @@ class FakeHA {
     if (!ok) this.fail("Config isn't zones and devices");
     /* A setup read back from storage carries its revision, which a save sets itself. Nothing else is a setup's to hold. */
     if (Object.keys(c).some((k) => !["zones", "devices", "room", "revision"].includes(k))) this.fail("Config holds something other than zones, devices and room settings");
+    /* No setup nests anywhere near this far, and checks that call themselves could run out of stack on one that did. */
+    let level = [c];
+    for (let i = 0; i < 20 && level.length; i++) level = level.flatMap((x) => Object.values(x).filter((v) => v && typeof v === "object"));
+    if (level.length) this.fail("That setup is nested too deeply to save");
     /* Settings for the whole room rather than one zone: so far only the helper every alert's repeat rate comes from. */
     if (c.room !== undefined) {
       const room = c.room, keys = room && typeof room === "object" && !Array.isArray(room) ? Object.keys(room) : null;
@@ -262,6 +266,16 @@ class FakeHA {
       /* One to one for now (#189). */
       if (c.zones.some((o) => o !== z && o.parent === z.parent)) this.fail(`Zone: ${parent.name || parent.id} already has a linked zone. For now a zone can have only one.`);
     }
+    /* One sensor listed twice in a zone could carry two offset links, and the host writes the first while a check by id
+       would see one: each sensor is listed once, so both always mean the same one. */
+    for (const z of c.zones) {
+      const listed = new Set(), here = z.name || z.id;
+      for (const x of Array.isArray(z.sensors) ? z.sensors : []) {
+        if (!x || typeof x.id !== "string") continue;
+        if (listed.has(x.id)) this.fail(`${x.name || x.id} is in Zone: ${here} twice. Take it out of ${here} in Device identification, then add it back.`);
+        listed.add(x.id);
+      }
+    }
     /* A sensor in two zones shows one zone's readings in another, which only a parent link may do: every zone a sensor is
        in is one family, a parent and the zones linked to it. Breaking a link a sensor is shared across names the sensor. */
     const holders = new Map(), held = new Map(), was = new Map((before?.zones || []).map((z) => [z.id, z.parent]));
@@ -282,13 +296,18 @@ class FakeHA {
       const zones = [...new Set(list.map((h) => h.z))].map(named);
       this.fail(`${list[0].name} is in Zone: ${zones.length === 1 ? zones[0] : `${zones.slice(0, -1).join(", ")} and ${zones.at(-1)}`}. A sensor can only be shared between a zone and the zones linked to it.`);
     }
-    const helper = (v) => v === undefined || (typeof v === "string" && /^input_(number|datetime)\.[a-z0-9_]+$/.test(v)) || (v && typeof v === "object" && !Array.isArray(v) && Object.values(v).every(helper));
+    /* A link left empty, as null, is no link. */
+    const helper = (v) => v === undefined || v === null || (typeof v === "string" && /^input_(number|datetime)\.[a-z0-9_]+$/.test(v)) || (typeof v === "object" && !Array.isArray(v) && Object.values(v).every(helper));
     for (const z of c.zones) if (z.helpers !== undefined && !helper(z.helpers)) this.fail(`${z.id} links a setting to something that isn't a helper`);
-    const flat = (v) => (v === undefined ? [] : typeof v === "string" ? [v] : Object.values(v).flatMap(flat));
+    const flat = (v) => (v === undefined || v === null ? [] : typeof v === "string" ? [v] : Object.values(v).flatMap(flat));
+    const linksTo = (e, kind) => e === undefined || e === null || (typeof e === "string" && e.startsWith(`${kind}.`));
+    const group = (v) => !!v && typeof v === "object" && !Array.isArray(v);
     for (const z of c.zones) {
       const h = z.helpers || {};
-      if ([h.day, h.night].some((e) => e !== undefined && !e.startsWith("input_datetime."))) this.fail(`${z.id} links lights on or off to something that isn't a time helper`);
-      if ([h.morning, h.daylight, h.evening, ...flat(h.bands), ...flat(h.light)].some((e) => e !== undefined && !e.startsWith("input_number."))) this.fail(`${z.id} links a number setting to something that isn't a number helper`);
+      if (![h.day, h.night].every((e) => linksTo(e, "input_datetime"))) this.fail(`${z.id} links lights on or off to something that isn't a time helper`);
+      if (![h.morning, h.daylight, h.evening, ...flat(h.bands), ...flat(h.light)].every((e) => linksTo(e, "input_number"))) this.fail(`${z.id} links a number setting to something that isn't a number helper`);
+      /* Limits are linked by day or night, then by reading, then by limit. */
+      if (h.bands !== undefined && h.bands !== null && !(group(h.bands) && Object.values(h.bands).every((per) => group(per) && Object.values(per).every(group)))) this.fail(`${z.id} links its limits to helpers by something other than day or night, reading and limit`);
     }
     /* Each reading's limits run Min <= Low <= Target <= High <= Max, equal neighbours allowed, judged at the values the
        save sends: the panel writes a linked Min, Target or Max to its helper straight after, and a stored copy of a
@@ -318,8 +337,26 @@ class FakeHA {
       if (!onOff(z.lights) || !onOff(z.redLights)) this.fail(`${z.id} follows something that isn't an on or off entity`);
     }
     for (const z of c.zones) if (z.description !== undefined && (typeof z.description !== "string" || !z.description.trim() || z.description.length > 200)) this.fail(`${z.id} has a description that isn't short text`);
+    /* A sensor's and a device's name is mostly as Home Assistant has it, so it may be empty, but it goes into refusals and
+       dialogs: short, with no control character. Counted by character, as the real backend counts it. One already stored
+       for the same id passes as it is, or an old name would block every save, whatever the save changes. */
+    const listOf = (v) => (Array.isArray(v) ? v : []);
+    const nameOk = ({ id, name: n }, stored) => n === undefined || n === null || (typeof n === "string" && [...n].length <= 100 && /^[^\u0000-\u001f\u007f]*$/.test(n))
+      || stored.some((x) => x && x.id === id && JSON.stringify(x.name) === JSON.stringify(n));
+    const storedSensors = listOf(before?.zones).flatMap((z) => listOf(z?.sensors)), storedDevices = listOf(before?.devices);
+    const METHODS = ["mean", "median", "highest", "lowest"];
+    for (const z of c.zones) {
+      const by = z.combine;
+      if (by !== undefined && by !== null && !(typeof by === "object" && !Array.isArray(by) && Object.entries(by).every(([k, m]) => ["env", "soil"].includes(k) && METHODS.includes(m)))) this.fail(`${z.id} combines its sensors in a way this panel doesn't know`);
+      for (const x of z.sensors || []) if (!nameOk(x, storedSensors)) this.fail(`${x.id} has a name that isn't short text`);
+    }
     for (const z of c.zones) for (const x of z.sensors || []) if (x.leafEntity !== undefined && !/^number\.[a-z0-9_]+$/.test(x.leafEntity)) this.fail(`${x.id} has a leaf temperature offset that isn't a number entity`);
+    /* The host finds a device by its id and takes the first, so each id is one device's. */
+    const dids = new Set();
     for (const d of c.devices) {
+      if (dids.has(d.id)) this.fail(`Two devices have the id ${d.id}`);
+      dids.add(d.id);
+      if (!nameOk(d, storedDevices)) this.fail(`${d.id} has a name that isn't short text`);
       if (!Array.isArray(d.zones) || d.zones.some((z) => !ids.has(z))) this.fail(`${d.id} is in a zone that doesn't exist`);
       if (d.entity !== undefined && !/^(switch|light|fan|humidifier)\.[a-z0-9_]+$/.test(d.entity)) this.fail(`${d.id} has an entity this panel can't control`);
       /* A device's spot on each zone's map: half-steps, from the wall gap on one side to the wall gap on the other. */
@@ -343,6 +380,22 @@ class FakeHA {
         /* One added in Device identification has no spot until Device placement gives it one. */
         if (v.pos != null && !spotOk(v.pos, z.layout)) this.fail(`${v.id} is placed outside ${z.id}'s map`);
       }
+    }
+    /* A new or changed offset link decides what a calibration writes, so, as the real backend checks it against HA's
+       registry, it has to be a °C number on the device every one of its sensor's readings is on. Each zone's link of a
+       shared sensor is checked, since the host writes the first it finds. Links already stored stay as they are. */
+    const links = (cfg) => ((cfg && cfg.zones) || []).flatMap((z) => (z && Array.isArray(z.sensors) ? z.sensors : []).filter((x) => x && typeof x.leafEntity === "string" && !x.leafUnused)
+      .map((x) => ({ sensor: String(x.id), entity: x.leafEntity, readings: Object.values(x.entities && typeof x.entities === "object" ? x.entities : {}).filter((e) => typeof e === "string") })));
+    const kept = new Set(links(before).map((l) => `${l.sensor} ${l.entity}`)), reg = this.registry.entities;
+    for (const { sensor, entity, readings } of links(c)) {
+      if (kept.has(`${sensor} ${entity}`)) continue;
+      const entry = reg[entity];
+      if (!entry || !entity.startsWith("number.")) this.fail(`${entity} isn't a number entity in Home Assistant, so it can't hold an offset`);
+      if (!readings.length) this.fail(`${entity} can't hold the offset of a sensor with no readings. Map its readings in Device identification first`);
+      const on = new Set(readings.map((e) => (reg[e] && reg[e].device_id) || null));
+      if (!entry.device_id || entry.device_id !== sensor || on.size !== 1 || !on.has(entry.device_id)) this.fail(`${entity} isn't on the same device as that sensor's readings`);
+      const st = this.states[entity], unit = (st && st.attributes.unit_of_measurement) || entry.unit_of_measurement;
+      if (!["°C", "℃"].includes(unit)) this.fail(`${entity} isn't in °C, so it isn't a leaf temperature offset`);
     }
   }
   /* A zone's name goes into refusals, so it is held to a link's name: short text with no control characters. */

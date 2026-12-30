@@ -101,7 +101,7 @@ test.describe("Link automations, an automation in another zone", () => {
     await pick(frame, "Porch Light On").locator(".pickrow").click();
     await expect(pick(frame, "Porch Light On").getByRole("radio", { name: "Control" })).toBeChecked();
     await draftBar(frame).getByRole("button", { name: "Review and apply" }).click();
-    await expect(review(frame).locator(".review-row")).toHaveText(["Porch Light OnNot linked → Control"]);
+    await expect(review(frame).locator(".review-row")).toHaveText(["Porch Light Onautomation.porch_light_onNot linked → Control"]);
     await review(frame).getByRole("button", { name: "Apply 1 change" }).click();
     await expect.poll(() => hostDialogOpen(page)).toBe(true);
     const asked = await hostDialogText(page);
@@ -114,19 +114,112 @@ test.describe("Link automations, an automation in another zone", () => {
     expect(await linked(page, "veg")).toContain("automation.tent_lights_on");
   });
 
-  test("one ticked here that another window links meanwhile is hidden as another zone's, and its save is refused with the reason", async ({ page }) => {
+  const PORCH = "automation.porch_light_on", REFILL = "automation.reservoir_refill_reminder";
+  const TAKEN = "Porch Light On was just linked to Zone: Veg, so it's no longer ticked here.";
+  const notice = (frame: Frame) => app(frame).locator("#link-taken");
+  /* Another window's save moves the revision on, as every save does. */
+  const veg = (page: Page, change: string) => restartWith(page, `const v = c.zones.find((z) => z.id === "veg"); ${change}; c.revision++`);
+  const vegLinks = (page: Page) => veg(page, `v.automations.push({ id: "e-porch", entity: "${PORCH}", group: "control" })`);
+  const vegUnlinks = (page: Page) => veg(page, `v.automations = v.automations.filter((a) => a.entity !== "${PORCH}")`);
+  /* Porch Light On and Reservoir Refill Reminder ticked, neither saved. */
+  async function tickBoth(page: Page): Promise<Frame> {
     const frame = await openLinks(page);
-    await search(frame).fill("porch");
-    await pick(frame, "Porch Light On").locator(".pickrow").click();
-    await expect(draftBar(frame)).toContainText("Garden · Porch Light On");
-    await restartWith(page, `c.zones.find((z) => z.id === "veg").automations.push({ id: "a99", entity: "automation.porch_light_on", group: "control" })`);
-    await expect(hiddenLine(frame)).toHaveText("1 is hidden because another zone has it.");
-    await expect(names(frame)).toHaveCount(0);
-    /* As the mock does, the draft keeps it: the backend has the last word, and its refusal is shown as it comes. */
+    for (const [q, name] of [["porch", "Porch Light On"], ["refill", "Reservoir Refill Reminder"]]) {
+      await search(frame).fill(q);
+      await pick(frame, name).locator(".pickrow").click();
+    }
+    await search(frame).fill("");
+    await expect(draftBar(frame)).toContainText("2 unsaved changes");
+    return frame;
+  }
+
+  test("one ticked here that another window links to another zone is unticked at once, its typed name with it, and a line says so until it's free again", async ({ page }) => {
+    const frame = await tickBoth(page);
+    const box = pick(frame, "Porch Light On").getByRole("textbox", { name: "Name, optional", exact: true });
+    await box.click();
+    await box.fill("Step lamp");
+    await expect(notice(frame)).toHaveCount(0);
+    await vegLinks(page);
+    await expect(notice(frame).locator("p")).toHaveText([TAKEN]);
+    await expect(notice(frame)).toHaveAttribute("role", "status");
+    expect(await notice(frame).evaluate((n) => n.parentElement!.matches("section.card") && n.parentElement!.firstElementChild === n)).toBe(true);
+    await expect(app(frame).locator(`[id="lk-${PORCH.replace(".", "_")}"]`)).toHaveCount(0);
+    await expect(pick(frame, "Reservoir Refill Reminder").locator(".pickrow")).toHaveAttribute("aria-pressed", "true");
+    /* Its name box went while it was being typed in. On a phone the foot bar hides for that, and is back. */
+    await expect(draftBar(frame)).toContainText("Garden · Reservoir Refill Reminder");
+    await expect(draftBar(frame)).toBeInViewport();
     await draftBar(frame).getByRole("button", { name: "Review and apply" }).click();
+    await expect(review(frame).locator(".review-row")).toHaveText([`Reservoir Refill Reminder${REFILL}Not linked → Control`]);
+    await review(frame).getByRole("button", { name: "Back to editing" }).click();
+    await expect(notice(frame).locator("p")).toHaveText([TAKEN]);
+    await vegUnlinks(page);
+    await expect(notice(frame)).toHaveCount(0);
+    await search(frame).fill("porch");
+    await expect(pick(frame, "Porch Light On").locator(".pickrow")).toHaveAttribute("aria-pressed", "false");
+    await pick(frame, "Porch Light On").locator(".pickrow").click();
+    await expect(box).toHaveValue("");
+  });
+
+  test("a review open on it closes so the line is read first, and applying what's left leaves it to the other zone and clears the line", async ({ page }) => {
+    const frame = await tickBoth(page);
+    await pick(frame, "Reservoir Refill Reminder").scrollIntoViewIfNeeded();
+    await draftBar(frame).getByRole("button", { name: "Review and apply" }).click();
+    await expect(review(frame).locator(".review-row")).toHaveCount(2);
+    await vegLinks(page);
+    await expect(review(frame)).toHaveCount(0);
+    await expect(notice(frame).locator("p")).toHaveText([TAKEN]);
+    await expect(notice(frame)).toBeInViewport();
+    await expect(draftBar(frame).getByRole("button", { name: "Review and apply" })).toBeFocused();
+    await draftBar(frame).getByRole("button", { name: "Review and apply" }).click();
+    await expect(review(frame).locator(".review-row")).toHaveText([`Reservoir Refill Reminder${REFILL}Not linked → Control`]);
     await review(frame).getByRole("button", { name: "Apply 1 change" }).click();
     await allow(page);
-    await expect(review(frame).getByRole("alert")).toContainText("An automation can only be linked to one zone.");
-    expect(await linked(page, "garden")).not.toContain("automation.porch_light_on");
+    await expect(app(frame).locator(".toast")).toHaveText("Garden's automations saved.");
+    await expect(notice(frame)).toHaveCount(0);
+    expect(await linked(page, "garden")).toContain(REFILL);
+    expect(await linked(page, "garden")).not.toContain(PORCH);
+    expect(await linked(page, "veg")).toContain(PORCH);
+  });
+
+  test("one already being saved is refused with the reason, and the review lists only what's left", async ({ page }) => {
+    const frame = await tickBoth(page);
+    await draftBar(frame).getByRole("button", { name: "Review and apply" }).click();
+    await review(frame).getByRole("button", { name: "Apply 2 changes" }).click();
+    await expect.poll(() => hostDialogOpen(page)).toBe(true);
+    await vegLinks(page);
+    await expect(notice(frame).locator("p")).toHaveText([TAKEN]);
+    await allow(page);
+    await expect(review(frame).getByRole("alert")).toContainText("Setup was saved from somewhere else since this was opened.");
+    await expect(review(frame).locator(".review-row")).toHaveText([`Reservoir Refill Reminder${REFILL}Not linked → Control`]);
+    expect(await linked(page, "garden")).not.toContain(REFILL);
+    /* Free again, it still isn't sent: only what the review lists is. */
+    await vegUnlinks(page);
+    await expect(notice(frame)).toHaveCount(0);
+    await expect(review(frame).locator(".review-row")).toHaveCount(1);
+    await review(frame).getByRole("button", { name: "Apply 1 change" }).click();
+    await allow(page);
+    await expect(app(frame).locator(".toast")).toHaveText("Garden's automations saved.");
+    expect(await linked(page, "garden")).toContain(REFILL);
+    expect(await linked(page, "garden")).not.toContain(PORCH);
+  });
+
+  test("Discard and leaving the page clear the line too", async ({ page }) => {
+    const frame = await tickBoth(page);
+    await vegLinks(page);
+    await expect(notice(frame)).toHaveCount(1);
+    await draftBar(frame).getByRole("button", { name: "Discard" }).click();
+    await expect(notice(frame)).toHaveCount(0);
+    await vegUnlinks(page);
+    await search(frame).fill("porch");
+    await pick(frame, "Porch Light On").locator(".pickrow").click();
+    await vegLinks(page);
+    /* With nothing else in the draft there's nothing to review or discard, only Back. */
+    await expect(notice(frame).locator("p")).toHaveText([TAKEN]);
+    await expect(draftBar(frame)).toHaveCount(0);
+    await app(frame).getByRole("region", { name: "Page buttons", exact: true }).getByRole("button", { name: "Back" }).click();
+    await app(frame).getByRole("button", { name: "Set up Garden", exact: true }).click();
+    await app(frame).getByRole("menuitem", { name: "Automations", exact: true }).click();
+    await expect(heading(frame)).toBeVisible();
+    await expect(notice(frame)).toHaveCount(0);
   });
 });

@@ -2,7 +2,7 @@
    Nursery is linked to Veg, and both link automations on every chip; Garden isn't linked to anything. The parent's are
    shown read only, a tap on one says where it's changed, and nothing for them is ever sent from the linked zone. */
 import { type Frame, type Page, expect, test } from "@playwright/test";
-import { PAGE, app, goTo, panelFrame, zoneMenu } from "./helpers";
+import { PAGE, app, goTo, panelFrame, zoneMenu, recordSent } from "./helpers";
 
 const FANS = "automation.failsafe_veg_fans_auto_on";
 const autos = (frame: Frame) => app(frame).getByRole("dialog", { name: /^Automations: / });
@@ -16,16 +16,12 @@ const setState = (page: Page, entity: string, state: string) => page.evaluate(`f
 const restartWith = (page: Page, change: string) =>
   page.evaluate(`(() => { fakeHA.knobs.restartMs = 50; const c = JSON.parse(fakeHA.disk); ${change}; fakeHA.disk = JSON.stringify(c); fakeHA.restart(); })()`);
 
-/* Every message the frame posts to the host, by type, and every service call HA was asked for. */
+/* Every message the frame sends the host, by type, and every service call HA was asked for. */
 async function watchSent(page: Page): Promise<() => Promise<{ sent: string[]; calls: string[] }>> {
-  await page.evaluate(() => {
-    const w = window as unknown as { sentTypes: string[] };
-    w.sentTypes = [];
-    window.addEventListener("message", (e) => e.data && typeof e.data.type === "string" && w.sentTypes.push(e.data.type), true);
-  });
+  await recordSent(page);
   const before = await page.evaluate<number>("fakeHA.calls.length");
   return () =>
-    page.evaluate(`({ sent: window.sentTypes.slice(), calls: fakeHA.calls.slice(${before}).map((c) => c.domain + "." + c.service) })`) as Promise<{ sent: string[]; calls: string[] }>;
+    page.evaluate(`({ sent: window.sent.slice(), calls: fakeHA.calls.slice(${before}).map((c) => c.domain + "." + c.service) })`) as Promise<{ sent: string[]; calls: string[] }>;
 }
 
 async function openAutos(page: Page, zone = "Nursery", chipName = "Failsafes", dark = false): Promise<Frame> {
@@ -62,11 +58,11 @@ const contrast = (frame: Frame, sel: string) =>
   }, sel);
 
 test.describe("a linked zone's parent automations", () => {
-  test("a linked zone lists its parent's automations for the chip after its own, with the parent's names; an unlinked zone has none", async ({ page }) => {
+  test("a linked zone lists its parent's automations for the chip after its own, by the parent's names; an unlinked zone has none", async ({ page }) => {
     let frame = await openAutos(page);
     await expect(fromCard(frame).getByRole("heading", { level: 3, name: "From Zone: Veg", exact: true })).toBeVisible();
     await expect(fromCard(frame)).toContainText("These belong to Zone: Veg and run devices this zone shares. Edit in Veg.");
-    await expect(fromCard(frame).locator(".dev.ro .dev-name")).toHaveText(["Failsafe Veg Fans Auto On", "Failsafe Tent Lights Recovery"]);
+    await expect(fromCard(frame).locator(".dev.ro .dev-name")).toHaveText(["Failsafe Tent Lights Recovery", "Failsafe Veg Fans Auto On"]);
     /* After the zone's own groups. */
     expect(await autos(frame).locator("#autos-scroll > section.card").evaluateAll((cs) => cs.map((c) => (c.hasAttribute("data-fromzone") ? "from" : c.getAttribute("data-agroup"))))).toEqual(["failsafe", "from"]);
     /* Live state: the row follows what HA reports for the parent's automation. */

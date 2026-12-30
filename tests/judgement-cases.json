@@ -22,6 +22,10 @@
   ],
   "calcVpd": [
     { "t": 25.0, "rh": 60.0, "leaf": 0, "expected": 1.2671110870027391 },
-    { "t": 24.2, "rh": 71.5, "leaf": -1.5, "expected": 0.5996146665474154 }
+    { "t": 24.2, "rh": 71.5, "leaf": -1.5, "expected": 0.5996146665474154 },
+    { "t": -237.3, "rh": 50.0, "leaf": 0, "expected": null },
+    { "t": -240.0, "rh": 50.0, "leaf": 0, "expected": null },
+    { "t": -236.8, "rh": 50.0, "leaf": -1.5, "expected": null },
+    { "t": -300.0, "rh": 50.0, "leaf": 0, "expected": null }
   ]
 }

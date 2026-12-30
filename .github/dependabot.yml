@@ -13,6 +13,11 @@ updates:
     groups:
       dev:
         dependency-type: development
+    ignore:
+      # Its major version is the Node version it describes. It stays on the one the workflows run (node-version), so the
+      # typecheck can't pass a call that Node doesn't have. Move the two together.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: pip
     directory: /
     target-branch: "dev"
@@ -21,9 +26,10 @@ updates:
     cooldown:
       default-days: 14
     ignore:
-      # It follows the harness's Home Assistant release, not its own newest version: tests/test_frontend_pin.py
-      # says when to move it, which is when the harness moves.
+      # They follow the harness's Home Assistant release, not their own newest version: tests/test_ha_pins.py
+      # says when to move them, which is when the harness moves.
       - dependency-name: home-assistant-frontend
+      - dependency-name: habluetooth
   - package-ecosystem: github-actions
     directory: /
     target-branch: "dev"

@@ -45,11 +45,12 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      # No npm cache: a test job on main can save one under the key this build would restore. Left alone, setup-node turns
+      # one on by itself as soon as a package.json at the root names npm as its package manager.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
+          package-manager-cache: false
       # The version lives in one place: this input, stamped into the manifest at build, so CI never pushes to main.
       - name: Stamp the version
         run: |

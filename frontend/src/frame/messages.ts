@@ -123,6 +123,8 @@ export type HostMessage =
   | { type: "narrow"; narrow: boolean }
   /* The back gesture or button, which the host hears and the frame can't. */
   | { type: "back" }
+  /* An automation's call went to Home Assistant, a person having said yes first if the host had to ask. */
+  | { type: "sent"; req: number }
   | { type: "result"; req: number; ok: boolean; error?: string; code?: string; catalog?: Catalog; stored?: Stored; history?: History; activity?: ActivityPage };
 
 const COLOR = /^(#[0-9a-f]{3,8}|rgba?\(\s*[\d.]+%?\s*,\s*[\d.]+%?\s*,\s*[\d.]+%?\s*(,\s*[\d.]+%?\s*)?\)|[a-z]{3,20})$/i;
@@ -305,6 +307,8 @@ export function readHostMessage(data: unknown): HostMessage | null {
       return typeof data.narrow === "boolean" ? { type: "narrow", narrow: data.narrow } : null;
     case "back":
       return { type: "back" };
+    case "sent":
+      return Number.isInteger(data.req) ? { type: "sent", req: data.req as number } : null;
     case "result": {
       if (!Number.isInteger(data.req) || typeof data.ok !== "boolean") return null;
       const catalog = "catalog" in data ? readCatalog(data.catalog) : undefined;

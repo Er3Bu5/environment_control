@@ -31,7 +31,7 @@ test.describe("map devices", () => {
   async function pickAll(frame: Frame): Promise<void> {
     await row(frame, "Environment board").getByRole("button").first().click();
     await row(frame, "Two probe board").getByRole("button").first().click();
-    await row(frame, "Two probe board").getByLabel("Top temp, 23 °C").check();
+    await row(frame, "Two probe board").getByLabel("Top temp: 23 °C").check();
     await next(frame).click();
     await row(frame, "Spare Plug").getByRole("button").first().click();
     await row(frame, "Spare Plug").getByLabel("Heater").check();
@@ -46,16 +46,16 @@ test.describe("map devices", () => {
     await expect(next(frame)).toBeDisabled();
     await row(frame, "Environment board").getByRole("button").first().click();
     const board = row(frame, "Environment board");
-    await expect(board.getByLabel("Air temp, 24.1 °C")).toBeChecked();
-    await expect(board.getByLabel("Light, 41,200 lx")).toBeChecked();
-    await expect(board.getByLabel("Chip temp, 41 °C")).toHaveCount(0);
+    await expect(board.getByLabel("Air temp: 24.1 °C")).toBeChecked();
+    await expect(board.getByLabel("Light: 41,200 lx")).toBeChecked();
+    await expect(board.getByLabel("Chip temp: 41 °C")).toHaveCount(0);
     await expect(board.getByText("Leaf temperature offset")).toHaveCount(0);
     await expect(next(frame)).toBeEnabled();
     await row(frame, "Two probe board").getByRole("button").first().click();
     await expect(row(frame, "Two probe board")).toContainText("Pick one");
     await expect(next(frame)).toBeDisabled();
     await expect(app(frame).getByRole("button", { name: "Two probe board: pick which Temperature entity to use. ›" })).toBeVisible();
-    await row(frame, "Two probe board").getByLabel("Low temp, 21.4 °C").check();
+    await row(frame, "Two probe board").getByLabel("Low temp: 21.4 °C").check();
     await expect(next(frame)).toBeEnabled();
     await expect(app(frame).getByText("How should these 2 environment sensors combine into the zone's reading?")).toBeVisible();
     await next(frame).click();
@@ -183,15 +183,15 @@ test.describe("map devices", () => {
     await expect(soil.locator("fieldset", { hasText: "Class" }).getByLabel("Soil, detected")).toBeChecked();
     for (const reading of ["Moisture (VWC), pick one", "pwEC, pick one", "Temperature"]) await expect(soil.locator("legend", { hasText: reading })).toHaveCount(1);
     for (const reading of ["Humidity", "VPD", "Light"]) await expect(soil.locator("legend", { hasText: new RegExp(`^${reading}`) })).toHaveCount(0);
-    await soil.getByLabel("Soil 1 Substrate Normalised VWC, 85.4 %").check();
-    await soil.getByLabel("Soil 1 Substrate Pore Water EC, 2.54 mS/cm").check();
-    await expect(soil.getByLabel("Soil 1 Substrate Temperature, 20.8 °C")).toBeChecked();
+    await soil.getByLabel("Soil 1 Substrate Normalised VWC: 85.4 %").check();
+    await soil.getByLabel("Soil 1 Substrate Pore Water EC: 2.54 mS/cm").check();
+    await expect(soil.getByLabel("Soil 1 Substrate Temperature: 20.8 °C")).toBeChecked();
     await expect(next(frame)).toBeEnabled();
     /* Changed to Environment it asks that class's readings instead, keeping the temperature already picked. */
     await soil.locator("fieldset", { hasText: "Class" }).getByLabel("Environment").check();
     await expect(soil.locator("legend", { hasText: /^Humidity/ })).toHaveCount(1);
     await expect(soil.locator("legend", { hasText: /^Moisture/ })).toHaveCount(0);
-    await expect(soil.getByLabel("Soil 1 Substrate Temperature, 20.8 °C")).toBeChecked();
+    await expect(soil.getByLabel("Soil 1 Substrate Temperature: 20.8 °C")).toBeChecked();
   });
 
   test("any sensor on the device can go to any reading, and Not used is always there", async ({ page }) => {
@@ -200,9 +200,11 @@ test.describe("map devices", () => {
     const two = row(frame, "Two probe board"), light = two.locator("fieldset", { hasText: "Light" });
     await expect(light.getByLabel("Not used")).toBeChecked();
     await two.getByRole("button", { name: /From this device/ }).last().click();
-    await light.getByLabel("Low temp, 21.4 °C").check();
-    await expect(light.getByLabel("Low temp, 21.4 °C")).toBeChecked();
-    await expect(light.getByLabel("Top temp, 23 °C")).toHaveCount(0);
+    /* One that reports text has nothing to show, so it's its name and the colon. */
+    await expect(light.getByLabel("IP address:", { exact: true })).toHaveCount(1);
+    await light.getByLabel("Low temp: 21.4 °C").check();
+    await expect(light.getByLabel("Low temp: 21.4 °C")).toBeChecked();
+    await expect(light.getByLabel("Top temp: 23 °C")).toHaveCount(0);
     for (const reading of ["Temperature", "Humidity", "VPD"]) await two.locator("fieldset", { hasText: reading }).getByLabel("Not used").check();
     await light.getByLabel("Not used").check();
     await expect(app(frame).getByRole("button", { name: "Two probe board: pick at least one reading, or leave this sensor out. ›" })).toBeVisible();

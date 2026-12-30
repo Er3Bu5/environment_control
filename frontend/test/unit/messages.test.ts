@@ -50,6 +50,8 @@ describe("messages from the host", () => {
     expect(readHostMessage({ v: 1, type: "init", revision: "2", zones: [], devices: [], states: {}, theme })).toBeNull();
     expect(readHostMessage({ v: 1, type: "config", revision: 1, zones: {}, devices: [] })).toBeNull();
     expect(readHostMessage({ v: 1, type: "result", req: 1.5, ok: true })).toBeNull();
+    expect(readHostMessage({ v: 1, type: "sent", req: 4, ok: true })).toEqual({ type: "sent", req: 4 });
+    for (const req of [undefined, "4", 1.5]) expect(readHostMessage({ v: 1, type: "sent", req })).toBeNull();
     expect(readHostMessage(null)).toBeNull();
     expect(readHostMessage("init")).toBeNull();
   });

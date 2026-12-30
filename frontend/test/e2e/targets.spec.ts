@@ -1,19 +1,10 @@
 /* The real built host and frame, mounted on a page that plays Home Assistant with the mock's fake HA. */
 import { type Frame, type Page, expect, test } from "@playwright/test";
-import { PAGE, app, frameText, goTo, hostDialogOpen, panelFrame, serviceCalls, zoneMenu } from "./helpers";
+import { PAGE, app, frameText, goTo, hostDialogOpen, panelFrame, serviceCalls, zoneMenu, askHost } from "./helpers";
 
 test.describe("the setting write", () => {
   /* The frame's message, sent raw: the host answers it the same whether the panel's own screen sent it or not. */
-  const setting = (frame: Frame, body: Record<string, unknown>) =>
-    frame.evaluate(
-      (b) =>
-        new Promise<{ ok: boolean; error?: string }>((resolve) => {
-          const req = 8000 + Math.floor(Math.random() * 1000);
-          window.addEventListener("message", (e) => e.data?.type === "result" && e.data.req === req && resolve(e.data));
-          parent.postMessage({ v: 1, type: "setting", req, ...b }, "*");
-        }),
-      body,
-    );
+  const setting = (frame: Frame, body: Record<string, unknown>) => askHost(frame, { type: "setting", req: 8000 + Math.floor(Math.random() * 1000), ...body });
   const calls = (page: Page) => page.evaluate<{ domain: string; service: string; data: Record<string, unknown> }[]>("fakeHA.calls");
   const MIN = "input_number.garden_day_temperature_min_threshold";
 
@@ -184,6 +175,8 @@ test.describe("targets, day and night", () => {
     await expect(dialog(frame)).toContainText("Home Assistant asks you to allow each helper this panel hasn't linked before.");
     await dialog(frame).getByRole("button", { name: /^Apply \d+ changes?$/ }).click();
     await expect.poll(() => hostDialogOpen(page)).toBe(true);
+    /* A zone's helper stays folded away under its count. */
+    expect(await hostDialogOpen(page, "DETAILS")).toBe(false);
     await page.keyboard.press("Escape");
     await expect(dialog(frame)).toContainText("Not allowed, so nothing was saved.");
     expect(await serviceCalls(page)).toBe(0);

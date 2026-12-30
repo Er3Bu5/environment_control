@@ -140,7 +140,9 @@ async def ws_history(hass: HomeAssistant, connection: websocket_api.ActiveConnec
             msg["id"], "no_recorder", "Home Assistant's recorder isn't running, so there's no history."
         )
         return
-    connection.send_result(msg["id"], await async_history(hass, list(dict.fromkeys(entities)), hours, buckets, limits))
+    async with store.history_reads:
+        found = await async_history(hass, list(dict.fromkeys(entities)), hours, buckets, limits)
+    connection.send_result(msg["id"], found)
 
 
 @websocket_api.require_admin

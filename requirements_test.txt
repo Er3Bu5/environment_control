@@ -1,6 +1,10 @@
 # Pinned: the harness pins the matching Home Assistant release.
 pytest-homeassistant-custom-component==0.13.375
-# HA's own frontend package, at the version that release of HA requires, so panel_custom can load. It moves only
-# with the harness: tests/test_frontend_pin.py fails, naming the version, when the two disagree.
+# The two below are at the versions that release of HA requires. They move only with the harness: tests/test_ha_pins.py
+# fails, naming the version, when they disagree.
+# HA's Bluetooth library. Nothing here uses it, but the harness patches it and HA asks for no exact version, so an
+# unpinned install takes the newest, and 10.0 dropped what the harness patches.
+habluetooth==7.1.2
+# HA's own frontend package, so panel_custom can load.
 home-assistant-frontend==20260930.5
-ruff==0.17.5
+ruff==0.17.7

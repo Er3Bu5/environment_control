@@ -11,6 +11,7 @@ import logging
 from typing import Any
 
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
@@ -22,8 +23,34 @@ from .validation import helper_number, unlink_removed_parents, validate_config
 _LOGGER = logging.getLogger(__name__)
 
 
+# History reads at once. They share four database threads with Home Assistant's own history and logbook, and Activity
+# reads on one, so two leaves one free; a read past them waits its turn.
+MAX_HISTORY_READS = 2
+
+
 class RevisionConflict(Exception):
     """The save was based on a setup that has since changed."""
+
+
+def _readable(stored: Any) -> dict[str, Any]:
+    """The setup as read from disk, where a hand edit or a bad restore can have left it in any shape.
+
+    A revision only counts saves, so one that is missing starts again at 0 and the setup is kept. Without its zones and
+    devices there is no setup to show, and the integration doesn't start: the next save of an empty one in its place
+    would write over what may still be mended.
+    """
+    if not isinstance(stored, dict) or not all(
+        isinstance(stored.get(k), list) and all(isinstance(x, dict) for x in stored[k]) for k in ("zones", "devices")
+    ):
+        raise ConfigEntryError(
+            f"The stored setup is damaged, so it was left as it is. Restore .storage/{STORAGE_KEY} from a backup, "
+            "or move that file away to start with no zones."
+        )
+    revision = stored.get("revision")
+    if isinstance(revision, int) and not isinstance(revision, bool):
+        return stored
+    _LOGGER.warning("The stored setup had no usable revision, so it starts again at 0; its zones and devices are kept")
+    return {**stored, "revision": 0}
 
 
 class ConfigStore:
@@ -41,12 +68,13 @@ class ConfigStore:
         # The write to disk yields, and self.data moves on only after it, so without this a second save at the same
         # revision could pass the check and be judged against the setup the first save replaces, losing the first.
         self._saving = asyncio.Lock()
+        self.history_reads = asyncio.Semaphore(MAX_HISTORY_READS)
 
     async def async_load(self) -> None:
         """Read what's stored. A first install has nothing, and starts with no zones."""
         stored = await self._store.async_load()
         if stored is not None:
-            self.data = stored
+            self.data = _readable(stored)
         # A setup saved before the log existed has none; its zones are known from now, when this code started.
         self.started = dt_util.utcnow().timestamp()
         # An unreadable log costs its history, never the setup.

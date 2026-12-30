@@ -9,13 +9,14 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.environment_control.catalog import Link, classify
+from custom_components.environment_control.catalog import Link, _shown, classify
 from custom_components.environment_control.const import DOMAIN
 
 NONE: frozenset[str] = frozenset()
 # Made up, and built here so the repo holds nothing shaped like a real hardware address.
 FAKE_MAC = ":".join(["aa", "bb", "cc", "dd", "ee", "ff"])
 FAKE_ZIGBEE = ":".join(["00", "17", "88", "01", "00", "00", "00"])
+BOARD_SAYS = {"mac": FAKE_MAC, "ip": "192.0.2.17", "network": "my-private-network", "started": "2026-12-01T08:00:00"}
 
 
 @pytest.mark.parametrize(
@@ -85,6 +86,10 @@ def room(hass: HomeAssistant) -> None:
     )
     hass.states.async_set(off.entity_id, "1")
     entities.async_get_or_create("button", "esphome", "board-restart", device_id=board.id)
+    # What ESPHome's own text sensors say about the board, each a sensor like any other to Home Assistant.
+    for name, said in BOARD_SAYS.items():
+        text = entities.async_get_or_create("sensor", "esphome", f"board-{name}", device_id=board.id)
+        hass.states.async_set(text.entity_id, said)
 
     hue = MockConfigEntry(domain="hue")
     hue.add_to_hass(hass)
@@ -129,9 +134,14 @@ async def test_each_device_comes_with_its_usable_entities_and_how_it_is_connecte
     )
     assert (board["manufacturer"], board["model"]) == ("Espressif", "PoE board")
     # The disabled sensor and the button aren't offered.
-    temp = er.async_get(hass).async_get_entity_id("sensor", "esphome", "board-temp")
-    assert [e["entity_id"] for e in board["entities"]] == [temp]
-    entity = board["entities"][0]
+    registry = er.async_get(hass)
+    temp, *texts = (
+        registry.async_get_entity_id("sensor", "esphome", f"board-{name}") for name in ("temp", *BOARD_SAYS)
+    )
+    states = {e["entity_id"]: e["state"] for e in board["entities"]}
+    # The text sensors are listed, without what they say.
+    assert states == {temp: "21.5", **dict.fromkeys(texts)}
+    entity = next(e for e in board["entities"] if e["entity_id"] == temp)
     assert (entity["device_class"], entity["unit"], entity["state"], entity["name"]) == (
         "temperature",
         "°C",
@@ -163,6 +173,28 @@ async def test_a_number_comes_with_its_own_limits(hass, loaded, room, hass_ws_cl
     }
     temp = entities.async_get_entity_id("sensor", "esphome", "board-temp")
     assert not {"min", "max", "step"} & set(found[temp])
+
+
+@pytest.mark.parametrize(
+    ("domain", "state", "shown"),
+    [
+        ("sensor", "21.5", "21.5"),
+        ("sensor", "-3", "-3"),
+        ("sensor", "1e3", "1e3"),
+        ("sensor", "unavailable", "unavailable"),
+        ("sensor", "unknown", "unknown"),
+        ("sensor", "192.0.2.17", None),
+        ("sensor", "on", None),
+        ("sensor", "nan", None),
+        ("sensor", "inf", None),
+        ("sensor", "", None),
+        ("switch", "on", "on"),
+        ("input_datetime", "07:00:00", "07:00:00"),
+        ("climate", "heat_cool", "heat_cool"),
+    ],
+)
+def test_only_a_sensors_numbers_are_shown(domain, state, shown) -> None:
+    assert _shown(domain, state) == shown
 
 
 async def test_helpers_come_with_their_limits_and_whether_they_hold_a_date(hass, loaded, room, hass_ws_client) -> None:
@@ -197,6 +229,7 @@ async def test_no_identifier_address_serial_or_firmware_leaves_the_backend(hass,
         "SN-PRIVATE-9",
         "private-board-page",
         "2026.10.1",
+        *BOARD_SAYS.values(),
     ):
         assert private.lower() not in text.lower(), private
     for key in ("identifiers", "connections", "serial_number", "configuration_url", "sw_version", "config_entries"):

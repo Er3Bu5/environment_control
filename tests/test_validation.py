@@ -24,6 +24,13 @@ def _bad(sample_config, change):
     return c
 
 
+def _nested(levels: int) -> dict:
+    out: dict = {}
+    for _ in range(levels):
+        out = {"x": out}
+    return out
+
+
 # The mock's fake backend refuses exactly these too: the two mirror each other.
 BAD_LINK_NAMES = {
     "that isn't text": 12,
@@ -312,6 +319,39 @@ CASES = {
         "isn't a number helper",
     ),
     "alert repeat that isn't an entity": (lambda c: c.update(room={"alertRepeat": 15}), "isn't a number helper"),
+    "sensors combined by a list": (lambda c: c["zones"][0].update(combine={"env": ["mean"]}), "combines its sensors"),
+    "sensors combined by an unknown sum": (
+        lambda c: c["zones"][0].update(combine={"env": "average"}),
+        "combines its sensors",
+    ),
+    "sensors combined under an unknown class": (
+        lambda c: c["zones"][0].update(combine={"air": "mean"}),
+        "combines its sensors",
+    ),
+    "sensors combined by something that isn't by class": (
+        lambda c: c["zones"][0].update(combine="mean"),
+        "combines its sensors",
+    ),
+    "sensor name with a control character": (
+        lambda c: c["zones"][0]["sensors"][0].update(name="Left\x1b[31m"),
+        "short text",
+    ),
+    "device name with a newline": (lambda c: c["devices"][0].update(name="Fan\nHeater"), "short text"),
+    "two devices with one id": (
+        lambda c: c["devices"].append({"id": c["devices"][0]["id"], "zones": []}),
+        "Two devices have the id",
+    ),
+    "a device in a zone that isn't an id": (lambda c: c["devices"][0].update(zones=[["garden"]]), "doesn't exist"),
+    "lights-on helper in a group": (
+        lambda c: c["zones"][0].update(helpers={"day": {"at": "input_datetime.x"}}),
+        "time helper",
+    ),
+    "red light helper in a group": (
+        lambda c: c["zones"][0].update(helpers={"morning": {"min": "input_number.x"}}),
+        "number helper",
+    ),
+    "nested past anything the panel saves": (lambda c: c["zones"][0].update(helpers=_nested(21)), "nested too deeply"),
+    "nested past what Python can walk": (lambda c: c["zones"][0].update(notes=_nested(5000)), "nested too deeply"),
     "something that isn't zones, devices or room settings": (
         lambda c: c.update(scripts=["script.x"]),
         "zones, devices and room settings",
@@ -324,6 +364,88 @@ def test_a_bad_setup_is_refused_with_why(sample_config, name) -> None:
     change, why = CASES[name]
     with pytest.raises(InvalidConfig, match=why):
         validate_config(_bad(sample_config, change))
+
+
+@pytest.mark.parametrize(
+    "by", [None, {}, {"env": "mean", "soil": "median"}, {"env": "highest"}, {"soil": "lowest"}], ids=str
+)
+def test_a_zone_can_say_how_its_sensors_combine(sample_config, by) -> None:
+    sample_config["zones"][0]["combine"] = by
+    validate_config({"zones": sample_config["zones"], "devices": sample_config["devices"]})
+
+
+@pytest.mark.parametrize("name", [None, "", "Zelt 2 - Lüfter", " Fan ", "\U0001f331" * 100], ids=ascii)
+def test_a_sensor_and_a_device_keep_the_name_home_assistant_gives(sample_config, name) -> None:
+    sample_config["zones"][0]["sensors"][0]["name"] = name
+    sample_config["devices"][0]["name"] = name
+    validate_config({"zones": sample_config["zones"], "devices": sample_config["devices"]})
+
+
+BAD_NAMES = ["Left\x1b[31m", "Fan\nHeater", "x" * 101, 12, ["Fan"]]
+
+
+@pytest.mark.parametrize("name", BAD_NAMES, ids=ascii)
+def test_a_name_stored_before_it_was_refused_does_not_block_a_save(sample_config, name) -> None:
+    before = _bad(
+        sample_config, lambda c: (c["zones"][0]["sensors"][0].update(name=name), c["devices"][0].update(name=name))
+    )
+    c = copy.deepcopy(before)
+    c["zones"][0]["description"] = "By the door"
+    c["devices"][1]["name"] = "Renamed"
+    validate_config(c, before)
+    # Told apart by id, never by place in the list.
+    c["zones"].reverse()
+    c["devices"].reverse()
+    validate_config(c, before)
+
+
+def test_a_sensor_shared_with_a_linked_zone_keeps_its_stored_name_there(sample_config) -> None:
+    before = _room(sample_config)
+    sensor = _zone(before, "veg")["sensors"][0]
+    sensor["name"] = "Veg\nenvironment"
+    c = copy.deepcopy(before)
+    _zone(c, "nursery")["sensors"].append({**sensor, "pos": None})
+    validate_config(c, before)
+
+
+@pytest.mark.parametrize("before_name", ["Fan", "Fan\nheater", None], ids=ascii)
+@pytest.mark.parametrize("items", ["sensors", "devices"])
+def test_a_bad_name_this_save_brings_is_refused(sample_config, items, before_name) -> None:
+    def listed(c):
+        return c["devices"] if items == "devices" else c["zones"][0]["sensors"]
+
+    before = _bad(sample_config, lambda c: listed(c)[0].update(name=before_name))
+    # Changed on the one that has it, and the stored name put on another, new or not.
+    changed = _bad(before, lambda c: listed(c)[0].update(name="Fan\nHeater"))
+    moved = _bad(before, lambda c: listed(c)[1].update(name="Fan\nheater"))
+    added = _bad(before, lambda c: listed(c).append({"id": "new", "zones": [], "name": "Fan\nheater"}))
+    for c in (changed, moved, added):
+        with pytest.raises(InvalidConfig, match="has a name that isn't short text"):
+            validate_config(c, before)
+
+
+@pytest.mark.parametrize(
+    "before",
+    [
+        None,
+        {},
+        {"zones": None, "devices": None},
+        {"zones": [None, "garden", {"id": "garden"}, {"id": "garden", "sensors": "g-left"}], "devices": "dehu"},
+        {
+            "zones": [{"id": "garden", "sensors": [None, "g-left", {}, {"id": ["g-left"], "name": {}}]}],
+            "devices": [None],
+        },
+    ],
+    ids=str,
+)
+def test_a_stored_setup_in_any_shape_excuses_no_new_name(sample_config, before) -> None:
+    c = _bad(sample_config, lambda c: None)
+    validate_config(c, before)
+    for bad in (c["zones"][0]["sensors"][0], c["devices"][0]):
+        kept, bad["name"] = bad["name"], "Fan\nHeater"
+        with pytest.raises(InvalidConfig, match="has a name that isn't short text"):
+            validate_config(c, before)
+        bad["name"] = kept
 
 
 @pytest.mark.parametrize("name", ["Exhaust", "Lüfter Nacht - Zelt 2", "x" * 100, "\U0001f331" * 50])
@@ -632,6 +754,14 @@ LINK_CASES = {
     "a zone name that is only spaces": (
         lambda c: _zone(c, "garden").update(name="  "),
         "garden has a name that isn't short text",
+    ),
+    "one sensor listed twice in a zone": (
+        lambda c: _zone(c, "garden")["sensors"].append(_sensor(c, "garden", "g-left")),
+        "Environment left is in Zone: Garden twice. Take it out of Garden in Device identification, then add it back.",
+    ),
+    "one sensor listed twice in a linked zone that shares it": (
+        lambda c: _zone(c, "nursery")["sensors"].extend([_sensor(c, "veg", "v-env"), _sensor(c, "veg", "v-env")]),
+        "Veg environment is in Zone: Nursery twice. Take it out of Nursery in Device identification, then add it back.",
     ),
 }
 

@@ -18,7 +18,8 @@ hardware or reach the network.
 - **The backend never calls a service or sets a state,** never reads a config entry's `data` or `options`, and has
   no `requirements`. `scripts/check_backend_safety.py` enforces it.
 - **The frame's sandbox is exactly `allow-scripts`.** Never add `allow-same-origin`: with `allow-scripts` it undoes
-  the sandbox. The frame's CSP allows no network.
+  the sandbox. The frame's CSP lets it fetch and load nothing. It can't stop the frame replacing its own page, so the
+  host removes the frame if that happens.
 - **Only the host calls services,** and only for the write table in the plan. Each new write path raises
   `HOST_CALL_SERVICE_SITES` in `scripts/check_frontend_safety.py` in the same change as its tests.
 - **The host ships exactly as written:** `frontend/src/host.js` is copied, never bundled or minified, so what was
@@ -42,7 +43,12 @@ hardware or reach the network.
   environment, which has no reviewer, when something that ships has changed since the newest release. Both
   environments accept `main` only, `publish.yml` refuses anything but a beta version outside `release`, and
   `scripts/check_workflows.py` holds all of that in place. The scheduled run leaves a merge alone until `main` has been
-  quiet for five minutes. Validate runs on every pull request, into `dev` or `main`, not on merges: its last job
-  records the git tree it passed on, and Beta and Release build only a commit whose tree passed. For `main` that
-  record comes from the `dev` to `main` pull request (Beta runs Validate itself when `main` moved after that pull
-  request's last run).
+  quiet for five minutes. Validate runs on every pull request, into `dev`, `main` or a `patch/` branch, not on
+  merges: its last job records the git tree it passed on, and Beta and Release build only a commit whose tree
+  passed. For `main` that record comes from the `dev` to `main` pull request (Beta runs Validate itself when `main`
+  moved after that pull request's last run).
+- **A fix to the stable release** goes out as the next patch from a short-lived `patch/<version>` branch made from
+  the stable release's tag, and the same fix goes to `dev` as usual: the README's "Fixing a released version" has the
+  steps. Release still runs from `main`, with patch ticked, and `scripts/release_branch.py` checks the branch before it
+  is built. A `patch/` branch is published, like `main`, so it is the owner's: an agent may open the fix's pull request
+  into it when asked, and never merges anything into it.

@@ -1,5 +1,6 @@
 """The history command, against HA's own recorder: it serves only mapped readings, over a range the panel draws."""
 
+import asyncio
 from datetime import timedelta
 
 import pytest
@@ -88,6 +89,44 @@ async def test_only_mapped_readings_over_a_drawn_range_are_served(room, msg, cod
     r = await _history(room, **msg)
     assert not r["success"]
     assert r["error"]["code"] == code
+
+
+async def test_two_histories_are_read_at_once_and_the_rest_wait_their_turn(room, monkeypatch) -> None:
+    started, finish = [], asyncio.Event()
+
+    async def slow(_hass, _entities, hours, *_rest):
+        started.append(hours)
+        await finish.wait()
+        return {"hours": hours}
+
+    monkeypatch.setattr(f"custom_components.{DOMAIN}.websocket.async_history", slow)
+    ranges = [4, 6, 24, 72, 168, 4, 6]
+    for hours in ranges:
+        await room.send_json_auto_id(
+            {"type": f"{DOMAIN}/history", "entities": ["sensor.left_temp"], "hours": hours, "buckets": 300}
+        )
+    # Messages are taken in order, so once this one is answered every history before it has been asked for.
+    await room.send_json_auto_id({"type": "ping"})
+    assert (await room.receive_json())["type"] == "pong"
+    assert started == ranges[:2]
+    finish.set()
+    answers = [await room.receive_json() for _ in ranges]
+    assert started == ranges and sorted(a["result"]["hours"] for a in answers) == sorted(ranges)
+
+
+async def test_a_read_that_fails_gives_its_turn_back(room, monkeypatch) -> None:
+    async def broken(*_args):
+        raise RuntimeError("the recorder went away")
+
+    async def fine(*_args):
+        return {}
+
+    ask = {"entities": ["sensor.left_temp"], "hours": 4, "buckets": 300}
+    monkeypatch.setattr(f"custom_components.{DOMAIN}.websocket.async_history", broken)
+    for _ in range(3):
+        assert not (await _history(room, **ask))["success"]
+    monkeypatch.setattr(f"custom_components.{DOMAIN}.websocket.async_history", fine)
+    assert (await _history(room, **ask))["success"]
 
 
 async def test_history_is_for_admins_only(room, hass, hass_ws_client, hass_read_only_access_token) -> None:

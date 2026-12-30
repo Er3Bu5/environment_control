@@ -6,7 +6,7 @@
    what's saved, and the helper's value counts only once HA reports it. This only decides what to draw and what a report
    means; the host is what sends, and it checks every request against the setup it fetched itself. */
 import type { Catalog, CatalogAutomation, Room } from "./messages";
-import { AUTOMATION_GROUPS, type AutomationGroup, type AutomationLink, MAX_LINK_NAME, type RawConfig, type Zone, readLinks } from "./model";
+import { AUTOMATION_GROUPS, type AutomationGroup, type AutomationLink, MAX_LINK_NAME, type RawConfig, type Zone, readLinks, readZones } from "./model";
 import { type HaState, numberOf } from "./readings";
 import { parentOf } from "./family";
 
@@ -53,13 +53,8 @@ export interface AutoChange {
   label: string;
   before: string;
   after: string;
-}
-/* A question the panel's own guard dialog puts before going on. */
-export interface Question {
-  title: string;
-  text: string;
-  keep: string;
-  go: string;
+  /* The automation a change is for, listed under its label, since two can have the same name. */
+  entity?: string;
 }
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -82,7 +77,8 @@ export function ranWords(iso: string, now: number): string {
   const t = Date.parse(iso);
   if (!Number.isFinite(t)) return "";
   const d = new Date(t), at = `${two(d.getHours())}:${two(d.getMinutes())}`;
-  const days = Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(t).setHours(0, 0, 0, 0)) / 864e5);
+  /* HA's clock can run a little ahead of the viewer's, so a run still to come by this clock ran today, not on a date. */
+  const days = Math.max(0, Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(t).setHours(0, 0, 0, 0)) / 864e5));
   if (days === 0) return `today at ${at}`;
   if (days === 1) return `yesterday at ${at}`;
   const year = d.getFullYear() === new Date(now).getFullYear() ? "" : ` ${d.getFullYear()}`;
@@ -120,17 +116,20 @@ export function linkStanding(d: LinkDraft, zones: Zone[], entity: string): LinkS
 export const otherZoneText = (zone: string) => `This automation is already associated to Zone: ${zone}. Please remove it before associating it with a new zone.`;
 
 /* A switch after a tap. Absent, the row shows what HA reports and says nothing more. A sent command waits for the
-   report however late it comes, after giving up included, and a refused one says why. */
+   report however late it comes, after giving up included, and a refused one says why. While the host asks a person
+   about a failsafe nothing has been sent, so the row says nothing. */
 export type AutoWant = "on" | "off";
-export type AutoCtl = { status: "sending"; want: AutoWant } | { status: "stuck"; want: AutoWant } | { status: "error"; error: string };
+export type AutoCtl = { status: "asking"; want: AutoWant } | { status: "sending"; want: AutoWant } | { status: "stuck"; want: AutoWant } | { status: "error"; error: string };
 
+export const autoAsk = (on: boolean): AutoCtl => ({ status: "asking", want: on ? "on" : "off" });
 export const autoSend = (on: boolean): AutoCtl => ({ status: "sending", want: on ? "on" : "off" });
 
 /* The host's answer. A yes means HA took the call, not that the automation changed, so it goes on waiting unless the
-   report is already in. */
-export function autoAnswered(c: AutoCtl, r: { ok: boolean; error?: string }, st: HaState | undefined): AutoCtl | undefined {
+   report is already in. A failsafe kept on when the host asked is no error: the row goes back to what HA reports. */
+export function autoAnswered(c: AutoCtl, r: { ok: boolean; error?: string; code?: string }, st: HaState | undefined): AutoCtl | undefined {
   /* A refusal that comes after giving up still says why: the switch was never sent. */
   if (c.status === "error") return c;
+  if (!r.ok && r.code === "kept") return undefined;
   if (!r.ok) return { status: "error", error: r.error ?? "Home Assistant didn't take it." };
   return st?.state === c.want ? undefined : c;
 }
@@ -155,12 +154,23 @@ export function autosReported(ctl: Record<string, AutoCtl>, states: Record<strin
   return next;
 }
 
+/* A switch's line belongs to the link it was tapped on, so it goes once no zone links the automation: unlinked and
+   linked again, the row doesn't bring back a Not sent from before. */
+export function autosLinked(ctl: Record<string, AutoCtl>, zones: readonly Zone[]): Record<string, AutoCtl> | null {
+  const linked = new Set(zones.flatMap((z) => z.automations.map((a) => a.entity)));
+  const gone = Object.keys(ctl).filter((e) => !linked.has(e));
+  if (!gone.length) return null;
+  const next = { ...ctl };
+  for (const e of gone) delete next[e];
+  return next;
+}
+
 export interface AutoLine {
   text: string;
   tone: "" | "crit";
 }
 export function autoLine(c: AutoCtl | undefined, st: HaState | undefined): AutoLine | null {
-  if (!c) return null;
+  if (!c || c.status === "asking") return null;
   if (c.status === "sending") return { text: `Sent. Waiting for Home Assistant to report it ${c.want}.`, tone: "" };
   if (c.status === "error") return { text: `Not sent. ${c.error}`, tone: "crit" };
   return { text: `Not confirmed. Home Assistant still reports it ${st?.state ?? "missing"}. Try again.`, tone: "crit" };
@@ -171,7 +181,7 @@ export interface AutoRow {
   name: string;
   state: AutoState;
   on: boolean;
-  /* Held while a tap waits for its report, and on anything that can't be switched. */
+  /* Held while a tap waits for the host's question or for its report, and on anything that can't be switched. */
   locked: boolean;
   sub: string;
   line: AutoLine | null;
@@ -184,21 +194,29 @@ export function autoRow(link: AutomationLink, st: HaState | undefined, ctl: Auto
   /* HA says null for one that never ran. Anything else that isn't a time says nothing, rather than claiming that. */
   const when = ran ? `Last triggered ${ran}.` : last === null ? "Never triggered." : "";
   const sub = [STATE_WORDS[state], when].filter(Boolean).join(" ");
-  return { link, name: linkName(link, st), state, on: state === "on", locked: (state !== "on" && state !== "off") || ctl?.status === "sending", sub, line: autoLine(ctl, st), ro: false };
+  return { link, name: linkName(link, st), state, on: state === "on", locked: (state !== "on" && state !== "off") || ctl?.status === "asking" || ctl?.status === "sending", sub, line: autoLine(ctl, st), ro: false };
 }
 /* Nothing from the linked zone is ever sent for it, so it has no command to wait on and nothing to lock. */
 export function roRow(link: AutomationLink, st: HaState | undefined, now: number): AutoRow {
   return { ...autoRow(link, st, undefined, now), locked: false, line: null, ro: true };
 }
 
-/* A linked zone shows every one of its parent's automations for the chip, after its own, read only. The parent link is
-   the only way one zone's automations show in another. */
-export function parentLinks(zones: readonly Zone[], z: Zone, chip: AutoChip): AutomationLink[] {
+/* Rows go by the name they show, as Link automations lists them, rather than the order they happen to be stored in. */
+function byName(links: AutomationLink[], states: Record<string, HaState>): AutomationLink[] {
+  return links
+    .map((link) => ({ link, name: linkName(link, states[link.entity]) }))
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) || a.link.entity.localeCompare(b.link.entity))
+    .map((r) => r.link);
+}
+
+/* A linked zone shows every one of its parent's automations for the chip, after its own, read only, group by group as
+   the parent shows them. The parent link is the only way one zone's automations show in another. */
+export function parentLinks(zones: readonly Zone[], z: Zone, chip: AutoChip, states: Record<string, HaState>): AutomationLink[] {
   const p = parentOf(zones, z);
-  return p ? linksOf(p, chip) : [];
+  return p ? groupsOf(chip).flatMap((g) => byName(p.automations.filter((a) => a.group === g), states)) : [];
 }
 /* Whether the parent has any at all, on any chip: then the asterisk line and the show or hide control are there. */
-export const parentHasAutos = (zones: readonly Zone[], z: Zone): boolean => AUTO_CHIPS.some((c) => parentLinks(zones, z, c).length > 0);
+export const parentHasAutos = (zones: readonly Zone[], z: Zone): boolean => !!parentOf(zones, z)?.automations.length;
 export const fromParentText = (parent: string) => `These belong to Zone: ${parent} and run devices this zone shares. Edit in ${parent}.`;
 export const starText = (parent: string) => `Zone: ${parent} has automations in this group that also run here.`;
 export const showFromText = (parent: string) => `Show automations from Zone: ${parent}`;
@@ -212,17 +230,9 @@ export function parentFailsafeNotice(parent: string, off: { name: string }[]): s
   return `${what} nothing puts that hardware back. Edit in ${parent}.`;
 }
 
-/* Switching a failsafe off is a safety decision, so it asks first. Switching one on, and alerts and control either way,
-   don't. Asked only while HA reports it on, since that's the only time the tap switches it off. */
-export function offQuestion(link: AutomationLink, st: HaState | undefined): Question | null {
-  if (link.group !== "failsafe" || autoState(st) !== "on") return null;
-  return {
-    title: `Switch off ${linkName(link, st)}?`,
-    text: "It's a failsafe: it puts hardware back when something goes wrong. While it's off, Home Assistant won't do that. You can switch it on again here.",
-    keep: "Keep it on",
-    go: "Switch off",
-  };
-}
+/* Whether the host puts this to a person before it sends it: a failsafe going off, by any zone's stored link, as the host
+   judges it. Switching one on, and alerts and control either way, go straight through. The frame only waits by this. */
+export const asksFirst = (zones: readonly Zone[], entity: string, on: boolean): boolean => !on && zones.some((z) => z.automations.some((a) => a.entity === entity && a.group === "failsafe"));
 
 /* Counts of what HA reports on. Unavailable and gone count in the total, so a dead one isn't hidden from it. */
 export interface AutoCount {
@@ -262,7 +272,7 @@ export interface GroupView {
 export function groupViews(z: Zone, chip: AutoChip, states: Record<string, HaState>): GroupView[] {
   return groupsOf(chip)
     .map((group) => {
-      const links = z.automations.filter((a) => a.group === group);
+      const links = byName(z.automations.filter((a) => a.group === group), states);
       return { group, title: GROUP[group].title, count: countWords(countOf(links, states)), links };
     })
     .filter((g) => g.links.length);
@@ -329,6 +339,13 @@ export function repeatChanges(room: Room | undefined, states: Record<string, HaS
   const unit = unitOf(st);
   return [{ label: "Alert repeat window", before: `${st.state}${unit}`, after: `${t}${unit}` }];
 }
+/* A box typed to the helper's own value is no change, and stays none when the helper then moves: it follows the helper
+   again, rather than holding the old value up as a change nobody made. */
+export function repeatKept(room: Room | undefined, before: Record<string, HaState>, after: Record<string, HaState>, typed: string | undefined): string | undefined {
+  const entity = room?.alertRepeat, was = entity ? before[entity] : undefined;
+  if (typed === undefined || !usable(was) || after[entity!]?.state === was.state) return typed;
+  return repeatChanges(room, before, typed).length ? typed : undefined;
+}
 export const repeatValue = (typed: string) => Number(typed.trim());
 export const repeatNote = (entity: string) =>
   `This changes every alert in Home Assistant, not just this zone's. On your helper, ${entity}. Every alert follows it straight away.`;
@@ -363,16 +380,20 @@ export interface LinkDraft {
   /* By automation: the panel's names as saved, and as typed. Only a ticked one's counts. */
   wasNames: Record<string, string>;
   names: Record<string, string>;
+  /* Unticked here because another window just linked them to another zone, for the notice, until they're free again. */
+  taken: string[];
   q: string;
   /* Show automations in other zones: off, they're hidden and counted. It lasts as long as the page. */
   others: boolean;
   /* The Automations page's chip it was opened from, to go back to; null when opened from Setup. */
   from: AutoChip | null;
 }
+const groupsByEntity = (links: AutomationLink[]): Record<string, AutomationGroup> => Object.fromEntries(links.map((a) => [a.entity, a.group]));
+const namesByEntity = (links: AutomationLink[]): Record<string, string> => Object.fromEntries(links.flatMap((a) => (a.name ? [[a.entity, a.name]] : [])));
+const sameRecord = (a: Record<string, string>, b: Record<string, string>) => Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((k) => a[k] === b[k]);
 export function openLinks(z: Zone, from: AutoChip | null): LinkDraft {
-  const was = Object.fromEntries(z.automations.map((a) => [a.entity, a.group]));
-  const wasNames = Object.fromEntries(z.automations.flatMap((a) => (a.name ? [[a.entity, a.name]] : [])));
-  return { zoneId: z.id, was, pick: { ...was }, wasNames, names: { ...wasNames }, q: "", others: false, from };
+  const was = groupsByEntity(z.automations), wasNames = namesByEntity(z.automations);
+  return { zoneId: z.id, was, pick: { ...was }, wasNames, names: { ...wasNames }, taken: [], q: "", others: false, from };
 }
 /* Ticked again, one the zone had saved goes back to its own group; a new one starts in the group its name suggests. */
 export function toggleLink(d: LinkDraft, entity: string): void {
@@ -444,7 +465,7 @@ export function linkList(d: LinkDraft, zones: Zone[], automations: CatalogAutoma
   const listed = new Set(automations.map((a) => a.entity_id));
   const kept = [...new Set([...Object.keys(d.was), ...Object.keys(d.pick)])].filter((e) => !listed.has(e));
   const items = [
-    ...automations.map((a) => ({ entity: a.entity_id, name: states[a.entity_id] ? autoName(a.entity_id, states[a.entity_id]) : a.name, area: a.area, state: states[a.entity_id]?.state ?? a.state, listed: true })),
+    ...automations.map((a) => ({ entity: a.entity_id, name: haNameOf(a.entity_id, [a], states), area: a.area, state: states[a.entity_id]?.state ?? a.state, listed: true })),
     ...kept.map((e) => ({ entity: e, name: autoName(e, states[e]), area: null, state: states[e]?.state ?? null, listed: false })),
   ].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) || a.entity.localeCompare(b.entity));
   const words = d.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -489,7 +510,20 @@ export const hiddenWords = (n: number) => (n === 1 ? "1 is hidden because anothe
 
 export const linkLabel = (g: AutomationGroup | undefined) => (g === undefined ? "Not linked" : GROUP[g].title);
 
-const haNameOf = (e: string, automations: CatalogAutomation[], states: Record<string, HaState>) => automations.find((a) => a.entity_id === e)?.name ?? autoName(e, states[e]);
+/* Home Assistant's name for an automation, one for the list and the review: the one it reports now, since its list of
+   them is only read as a page opens, else the list's, else the entity id. */
+const haNameOf = (e: string, automations: CatalogAutomation[], states: Record<string, HaState>) => {
+  const now = autoName(e, states[e]);
+  return now !== e ? now : (automations.find((a) => a.entity_id === e)?.name ?? e);
+};
+
+/* The notice for the ones in taken, a line each, by the name the list has for them. */
+export function takenLines(d: LinkDraft, zones: Zone[], automations: CatalogAutomation[], states: Record<string, HaState>): string[] {
+  return d.taken.flatMap((e) => {
+    const at = linkStanding(d, zones, e);
+    return at.kind === "other" ? [`${haNameOf(e, automations, states)} was just linked to Zone: ${at.zone}, so it's no longer ticked here.`] : [];
+  });
+}
 
 /* Every automation whose group differs from what's saved, Not linked included, then every ticked one whose name does,
    as the review lists them. A group change names the automation as the zone knows it now. A rename reads from the name
@@ -498,11 +532,11 @@ export function linkChanges(d: LinkDraft, automations: CatalogAutomation[], stat
   const out: AutoChange[] = [];
   for (const e of new Set([...Object.keys(d.was), ...Object.keys(d.pick)])) {
     const before = linkLabel(d.was[e]), after = linkLabel(d.pick[e]);
-    if (before !== after) out.push({ label: d.wasNames[e] || haNameOf(e, automations, states), before, after });
+    if (before !== after) out.push({ label: d.wasNames[e] || haNameOf(e, automations, states), before, after, entity: e });
   }
   for (const e of Object.keys(d.pick)) {
     const ha = haNameOf(e, automations, states), before = (d.was[e] !== undefined && d.wasNames[e]) || ha, after = typedName(d, e) || ha;
-    if (before !== after) out.push({ label: "Name", before, after });
+    if (before !== after) out.push({ label: "Name", before, after, entity: e });
   }
   return out;
 }
@@ -513,31 +547,63 @@ export function linkNote(d: LinkDraft): string {
   return `Only Environment Control changes, and Home Assistant keeps running every automation as it is.${fresh ? " Home Assistant asks you before a newly linked one can be switched from here." : ""}`;
 }
 
-/* A link that stays keeps its id, so the frame never names a different automation by an id it used before. A new one
-   gets a fresh a<number> past the highest the zone had, never one it had. */
+/* The host switches a zone's link by its id, looked up in the setup it fetched, while a frame can still hold an older
+   setup. So a new link's id comes from its automation: an id freed by an earlier save only ever comes back naming the
+   same automation. Ids stop at 64 characters and an object id can run to 200, so a long one keeps its start and a hash
+   of the whole. The a<number> ids given before never take this form, so a link that kept one can't clash with it. */
+export function linkIdFor(entity: string): string {
+  const object = entity.slice(entity.indexOf(".") + 1);
+  if (object.length <= 62) return `e-${object}`;
+  let h = 0xcbf29ce484222325n;
+  for (let i = 0; i < entity.length; i++) h = ((h ^ BigInt(entity.charCodeAt(i))) * 0x100000001b3n) & 0xffffffffffffffffn;
+  return `e-${object.slice(0, 45)}-${h.toString(16).padStart(16, "0")}`;
+}
+
+/* A link that stays keeps its id, in its saved place; a new one goes after them. */
 export function linksToSave(had: AutomationLink[], pick: Record<string, AutomationGroup>, names: Record<string, string>): AutomationLink[] {
-  const used = new Set(had.map((a) => a.id));
-  let n = had.reduce((m, a) => Math.max(m, /^a\d+$/.test(a.id) ? Number(a.id.slice(1)) : 0), 0);
   /* The backend refuses an empty name, so one left empty is no name at all rather than "". */
   const named = (entity: string) => (names[entity]?.trim() ? { name: names[entity].trim() } : {});
   const kept = had.filter((a) => pick[a.entity] !== undefined).map((a) => ({ id: a.id, entity: a.entity, group: pick[a.entity], ...named(a.entity) }));
   const fresh = Object.keys(pick)
     .filter((e) => !had.some((a) => a.entity === e))
-    .map((entity) => {
-      let id: string;
-      do id = `a${++n}`;
-      while (used.has(id));
-      used.add(id);
-      return { id, entity, group: pick[entity], ...named(entity) };
-    });
+    .map((entity) => ({ id: linkIdFor(entity), entity, group: pick[entity], ...named(entity) }));
   return [...kept, ...fresh];
 }
 
-/* Applied to the zone as saved at the moment of saving, so ids come from what's stored, not from when the page opened. */
-export function applyLinks(c: RawConfig, zoneId: string, pick: Record<string, AutomationGroup>, names: Record<string, string>): void {
-  const z = c.zones.find((x) => x.id === zoneId);
+/* The draft holds edits to the zone's links as saved. Another window can save links while it's open, so they're carried
+   onto what's saved now: anything the draft didn't change is taken in as saved, and its own changes stay. Otherwise
+   applying would undo a link made elsewhere, with the review never listing it. One ticked here that's now linked to
+   another zone goes, with the name typed for it, since it can't be linked here as well. */
+export function rebaseLinks(d: LinkDraft, zones: Zone[]): LinkDraft {
+  const links = zones.find((z) => z.id === d.zoneId)?.automations ?? [], was = groupsByEntity(links), wasNames = namesByEntity(links);
+  const elsewhere = (e: string) => linkStanding({ ...d, was }, zones, e).kind === "other";
+  const gone = Object.keys(d.pick).filter(elsewhere), taken = [...d.taken.filter(elsewhere), ...gone];
+  if (sameRecord(was, d.was) && sameRecord(wasNames, d.wasNames) && !gone.length && taken.length === d.taken.length) return d;
+  const pick = { ...was }, names = { ...wasNames };
+  for (const e of new Set([...Object.keys(d.was), ...Object.keys(d.pick)])) {
+    if (d.pick[e] === d.was[e]) continue;
+    if (d.pick[e] === undefined) delete pick[e];
+    else pick[e] = d.pick[e];
+  }
+  for (const e of new Set([...Object.keys(d.wasNames), ...Object.keys(d.names)])) {
+    if (d.names[e] === d.wasNames[e]) continue;
+    if (d.names[e] === undefined) delete names[e];
+    else names[e] = d.names[e];
+  }
+  for (const e of gone) {
+    delete pick[e];
+    delete names[e];
+  }
+  return { ...d, was, pick, wasNames, names, taken };
+}
+
+/* Applied to the zone as saved at the moment of saving: the draft's changes and nothing else, so ids come from what's
+   stored and a link another window made in the meantime stays. */
+export function applyLinks(c: RawConfig, d: LinkDraft): void {
+  const z = c.zones.find((x) => x.id === d.zoneId);
   if (!z) return;
-  const links = linksToSave(readLinks(z.automations), pick, names);
+  const had = readLinks(z.automations), now = rebaseLinks(d, readZones(c.zones));
+  const links = linksToSave(had, now.pick, now.names);
   if (links.length) z.automations = links;
   else delete z.automations;
 }
