@@ -93,3 +93,6 @@ jobs:
       # The commit validated checked: main's, or the patch branch's head as it was then, never wherever it is now.
       ref: ${{ needs.validated.outputs.sha }}
       publish: ${{ !inputs.dry_run }}
+    # The release environment's, which publish.yml's publish job reads: this job itself has no such secret.
+    secrets:
+      TAG_KEY: ${{ secrets.TAG_KEY }}

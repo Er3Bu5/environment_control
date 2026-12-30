@@ -189,6 +189,18 @@ checks, no force pushes) without restricting deletion, and with **Do not require
 Without that tick GitHub can refuse to create the branch in step 1, since the tagged commit it starts from needn't have
 passed the checks itself. The `release` environment still accepts `main` only.
 
+### Release tags
+
+Beta and Release push a release's tag with a deploy key that nobody keeps a copy of, and a ruleset stops anything else
+making one. This needs three settings, made once:
+
+- a deploy key with write access, the only one the repository has, since a ruleset lets every deploy key past or none;
+- its private half as the secret `TAG_KEY` in both the `beta` and the `release` environment, which accept `main` only;
+- a ruleset on all tags that restricts creations, updates and deletions, with deploy keys alone on its bypass list.
+
+To replace the key, make a new pair, put the new private half in both environments and swap the deploy key. If a run
+stops between making the tag and publishing the release, Beta fails until that run's failed job is started again.
+
 ## License
 
 Copyright (C) 2026 Er3Bu5. Licensed under the [GNU Affero General Public License v3.0 only](LICENSE).
