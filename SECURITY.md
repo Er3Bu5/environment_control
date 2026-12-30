@@ -52,7 +52,8 @@ The security model:
 - The backend checks every command again, serves admins only, and never calls a service, sets a state or reaches
   the network.
 - Releases are built by CI from the commit they're tagged on, only once the tests have passed on that exact content,
-  and carry a build attestation.
+  and carry a build attestation. The npm packages the build uses run in a job of their own, and all the release takes
+  from it is the sandboxed page.
 
 A way around any of these is in scope: for example the frame reaching your login, Home Assistant's page, or
 anything it isn't shown, the frame getting the host to write something outside its list or limits, a non-admin

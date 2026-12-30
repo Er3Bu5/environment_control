@@ -51,10 +51,24 @@ def grant(name, scope, level):
 
 def setup_node(key, value):
     def change(spec):
-        step = next(s for s in spec["jobs"]["build"]["steps"] if "setup-node" in s.get("uses", ""))
+        step = next(s for s in spec["jobs"]["frame"]["steps"] if "setup-node" in s.get("uses", ""))
         step["with"] = {k: v for k, v in step["with"].items() if k != key} | ({} if value is None else {key: value})
 
     return change
+
+
+def step_with(name, text, key, value):
+    """Set a key of the one step of a publish.yml job that has this text in it."""
+
+    def change(spec):
+        (step,) = [s for s in spec["jobs"][name]["steps"] if text in str(s)]
+        step[key] = value
+
+    return edit("publish.yml", change)
+
+
+def add_step(name, step):
+    return edit("publish.yml", lambda spec: spec["jobs"][name]["steps"].insert(1, step))
 
 
 TAG_KEY = {"TAG_KEY": "${{ secrets.TAG_KEY }}"}
@@ -113,6 +127,27 @@ REFUSED = {
     ),
     "every Validate job given the tag key": edit("validate.yml", lambda spec: spec.update(env=TAG_KEY)),
     "the release build reading the tag key": edit("publish.yml", job("build", "env", TAG_KEY)),
+    "the job that makes the zip running npm": add_step("build", {"run": "npm ci --ignore-scripts"}),
+    "the publish job running node": add_step("publish", {"run": "node notes.mjs"}),
+    "the frame job's files put in the checkout": step_with(
+        "build", "download-artifact", "with", {"name": "frame-${{ inputs.version }}"}
+    ),
+    "the frame job's files taken twice": add_step(
+        "build", {"uses": f"actions/download-artifact@{'0' * 40}", "with": {"pattern": "*"}}
+    ),
+    "the zip taken by a name any job can use": step_with(
+        "publish", "download-artifact", "with", {"name": "environment_control-${{ inputs.version }}"}
+    ),
+    "a zip id from another job": edit(
+        "publish.yml", job("build", "outputs", {"artifact": "${{ needs.frame.outputs.artifact }}"})
+    ),
+    "all the frame job's files added to the zip": step_with(
+        "build", "frame.js", "run", 'cp "$RUNNER_TEMP"/frame/* custom_components/environment_control/frontend/\n'
+    ),
+    "the panel's check skipped": step_with("build", "check_frontend_safety", "if", "${{ inputs.publish }}"),
+    "the panel's check failing with no effect": step_with("build", "check_frontend_safety", "continue-on-error", True),
+    "one of the frame job's files run in the build": add_step("build", {"run": "bash ${{ runner.temp }}/frame/zip.sh"}),
+    "an output from the frame job": edit("publish.yml", job("frame", "outputs", {"name": "${{ steps.a.outputs.b }}"})),
 }
 
 

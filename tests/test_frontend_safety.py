@@ -88,6 +88,7 @@ def test_a_line_that_writes_html_is_refused_in_the_frame(tmp_path, monkeypatch, 
 
 
 SCRIPT = "const a = 1 < 2; /* <!-- */ customElements.define('ec-app', App);"
+COMMENT = "/* Built by frontend/build.mjs: the sandboxed frame's whole page. Version 1.0.1b1. */"
 VIEWPORT = '<meta name="viewport" content="width=device-width, initial-scale=1"><style>body{margin:0}</style>'
 
 
@@ -104,11 +105,46 @@ def _frame_js(head: str, script: str = SCRIPT) -> str:
         f"<body><ec-app></ec-app><script>{script}</script></body></html>"
     )
     held = json.dumps(page).replace("</", "<\\/").replace("<!--", "<\\!--")
-    return f"/* Built by frontend/build.mjs. */\nexport default {held};\n"
+    return f"{COMMENT}\nexport default {held};\n"
+
+
+GOOD = _frame_js(_csp() + VIEWPORT)
 
 
 def test_the_page_build_writes_passes():
-    assert check.built_page(_frame_js(_csp() + VIEWPORT)) == []
+    assert check.built_page(GOOD) == []
+
+
+def test_the_comment_is_the_one_build_writes():
+    build = (ROOT / "frontend" / "build.mjs").read_text(encoding="utf-8")
+    assert COMMENT.replace("1.0.1b1", "${version}") + "\\nexport default ${asJs};\\n" in build
+
+
+# Each would run in Home Assistant's page, which imports frame.js.
+NOT_ONE_STRING = {
+    "a line before the comment": f"go();\n{GOOD}",
+    "a line after the comment": GOOD.replace("*/\n", "*/\ngo();\n"),
+    "a line after the export": f"{GOOD}go();\n",
+    "code on the export's line": GOOD.replace(";\n", "; go();\n"),
+    "code between two strings": GOOD.replace(";\n", '; go(); "";\n'),
+    "a string with something added": GOOD.replace(";\n", ' + go() + "";\n'),
+    "code in the comment's line": GOOD.replace("1.0.1b1", "1.0.1b1 */ go(); /*"),
+    "a comment that ends early": GOOD.replace("1.0.1b1. */", "1.0.1b1. */ go();"),
+    "a line break inside the string": GOOD.replace("<ec-app>", "\r<ec-app>"),
+    "a string only a script reads": GOOD.replace("<ec-app>", "\\x3cec-app>"),
+    "a template in place of the string": GOOD.replace('default "', "default `${go()}").replace('";\n', "`;\n"),
+    "an import": GOOD.replace("export default", 'import "https://x.test/a.js"; export default'),
+    "nothing exported": f"{COMMENT}\nexport const page = 1;\n",
+    "an empty file": "",
+}
+
+
+@pytest.mark.parametrize("frame_js", NOT_ONE_STRING.values(), ids=NOT_ONE_STRING.keys())
+def test_anything_beside_the_page_is_refused(frame_js):
+    assert frame_js != GOOD
+    assert check.built_page(frame_js) == [
+        "frame.js must be build.mjs's comment and one string, with nothing else in it"
+    ]
 
 
 PAGES = {
@@ -129,7 +165,7 @@ PAGES = {
     ),
     "a second script": (_frame_js(_csp() + VIEWPORT, f"{SCRIPT}</script><script>go()"), "must have one script"),
     "a hash of some other script": (_frame_js(_csp("go()") + VIEWPORT), "the script the page has"),
-    "nothing exported": ("export const page = 1;", "no-network CSP first"),
+    "some other page": (f'{COMMENT}\nexport default "<p>";\n', "no-network CSP first"),
 }
 
 

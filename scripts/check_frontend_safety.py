@@ -12,6 +12,7 @@
   on the host's window, and everything else on the channel.
 - The frame's source has no network, no eval and no service calls, and writes no HTML from strings, which could bring in
   a link or a page of its own even where no script runs.
+- The built frame.js is one comment and one string, the page, and nothing that runs in HA's page, where it's imported.
 - The built frame carries the no-network CSP ahead of anything it governs, and the one script it allows by hash is the
   one in the page.
 Usage: python3 scripts/check_frontend_safety.py [repo_root]
@@ -119,6 +120,11 @@ FRAME_BANNED = {
     "unsafeHTML": r"\bunsafe(HTML|SVG|MathML|Static)\b",
     "lit's static templates": r"\bstatic-html\b",
 }
+# The whole of frame.js. The host imports it into HA's page, so anything beside the string would run there.
+FRAME_JS = re.compile(
+    r"/\* Built by frontend/build\.mjs: the sandboxed frame's whole page\. Version [0-9.b]+\. \*/\n"
+    r'export default (?P<page>".*");\n'
+)
 # The built page: the CSP comes before anything it could govern, and the page has one script, the last thing in it.
 PAGE = re.compile(
     r"""<!doctype html><html lang="en"><head><meta charset="utf-8">"""
@@ -131,9 +137,15 @@ PAGE = re.compile(
 
 def built_page(frame_js: str) -> list[str]:
     """Problems with the page the built frame.js holds, as frontend/build.mjs writes it."""
-    held = re.search(r'^export default (".*");$', frame_js, re.MULTILINE)
-    # build.mjs also escapes the start of an HTML comment, which JSON has no escape for.
-    page = json.loads(held[1].replace("<\\!--", "<!--")) if held else ""
+    held = FRAME_JS.fullmatch(frame_js)
+    try:
+        # One string and nothing after it, or this raises. build.mjs also escapes the start of an HTML comment, which
+        # JSON has no escape for.
+        page = json.loads(held["page"].replace("<\\!--", "<!--")) if held else None
+    except ValueError:
+        page = None
+    if page is None:
+        return ["frame.js must be build.mjs's comment and one string, with nothing else in it"]
     m = PAGE.fullmatch(page)
     if not m:
         return ["the built frame must be the one page build.mjs writes, with the no-network CSP first in its head"]

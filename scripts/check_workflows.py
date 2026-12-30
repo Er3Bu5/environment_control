@@ -17,8 +17,11 @@ And it holds what a full release has to get past before it asks for that approva
 what it may build (main's commit, or for a fix to the stable release the head of patch/<version>, checked), checks on
 every real release that Validate passed on that commit's tree, and builds that very commit.
 
-Last, it keeps the key that makes release tags with publish.yml's publish job: Beta and Release pass it on by name, and
-no other job is given it or any other secret.
+It keeps the key that makes release tags with publish.yml's publish job: Beta and Release pass it on by name, and no
+other job is given it or any other secret.
+
+Last, it keeps npm packages out of the job that makes the zip: publish.yml's frame job alone runs them, and the zip is
+made from a checkout of its own and that job's frame.js, checked.
 Usage: python3 scripts/check_workflows.py [repo_root]
 """
 
@@ -48,6 +51,22 @@ PUBLISH = "./.github/workflows/publish.yml"
 TAG_KEY = {"TAG_KEY": "${{ secrets.TAG_KEY }}"}
 # An expression that reads a secret other than the run's own token.
 SECRET = re.compile(r"\$\{\{(?:'[^']*'|(?!\}\}).)*secrets\b(?!-|\.GITHUB_TOKEN\b)", re.IGNORECASE)
+# Node or npm, run or set up. In publish.yml only the frame job may have either.
+NODE = re.compile(r"\b(setup-node|node|npm|npx|corepack|yarn|pnpm)\b")
+# What publish.yml's jobs take from the ones before, and how the build job adds the panel.
+TAKEN = [
+    ("build", {"name": "frame-${{ inputs.version }}", "path": "${{ runner.temp }}/frame"}),
+    ("publish", {"artifact-ids": "${{ needs.build.outputs.artifact }}"}),
+]
+ADD_PANEL = {
+    "name": "Add the panel",
+    "run": """\
+mkdir custom_components/environment_control/frontend
+cp frontend/src/host.js "$RUNNER_TEMP/frame/frame.js" custom_components/environment_control/frontend/
+python3 scripts/check_frontend_safety.py
+""",
+}
+RUNNER_TEMP = re.compile(r"runner[._]temp", re.IGNORECASE)
 PINNED_ACTION = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}$")
 
 
@@ -181,6 +200,35 @@ def misplaced_secrets(workflows: Path) -> list[str]:
     return out
 
 
+def packages_near_the_zip(workflows: Path) -> list[str]:
+    """Problems with what npm packages can reach in a release: the sandboxed frame's page, and nothing else."""
+    jobs = yaml.safe_load((workflows / "publish.yml").read_text())["jobs"]
+    out = []
+    for job_id, job in jobs.items():
+        if job_id != "frame" and NODE.search(json.dumps(job.get("steps"))):
+            out.append(f"publish.yml job '{job_id}' runs node or npm, which only the frame job may")
+    taken = [
+        (job_id, step.get("with"))
+        for job_id, job in jobs.items()
+        for step in job.get("steps") or []
+        if str(step.get("uses")).startswith("actions/download-artifact@")
+    ]
+    if taken != TAKEN:
+        out.append(
+            "publish.yml must take the frame job's files outside the checkout, and the zip by the build's own id"
+        )
+    if (jobs["build"].get("outputs") or {}) != {"artifact": "${{ steps.upload.outputs.artifact-id }}"}:
+        out.append("publish.yml's build job doesn't hand on the id of the zip it made")
+    # The whole step, so one that skips it or carries on after a failure is refused too.
+    if [step for step in jobs["build"]["steps"] if "run" in step and RUNNER_TEMP.search(str(step))] != [ADD_PANEL]:
+        out.append("publish.yml's build job must add its own host.js and the frame's frame.js alone, then check them")
+    if "outputs" in jobs["frame"]:
+        out.append(
+            "publish.yml's frame job must hand on its file alone: an output could end up in another job's script"
+        )
+    return out
+
+
 def main() -> int:
     root = Path(sys.argv[1] if len(sys.argv) > 1 else ".").resolve()
     workflows = root / ".github" / "workflows"
@@ -207,6 +255,7 @@ def main() -> int:
     problems += unapproved_publishing(workflows)
     problems += unchecked_releases(workflows)
     problems += misplaced_secrets(workflows)
+    problems += packages_near_the_zip(workflows)
     for p in problems:
         print(f"FAIL {p}")
     print(f"workflows: {'FAIL' if problems else 'PASS'} ({calls} calls checked)")
