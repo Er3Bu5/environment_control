@@ -11,9 +11,6 @@ you find a way to break its security, please report it privately, as below.
 | Betas (pre-releases) | Fixed in the next beta |
 | Older stable releases | No: update to the latest |
 
-There is no stable release yet. Until 1.0.0 every release is a beta, built from `main`, and a fix ships in the next
-beta, so stay on the newest one.
-
 ## Reporting a vulnerability
 
 Please don't open a public issue or pull request for a vulnerability. Use GitHub's private reporting instead: on this
@@ -23,7 +20,7 @@ repository's maintainers can see the report.
 
 Include what you can of:
 
-- the version you run (such as 0.1.4b7) and your Home Assistant version,
+- the version you run (such as 1.0.0) and your Home Assistant version,
 - what an attacker can do, and what they need first: an admin login, any login, or only the ability to name an
   entity or set its state,
 - the steps to reproduce it, or a proof of concept,

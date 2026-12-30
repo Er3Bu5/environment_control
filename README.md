@@ -4,7 +4,7 @@ A Home Assistant panel for grow-room climate and lights: live readings against y
 placement of every sensor and device in each zone, and the controls, limits, day and night times and
 automations that otherwise live across several dashboards.
 
-**Status: in betas.** What the panel does:
+What the panel does:
 
 - **Zones,** set up in the panel: their sensors and devices, a map of the space with each one placed on
   it, and each sensor's leaf temperature offset. A zone can be linked to a parent zone it shares hardware
@@ -117,9 +117,8 @@ From Home Assistant's Marketplace (2026.11 and later), which needs a GitHub conn
 repository added by link:
 
 1. Go to Settings, Marketplace, select **Add from link**, and enter `Er3Bu5/environment_control`.
-2. For betas (see [Releases](#releases)), open the three-dot menu on its page and select **Include
-   pre-releases**. Until the first full release is published every release is a beta, so select it:
-   otherwise the Marketplace offers the latest commit, which doesn't contain the built panel.
+2. Only if you want betas too (see [Releases](#releases)), open the three-dot menu on its page and select
+   **Include pre-releases**.
 3. Select **Install**. The Marketplace downloads the release zip and opens the setup step.
 
 The panel appears in the sidebar for admins. Updates are offered in the Marketplace and need a
