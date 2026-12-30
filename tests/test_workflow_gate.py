@@ -57,6 +57,7 @@ def setup_node(key, value):
     return change
 
 
+TAG_KEY = {"TAG_KEY": "${{ secrets.TAG_KEY }}"}
 RELEASE_ON_PUSH = {
     "on": {"push": {"branches": ["dev"]}},
     "permissions": {},
@@ -100,6 +101,18 @@ REFUSED = {
     "the release build asking setup-node to cache by itself": edit(
         "publish.yml", setup_node("package-manager-cache", True)
     ),
+    "Beta handing on every secret": edit("beta.yml", job("beta", "secrets", "inherit")),
+    "Release not passing the tag key": edit("release.yml", job("publish", "secrets", None)),
+    "Beta passing the tag key to Validate": edit("beta.yml", job("validate", "secrets", TAG_KEY)),
+    "a Validate job reading the tag key": edit("validate.yml", job("backend", "env", TAG_KEY)),
+    "a Validate job reading the tag key on a new line": edit(
+        "validate.yml", job("backend", "env", {"KEY": "${{\nsecrets.TAG_KEY }}"})
+    ),
+    "a Validate job reading every secret": edit(
+        "validate.yml", job("backend", "env", {"ALL": "${{ format('}}{0}', toJSON(Secrets)) }}"})
+    ),
+    "every Validate job given the tag key": edit("validate.yml", lambda spec: spec.update(env=TAG_KEY)),
+    "the release build reading the tag key": edit("publish.yml", job("build", "env", TAG_KEY)),
 }
 
 

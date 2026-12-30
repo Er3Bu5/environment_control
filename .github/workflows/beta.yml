@@ -72,11 +72,19 @@ jobs:
       - name: Work out the version
         id: next
         if: ${{ steps.quiet.outputs.newest == 'true' || github.event_name == 'workflow_dispatch' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           python3 scripts/next_beta.py "$GITHUB_SHA" > "$RUNNER_TEMP/next"
           cat "$RUNNER_TEMP/next" >> "$GITHUB_OUTPUT"
           get() { sed -n "s/^$1=//p" "$RUNNER_TEMP/next"; }
           ship=$(get ship) version=$(get version) since=$(get since) included=$(get included)
+          # A run that stopped after making its tag leaves one with no release, and what it holds would never go out.
+          if [ -n "$since" ] && ! gh api "repos/$GH_REPO/releases/tags/$since" --silent; then
+            echo "::error::No release found for the tag $since. If its run stopped halfway, start that run's failed job again."
+            exit 1
+          fi
           if [ "$ship" = true ]; then
             echo "Beta $version, built from main and published with no approval." >> "$GITHUB_STEP_SUMMARY"
           elif [ "$included" = true ]; then
@@ -136,3 +144,6 @@ jobs:
       publish: true
       # No reviewer, betas only, main only: publish.yml refuses anything else that asks for it.
       environment: beta
+    # The beta environment's, which publish.yml's publish job reads: this job itself has no such secret.
+    secrets:
+      TAG_KEY: ${{ secrets.TAG_KEY }}
