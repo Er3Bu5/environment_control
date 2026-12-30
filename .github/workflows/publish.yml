@@ -26,6 +26,10 @@ on:
         description: "release, which waits for your approval, or beta, which doesn't and takes beta versions only"
         type: string
         default: release
+    secrets:
+      TAG_KEY:
+        description: "The deploy key that makes release tags: a secret of the release and beta environments"
+        required: true
 
 permissions: {}
 
@@ -120,16 +124,39 @@ jobs:
         run: |
           echo "::error::Releases go out only once the repo is public."
           exit 1
+      # A secret that isn't set reads as empty, with no error, and checkout would then fall back to the run's own token.
+      - name: Refuse without the tag key
+        env:
+          HAS_KEY: ${{ secrets.TAG_KEY != '' }}
+        run: |
+          if [ "$HAS_KEY" != true ]; then
+            echo "::error::The $ENVIRONMENT environment has no TAG_KEY secret. See Release tags in the README."
+            exit 1
+          fi
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: environment_control-${{ inputs.version }}
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: environment_control.zip
+      # Only to push the tag with the tag key: nothing from this checkout is run.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          path: tagged
+          ssh-key: ${{ secrets.TAG_KEY }}
       - name: Publish the release
         run: |
           pre=""; [[ "$VERSION" == *b* ]] && pre="--prerelease"
+          # A tag that's already there on another commit is refused; on this one, as when a failed run is started
+          # again, it's left as it is.
+          git -C tagged push origin "$REF:refs/tags/v$VERSION"
           # Home Assistant shows a release as its tag then its name, so the name says what the release is, never the
           # version again ("v0.1.2b2 - 0.1.2b2").
-          gh release create "v$VERSION" environment_control.zip environment_control.zip.sha256 \
-            --target "$REF" --title "${TITLE:-Environment Control}" --generate-notes $pre
+          if ! gh release create "v$VERSION" environment_control.zip environment_control.zip.sha256 \
+            --verify-tag --title "${TITLE:-Environment Control}" --generate-notes $pre; then
+            # With no release behind it, the tag would make the next run take this content as already out.
+            gh api "repos/$GH_REPO/releases/tags/v$VERSION" --silent \
+              || git -C tagged push origin --delete "refs/tags/v$VERSION"
+            exit 1
+          fi

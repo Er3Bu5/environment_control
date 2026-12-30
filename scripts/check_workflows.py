@@ -16,11 +16,15 @@ Only beta.yml may ask for that, only for main, and publish.yml must refuse anyth
 And it holds what a full release has to get past before it asks for that approval: release.yml works out on every run
 what it may build (main's commit, or for a fix to the stable release the head of patch/<version>, checked), checks on
 every real release that Validate passed on that commit's tree, and builds that very commit.
+
+Last, it keeps the key that makes release tags with publish.yml's publish job: Beta and Release pass it on by name, and
+no other job is given it or any other secret.
 Usage: python3 scripts/check_workflows.py [repo_root]
 """
 
 from __future__ import annotations
 
+import json
 import re
 import sys
 from pathlib import Path
@@ -40,6 +44,10 @@ WORKFLOWS = {
 }
 # The release build restores no cache: a test job on main can save one under the key it would read.
 NO_CACHE = {"publish.yml"}
+PUBLISH = "./.github/workflows/publish.yml"
+TAG_KEY = {"TAG_KEY": "${{ secrets.TAG_KEY }}"}
+# An expression that reads a secret other than the run's own token.
+SECRET = re.compile(r"\$\{\{(?:'[^']*'|(?!\}\}).)*secrets\b(?!-|\.GITHUB_TOKEN\b)", re.IGNORECASE)
 PINNED_ACTION = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}$")
 
 
@@ -110,7 +118,7 @@ def unapproved_publishing(workflows: Path) -> list[str]:
     for caller in sorted(workflows.glob("*.yml")):
         spec = yaml.safe_load(caller.read_text())
         for job_id, job in (spec.get("jobs") or {}).items():
-            if job.get("uses") != "./.github/workflows/publish.yml":
+            if job.get("uses") != PUBLISH:
                 continue
             asked = (job.get("with") or {}).get("environment", "release")
             wanted = "beta" if caller.name == "beta.yml" else "release"
@@ -157,6 +165,22 @@ def unchecked_releases(workflows: Path) -> list[str]:
     return out
 
 
+def misplaced_secrets(workflows: Path) -> list[str]:
+    """Problems with who gets the tag key, or any other secret."""
+    out = []
+    for path in sorted(workflows.glob("*.yml")):
+        spec = yaml.safe_load(path.read_text())
+        if SECRET.search(json.dumps(spec.get("env"))):
+            out.append(f"{path.name} gives a secret to every job")
+        for job_id, job in (spec.get("jobs") or {}).items():
+            if job.get("secrets") != (TAG_KEY if job.get("uses") == PUBLISH else None):
+                out.append(f"{path.name} job '{job_id}' must pass the tag key to publish.yml by name, and nothing else")
+            own = {key: value for key, value in job.items() if key != "secrets"}
+            if (path.name, job_id) != ("publish.yml", "publish") and SECRET.search(json.dumps(own)):
+                out.append(f"{path.name} job '{job_id}' reads a secret, which only publish.yml's publish job may")
+    return out
+
+
 def main() -> int:
     root = Path(sys.argv[1] if len(sys.argv) > 1 else ".").resolve()
     workflows = root / ".github" / "workflows"
@@ -182,6 +206,7 @@ def main() -> int:
     problems += pinned_workflows(workflows)
     problems += unapproved_publishing(workflows)
     problems += unchecked_releases(workflows)
+    problems += misplaced_secrets(workflows)
     for p in problems:
         print(f"FAIL {p}")
     print(f"workflows: {'FAIL' if problems else 'PASS'} ({calls} calls checked)")
