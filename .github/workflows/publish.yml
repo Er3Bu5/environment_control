@@ -34,8 +34,10 @@ on:
 permissions: {}
 
 jobs:
-  build:
-    name: Build
+  # The only job that runs npm packages. Of what it makes, the zip takes frame.js alone, the page that runs sandboxed,
+  # so a bad package can't reach the code that runs in Home Assistant or its page.
+  frame:
+    name: Frame
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -55,6 +57,33 @@ jobs:
         with:
           node-version: "24"
           package-manager-cache: false
+      - run: npm ci --ignore-scripts --no-fund
+        working-directory: frontend
+      - run: npm run build
+        working-directory: frontend
+        env:
+          EC_VERSION: ${{ inputs.version }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: frame-${{ inputs.version }}
+          path: custom_components/environment_control/frontend/frame.js
+          if-no-files-found: error
+
+  build:
+    name: Build
+    needs: frame
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
       # The version lives in one place: this input, stamped into the manifest at build, so CI never pushes to main.
       - name: Stamp the version
         run: |
@@ -65,13 +94,17 @@ jobs:
           m["version"] = os.environ["VERSION"]
           open(p, "w").write(json.dumps(m, indent=2) + "\n")
           PY
-      - run: npm ci --ignore-scripts --no-fund
-        working-directory: frontend
-      - run: npm run build
-        working-directory: frontend
-        env:
-          EC_VERSION: ${{ inputs.version }}
-      - run: python3 scripts/check_frontend_safety.py
+      # Kept out of the checkout, so nothing else that came with it is zipped.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: frame-${{ inputs.version }}
+          path: ${{ runner.temp }}/frame
+      # The check refuses a frame.js that is anything more than the sandboxed page, held as a string.
+      - name: Add the panel
+        run: |
+          mkdir custom_components/environment_control/frontend
+          cp frontend/src/host.js "$RUNNER_TEMP/frame/frame.js" custom_components/environment_control/frontend/
+          python3 scripts/check_frontend_safety.py
       - name: Zip the integration
         run: |
           cd custom_components/environment_control
@@ -81,6 +114,7 @@ jobs:
           unzip -l environment_control.zip
           sha256sum environment_control.zip | tee environment_control.zip.sha256
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
         with:
           name: environment_control-${{ inputs.version }}
           path: |
@@ -133,9 +167,11 @@ jobs:
             echo "::error::The $ENVIRONMENT environment has no TAG_KEY secret. See Release tags in the README."
             exit 1
           fi
+      # By the id the build job got for it, not by name: any job of a run, so the one with npm packages too, can put
+      # another artifact in its place under the same name.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: environment_control-${{ inputs.version }}
+          artifact-ids: ${{ needs.build.outputs.artifact }}
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: environment_control.zip
